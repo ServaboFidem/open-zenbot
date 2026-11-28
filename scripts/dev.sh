@@ -5,7 +5,7 @@
 #   ./scripts/dev.sh               # rebuild the GUI, then run
 #   ./scripts/dev.sh --build       # kept for compatibility; build always runs
 #   ./scripts/dev.sh --port 9000   # harness on another port (ZEN_HARNESS_URL follows)
-#   ./scripts/dev.sh --wait 120    # seconds to wait for /health (default 60)
+#   ./scripts/dev.sh --wait 120    # seconds to wait for /health (default 330)
 #
 # A key in OPENROUTER_API_KEY binds the provider at start; without one the
 # harness starts unbound and the app's Settings page binds it.
@@ -16,7 +16,7 @@ set -euo pipefail
 
 build=0
 port=8765
-wait_seconds=60
+wait_seconds=330  # /health answers once every MCP server has connected or failed; paddleocr may take 300 s
 
 while [[ $# -gt 0 ]]; do
     case "$1" in

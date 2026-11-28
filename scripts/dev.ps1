@@ -11,7 +11,7 @@
 param(
     [switch]$Build,
     [int]$Port = 8765,
-    [int]$WaitSeconds = 60
+    [int]$WaitSeconds = 330  # /health answers once every MCP server has connected or failed; paddleocr may take 300 s
 )
 
 $ErrorActionPreference = 'Stop'
