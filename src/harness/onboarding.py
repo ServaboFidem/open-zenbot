@@ -49,7 +49,7 @@ NEXT_QUESTION = {
     "hobbies": "Acknowledge briefly, then ask about their hobbies and what they enjoy outside work, in one sentence.",
     "likes": "Acknowledge briefly, then ask what they like and dislike: food, music, tools, in one sentence.",
     "people": "Acknowledge briefly, then ask about the other important people in their life, friends and colleagues, in one sentence.",
-    "done": "Thank them in one or two sentences and say that if they press the folder button you can learn more from a folder of their files.",
+    "done": "Thank them in one or two sentences and say that you can learn more about them from their files, such as a resume or samples of their work, imported under Settings > Memory > Learn from your files.",
 }
 OPENER = "Introduce yourself as {name} in two sentences and ask for the user's name. Do not use any other name for yourself."
 REOPENER = "Say hello again as {name} in one sentence and say you have a few new things to ask."
