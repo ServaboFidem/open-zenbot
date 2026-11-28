@@ -149,6 +149,13 @@ export const VIEWER_WIDTH = 2560;
 export const TOO_LARGE = 'Too large to preview. Use Open or Save… for the full picture.';
 export const failureText = (kind, status) => (status === 413 ? TOO_LARGE : `Couldn't load this ${kind}`);
 
+/** A failure record after the status check for `probed` answered `status`: kept for that picture only. The one
+ *  viewer serves every picture in a grid, so an answer for a picture shown earlier must not relabel the current one. */
+export const settleFailure = (failure, probed, status) => (failure && failure.src === probed ? { src: probed, status } : failure);
+
+/** What to say for `src`, or null: a failure recorded for another picture says nothing. */
+export const failureFor = (failure, src, kind) => (failure && failure.src === src ? failureText(kind, failure.status) : null);
+
 /** `url` asking the harness for a copy `width` pixels at most on its longer side; no width leaves it as it is. */
 export const sized = (url, width) => (url && width ? `${url}${url.includes('?') ? '&' : '?'}w=${width}` : url);
 

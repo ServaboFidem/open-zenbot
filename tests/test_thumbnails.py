@@ -87,11 +87,36 @@ def test_too_many_bytes_is_refused_before_decoding(monkeypatch):
 
 
 def test_the_cache_drops_the_least_recently_used_first():
-    cache = ThumbCache(limit=10)
-    cache.put("a", b"1234", "image/webp")
-    cache.put("b", b"1234", "image/webp")
-    assert cache.get("a") == (b"1234", "image/webp")  # a is now the newest
-    cache.put("c", b"1234", "image/webp")  # 12 bytes: b goes
+    k = thumbnails.MIN_ENTRY
+    cache = ThumbCache(limit=k * 5 // 2)
+    cache.put("a", b"1" * k, "image/webp")
+    cache.put("b", b"2" * k, "image/webp")
+    assert cache.get("a") == (b"1" * k, "image/webp")  # a is now the newest
+    cache.put("c", b"3" * k, "image/webp")  # three entries pass the limit: b goes
     assert cache.get("b") is None and cache.get("a") and cache.get("c")
-    cache.put("huge", b"x" * 11, "image/webp")  # larger than the whole cache: not kept
+    cache.put("huge", b"x" * (k * 3), "image/webp")  # larger than the whole cache: not kept
     assert cache.get("huge") is None and cache.get("a")
+
+
+def test_an_animation_past_the_pixel_limit_is_refused_not_sent_on(monkeypatch):
+    monkeypatch.setattr(thumbnails, "MAX_PIXELS", 1000 * 1000)
+    frames = [Image.new("P", (1200, 1000), i) for i in range(2)]
+    out = io.BytesIO()
+    frames[0].save(out, "GIF", save_all=True, append_images=frames[1:])
+    with pytest.raises(TooLarge):
+        shrink(out.getvalue(), 960)
+
+
+def test_a_png_with_a_transparent_colour_keeps_it():
+    im = Image.new("RGB", (2000, 1000), (255, 0, 255))
+    out = io.BytesIO()
+    im.save(out, "PNG", transparency=(255, 0, 255))  # no alpha channel: one colour marked transparent
+    copy = opened(shrink(out.getvalue(), 960))
+    assert copy.mode == "RGBA" and copy.getpixel((10, 10))[3] == 0
+
+
+def test_empty_markers_count_against_the_cache_limit():
+    cache = ThumbCache(limit=thumbnails.MIN_ENTRY * 3)
+    for key in "abcd":
+        cache.put(key, b"", "too-large")
+    assert cache.get("a") is None and all(cache.get(k) for k in "bcd")  # the oldest marker went

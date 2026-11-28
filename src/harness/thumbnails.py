@@ -22,6 +22,7 @@ MAX_SOURCE = 60_000_000        # bytes read from a host or a file to make one co
 MAX_PIXELS = 150_000_000       # pixels in the source; larger is refused before it is decoded (a decompression bomb)
 QUALITY = 82                   # WebP quality of a copy
 CACHE_BYTES = 96_000_000       # copies kept in memory, all widths together
+MIN_ENTRY = 1024               # what an entry counts for at least, so empty markers are evicted like any copy
 STILL = {"JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF", "MPO"}
 
 
@@ -36,17 +37,17 @@ def shrink(data: bytes, width: int) -> bytes | None:
         raise TooLarge("too large to preview")
     try:
         with Image.open(io.BytesIO(data)) as im:
+            w, h = im.size
+            if w * h > MAX_PIXELS:  # before the pass-through below: an animation this large is refused too
+                raise TooLarge("too large to preview")
             if im.format not in STILL or getattr(im, "n_frames", 1) > 1:
                 return None
-            w, h = im.size
-            if w * h > MAX_PIXELS:
-                raise TooLarge("too large to preview")
             if max(w, h) <= width:
                 return None
             if im.format in ("JPEG", "MPO"):
                 im.draft("RGB", (width, width))  # decode at 1/2, 1/4 or 1/8 scale: far less memory and time
             im = ImageOps.exif_transpose(im)
-            alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+            alpha = im.has_transparency_data  # an alpha channel, or a transparent colour (P, RGB and L PNGs alike)
             im = im.convert("RGBA" if alpha else "RGB")
             im.thumbnail((width, width), Image.Resampling.LANCZOS)
             out = io.BytesIO()
@@ -77,14 +78,19 @@ class ThumbCache:
             return hit
 
     def put(self, key: Hashable, data: bytes, kind: str) -> None:
-        if len(data) > self.limit:
+        if _cost(data) > self.limit:
             return
         with self._lock:
             old = self._items.pop(key, None)
             if old is not None:
-                self._size -= len(old[0])
+                self._size -= _cost(old[0])
             self._items[key] = (data, kind)
-            self._size += len(data)
+            self._size += _cost(data)
             while self._size > self.limit:
                 _, (gone, _) = self._items.popitem(last=False)
-                self._size -= len(gone)
+                self._size -= _cost(gone)
+
+
+def _cost(data: bytes) -> int:
+    """What an entry counts for against the limit: its bytes, and at least MIN_ENTRY (a marker holds none)."""
+    return max(len(data), MIN_ENTRY)

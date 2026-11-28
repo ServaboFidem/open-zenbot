@@ -7,7 +7,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Spinner } from '@fluentui/react-components';
 import { ArrowDownload20Regular, Copy20Regular, Dismiss24Regular, DocumentPdf24Regular, DocumentText24Regular, Eye20Regular, Flowchart24Regular, Image24Regular, Open20Regular, Video24Regular } from '@fluentui/react-icons';
-import { CARD_WIDTH, VIEWER_WIDTH, failureText, previewFrameUrl, previewUrl, saveUrl, sized, viewerFrameUrl } from './media.js';
+import { CARD_WIDTH, VIEWER_WIDTH, failureFor, previewFrameUrl, previewUrl, saveUrl, settleFailure, sized, viewerFrameUrl } from './media.js';
 import { loadPdf, renderPage, usingPdf } from './pdf.js';
 import { createApi, harnessUrl } from './api';
 
@@ -94,14 +94,15 @@ function Locked({ kind, item, label, onLoad }) {
 // A picture that did not load: why, for the words shown. The browser does not say, so a failed picture's address is
 // asked once more for its status (a refusal is a few bytes); a 413 is one too large to preview.
 function useFailure(src, kind) {
-  const [failure, setFailure] = useState(null);  // null, or { status } once the picture failed
+  const [failure, setFailure] = useState(null);  // null, or { src, status } once that picture failed
   useEffect(() => setFailure(null), [src]);
   const onError = useCallback(() => {
-    setFailure({ status: 0 });
-    if (kind !== 'image' || !src) return;
-    fetch(src).then(r => { setFailure(f => (f ? { status: r.status } : f)); r.body?.cancel?.().catch(() => {}); }, () => {});
+    const probed = src;
+    setFailure({ src: probed, status: 0 });
+    if (kind !== 'image' || !probed) return;
+    fetch(probed).then(r => { setFailure(f => settleFailure(f, probed, r.status)); r.body?.cancel?.().catch(() => {}); }, () => {});
   }, [src, kind]);
-  return [failure && failureText(kind, failure.status), onError];
+  return [failureFor(failure, src, kind), onError];
 }
 
 function VisualCard({ item, onView }) {

@@ -5,7 +5,7 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import { toString } from 'mdast-util-to-string';
-import { CARD_WIDTH, TOO_LARGE, VIEWER_WIDTH, attachmentItem, failureText, fileName, isTrusted, mediaItems, mediaKind, previewFrameUrl, previewUrl, saveUrl, sized, splitMedia, viewerFrameUrl } from '../../src/gui/media.js';
+import { CARD_WIDTH, TOO_LARGE, VIEWER_WIDTH, attachmentItem, failureFor, failureText, settleFailure, fileName, isTrusted, mediaItems, mediaKind, previewFrameUrl, previewUrl, saveUrl, sized, splitMedia, viewerFrameUrl } from '../../src/gui/media.js';
 
 const parse = md => unified().use(remarkParse).use(remarkGfm).parse(md);
 const split = md => { const tree = parse(md); const items = splitMedia(tree); return { items, tree, text: toString(tree) }; };
@@ -120,6 +120,19 @@ test('a picture too large to copy says so, and any other failure says it could n
   assert.equal(failureText('image', 502), "Couldn't load this image");
   assert.equal(failureText('image', 0), "Couldn't load this image");
   assert.equal(failureText('video', 0), "Couldn't load this video");
+});
+
+test('a late status answer for another picture does not relabel the one on show', () => {
+  const a = 'http://h/media?url=a&w=2560', b = 'http://h/media?url=b&w=2560';
+  let f = { src: a, status: 0 };
+  f = { src: b, status: 0 };                      // the viewer moved on to b, which failed too
+  f = settleFailure(f, a, 413);                   // a's answer arrives late
+  assert.deepEqual(f, { src: b, status: 0 });
+  assert.equal(failureFor(f, b, 'image'), "Couldn't load this image");
+  f = settleFailure(f, b, 413);
+  assert.equal(failureFor(f, b, 'image'), TOO_LARGE);
+  assert.equal(failureFor(f, a, 'image'), null);  // a record for another picture says nothing
+  assert.equal(settleFailure(null, a, 413), null);
 });
 
 test('save urls carry the consent token for remote media', () => {
