@@ -189,7 +189,10 @@ async def test_changing_the_summary_model_clears_the_state(vault, tmp_path, monk
     h.summary_context.record_overrun("task", Overrun(4096, 5000))
     async with api(h) as c:
         assert (await c.get("/settings/models/summary/context")).json()["last_overrun"] is not None
-        r = await c.put("/settings/models", json={"summary": {"provider": "local", "model": "other"}})
+        # Chat on the local provider and no scorer: left as they are, both fall back to OpenRouter, which needs a
+        # key the environment may not have (CI has none).
+        r = await c.put("/settings/models", json={"chat": {"provider": "local", "model": "m"}, "scorer": "",
+                                                  "summary": {"provider": "local", "model": "other"}})
         assert r.status_code == 200, r.text
         body = (await c.get("/settings/models/summary/context")).json()
     assert body["last_overrun"] is None and body["model"] == "other"
