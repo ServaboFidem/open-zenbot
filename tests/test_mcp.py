@@ -81,24 +81,40 @@ async def test_each_stdio_server_gets_its_own_folder_removed_when_it_stops(tmp_p
     assert not Path(a["cwd"]).exists() and not Path(b["cwd"]).exists()
 
 
-def _slow(name: str, delay: float) -> ServerConfig:
+def _slow(name: str, delay: float, **env: str) -> ServerConfig:
     fixture = str(Path(__file__).parent / "fixtures" / "mcp_cwd_server.py")
-    return ServerConfig(name=name, command=sys.executable, args=[fixture], env={"ZEN_TEST_START_DELAY": str(delay)})
+    return ServerConfig(name=name, command=sys.executable, args=[fixture], env={"ZEN_TEST_START_DELAY": str(delay), **env})
+
+
+def _folders(monkeypatch) -> list[Path]:
+    """Every working folder a stdio server is given: one is removed only once its server has stopped."""
+    from src.harness import mcp_client
+
+    made: list[Path] = []
+    real = mcp_client.child_cwd
+
+    def recording() -> str:
+        made.append(Path(real()))
+        return str(made[-1])
+
+    monkeypatch.setattr(mcp_client, "child_cwd", recording)
+    return made
 
 
 async def test_servers_connect_at_once_and_register_in_config_order(tmp_path: Path):
-    # One after another, three 3 s starters took over 9 s; at once they take about as long as one. The first is the
+    # Each server waits until all three have started (the fixture's barrier): one after another, the first would
+    # wait for the others forever and give up, so all three connect only when they start at once. The first is the
     # slowest, so it answers last, and its tools still come first: the tool list is the same on every start.
-    reg = McpRegistry([_slow("a", 4.0), _slow("b", 3.0), _slow("c", 3.0)])
+    gate = tmp_path / "barrier"
+    gate.mkdir()
+    env = {"ZEN_TEST_BARRIER": str(gate), "ZEN_TEST_BARRIER_COUNT": "3"}
+    reg = McpRegistry([_slow("a", 1.0, **env), _slow("b", 0, **env), _slow("c", 0, **env)])
     tools, catalog = ToolRunner(cwd=tmp_path), Catalog()
-    t = time.monotonic()
     try:
         await reg.connect(tools, catalog)
-        took = time.monotonic() - t
         assert {n: st["state"] for n, st in reg.status().items()} == {"a": "connected", "b": "connected", "c": "connected"}
     finally:
         await reg.close()
-    assert took < 8.5, took
     assert [e.name for e in catalog.mcps()] == ["a", "b", "c"]
 
 
@@ -121,12 +137,46 @@ async def test_a_server_reconnected_from_another_task_closes_cleanly(tmp_path: P
     reg = McpRegistry([_slow("a", 0), _slow("b", 0)])
     try:
         await reg.connect(ToolRunner(cwd=tmp_path), Catalog())
+        before = json.loads(await reg.call("b", "where", {}))["cwd"]
         await asyncio.create_task(reg.reconnect(_slow("b", 0)))  # as from a request handler
-        assert json.loads(await reg.call("b", "where", {}))["entries"] == []
+        after = json.loads(await reg.call("b", "where", {}))["cwd"]
+        assert after != before  # a new server, in a new folder: the reconnect happened
     finally:
         await reg.close()
     assert failures == []
     assert {n: st["state"] for n, st in reg.status().items()} == {"a": "closed", "b": "closed"}
+
+
+async def test_a_cancelled_start_leaves_no_server_behind(tmp_path: Path, monkeypatch):
+    # Ctrl+C while a slow server starts: its task is stopped part-way through connecting, and it must still close
+    # the child and remove its folder (the folder goes only once the child has exited).
+    folders = _folders(monkeypatch)
+    reg = McpRegistry([_slow("slow", 30.0)])
+    start = asyncio.create_task(reg.connect(ToolRunner(cwd=tmp_path), Catalog()))
+    for _ in range(100):
+        if folders:
+            break
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(0.5)  # the child is running, waiting out its delay
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+    assert len(folders) == 1 and not folders[0].exists()
+
+
+async def test_two_reconnects_at_once_leave_one_server(tmp_path: Path, monkeypatch):
+    # Two key saves at once: each reconnect closes and reopens the server, one after the other, and none is left
+    # running untracked (every folder is gone once the registry closes).
+    folders = _folders(monkeypatch)
+    reg = McpRegistry([_slow("b", 0)])
+    try:
+        await reg.connect(ToolRunner(cwd=tmp_path), Catalog())
+        await asyncio.gather(reg.reconnect(_slow("b", 0)), reg.reconnect(_slow("b", 0)))
+        assert reg.status()["b"]["state"] == "connected" and len(folders) == 3
+        assert [f.exists() for f in folders] == [False, False, True]  # only the last one is open
+    finally:
+        await reg.close()
+    assert not any(f.exists() for f in folders)
 
 
 async def test_registry_reports_a_failed_server_and_keeps_the_rest(tmp_path: Path):

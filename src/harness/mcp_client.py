@@ -216,6 +216,7 @@ class McpRegistry:
         self._catalog: Catalog | None = None
         self.guards: dict[str, Guard] = dict(guards or {})  # mcp.json "guard": name -> the gate its calls go through
         self.known_bins = known_bins  # bin -> full path saved in Settings > Programs; `requires` probes try it first
+        self._reconnecting: dict[str, asyncio.Lock] = {}  # one reconnect of a server at a time (two key saves at once)
 
     # -- lifecycle --------------------------------------------------------
 
@@ -225,22 +226,31 @@ class McpRegistry:
         registered once every server has answered, in mcp.json's order, so the tool list is the same each start."""
         self._tools, self._catalog = tools, catalog
         servers = list(self._servers.values())
-        await asyncio.gather(*(self._start(s) for s in servers))
+        try:
+            await asyncio.gather(*(self._start(s) for s in servers))
+        except asyncio.CancelledError:  # the harness stopped while servers were starting: stop each owner, then go
+            owners = [s.owner for s in servers if s.owner is not None]
+            for task in owners:
+                task.cancel()
+            await asyncio.gather(*owners, return_exceptions=True)
+            raise
         for s in servers:
             self._register_safely(s)
 
     async def reconnect(self, config: ServerConfig) -> None:
         """Swap one server for a new config (a key saved on the MCP servers page): close it, drop its
-        tools and catalog entry, and connect it again. The other servers are not touched."""
-        old = self._servers.get(config.name)
-        if old is not None:
-            await self._close_one(old)
-            if self._catalog is not None:
-                self._catalog.remove_mcp(config.name)
-        s = self._servers[config.name] = _Server(config)
-        if self._tools is not None:
-            await self._start(s)
-            self._register_safely(s)
+        tools and catalog entry, and connect it again. The other servers are not touched. Two reconnects of one
+        server run one after the other, so neither leaves a connection nobody tracks."""
+        async with self._reconnecting.setdefault(config.name, asyncio.Lock()):
+            old = self._servers.get(config.name)
+            if old is not None:
+                await self._close_one(old)
+                if self._catalog is not None:
+                    self._catalog.remove_mcp(config.name)
+            s = self._servers[config.name] = _Server(config)
+            if self._tools is not None:
+                await self._start(s)
+                self._register_safely(s)
 
     async def _start(self, s: _Server) -> None:
         """Open `s` in a task of its own and wait until it is connected or has failed. The MCP library's stdio
@@ -254,21 +264,21 @@ class McpRegistry:
 
     async def _own(self, s: _Server, ready: asyncio.Future) -> None:
         try:
-            await self._connect_safely(s)
-        finally:
-            if not ready.done():
-                ready.set_result(None)
-        if s.stack is None:  # failed or needs install: nothing is open
-            return
-        assert s.stop is not None
-        try:
-            await s.stop.wait()
-        finally:  # also when the owner itself is cancelled, as at loop shutdown
-            stack, s.stack, s.session = s.stack, None, None
             try:
-                await stack.aclose()
-            except Exception as e:  # noqa: BLE001 - a server that died mid-close is still closed
-                log.warning("mcp %s: close failed (%s)", s.config.name, type(e).__name__)
+                await self._connect_safely(s)
+            finally:
+                if not ready.done():
+                    ready.set_result(None)
+            if s.stack is not None:  # connected: hold it open until _close_one says stop
+                assert s.stop is not None
+                await s.stop.wait()
+        finally:  # also when the owner is cancelled, while connecting or holding: never leave a child or its folder
+            if s.stack is not None:
+                stack, s.stack, s.session = s.stack, None, None
+                try:
+                    await stack.aclose()
+                except Exception as e:  # noqa: BLE001 - a server that died mid-close is still closed
+                    log.warning("mcp %s: close failed (%s)", s.config.name, type(e).__name__)
 
     def _register_safely(self, s: _Server) -> None:
         """Give a connected server's tools to the tool runner and its entry to the catalog."""

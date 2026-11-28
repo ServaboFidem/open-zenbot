@@ -44,9 +44,12 @@ for the GUI tests. See `README.md` for the full start sequence.
 MCP servers live in `mcp.json` at the repo root (Claude Desktop shape). The
 harness connects them at start (`src/harness/mcp_client.py`), all at once, and `/health` answers only after
 that, so a start takes as long as the slowest server (`paddleocr`, about 50 s loading its models), not the sum of
-them (`scripts/dev.ps1` waits 60 s). Each server's connection is opened, held and closed by a task of its own
+them (`scripts/dev.ps1` and `scripts/dev.sh` wait 330 s by default: `paddleocr`'s own `timeout` is 300 s, which a
+first start that downloads it can need). Each server's connection is opened, held and closed by a task of its own
 (`McpRegistry._own`): the MCP library's clients must be closed by the task that opened them, so never close one
-from another task. Tools are registered once every server has answered, in `mcp.json`'s order; the GUI's MCP
+from another task. That task closes its connection however it ends, a start cancelled part-way included, and a
+cancelled `connect` cancels and awaits every one. Two reconnects of one server run one after the other. Tools are
+registered once every server has answered, in `mcp.json`'s order (a reconnected server's tools move to the end); the GUI's MCP
 servers page (Settings > MCP servers) lists them and asks the user for any keys. **`mcp.json` is
 committed: never write a real key, token or password into it**, not even
 temporarily. A key that lands there is public in git history and must be
