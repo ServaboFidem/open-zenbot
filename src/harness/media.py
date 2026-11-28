@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import re
 import secrets
 import socket
 import tomllib
@@ -21,6 +22,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpcore
 import httpx
+
+from . import thumbnails
 
 # Where the museum server's (open-museum-mcp) pictures live: each collection's own image host, never a page or an API
 # that takes a query of the bot's choosing to somewhere a stranger reads. Checked against live answers on 2026-11-27
@@ -166,12 +169,34 @@ def _guarded_client(resolve: Callable[[str], Awaitable[list[str]]]) -> httpx.Asy
     return httpx.AsyncClient(transport=transport, trust_env=False, timeout=httpx.Timeout(30.0, connect=10.0))
 
 
+TOO_LARGE_MARK = (b"", "too-large")  # a cache entry: this picture was refused as too large to preview
+
+# Wikimedia's own smaller versions, at the standard widths it makes (a width it does not make answers 400). Its
+# originals run to hundreds of megabytes (Sargent's "Gassed" is 205 MB), past what the harness copies itself.
+WIKIMEDIA_WIDTHS = {960: 960, 2560: 1920}   # thumbnails.SIZES -> the standard width asked for
+_WIKIMEDIA = re.compile(r"/wikipedia/([a-z0-9-]+)/([0-9a-f])/([0-9a-f]{2})/([^/]+\.(?:jpe?g|png|gif|webp))", re.IGNORECASE)
+
+
+def wikimedia_thumb(url: str, width: int) -> str | None:
+    """The address of Wikimedia's smaller version of an original on upload.wikimedia.org, or None for anything else
+    (another host, a thumbnail already, a query, a format whose thumbnail has another name)."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.hostname != "upload.wikimedia.org" or parts.query or parts.port:
+        return None
+    m = _WIKIMEDIA.fullmatch(parts.path)
+    if m is None or not m.group(3).startswith(m.group(2)) or width not in WIKIMEDIA_WIDTHS:
+        return None
+    project, a, ab, name = m.groups()
+    return f"https://upload.wikimedia.org/wikipedia/{project}/thumb/{a}/{ab}/{name}/{WIKIMEDIA_WIDTHS[width]}px-{name}"
+
+
 class MediaProxy:
     def __init__(self, hosts: Iterable[str], client: httpx.AsyncClient | None = None,
                  resolve: Callable[[str], Awaitable[list[str]]] | None = None) -> None:
         self.hosts = tuple(hosts)
         self.resolve = resolve or _resolve
         self.client = client or _guarded_client(self.resolve)
+        self._thumbs = thumbnails.ThumbCache()
 
     async def _check_hop(self, url: str) -> None:
         parts = urlsplit(url)
@@ -224,3 +249,61 @@ class MediaProxy:
         out.update({"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
                     "Cache-Control": "private, max-age=3600"})
         return MediaStream(response.status_code, out, response.aiter_bytes(), response.aclose)
+
+    async def thumbnail(self, url: str, clicked: bool, width: int) -> tuple[bytes, str]:
+        """A picture fitted to `width` (one of `thumbnails.SIZES`) as (bytes, content type): a WebP copy, or the
+        original when it is already that small, animated or not a picture Pillow reads. The fetch is `open`'s, with
+        its trust, consent and address checks; a copy is kept per (url, width, clicked), since a redirect to an
+        untrusted host is followed only on a click. A Wikimedia original is asked for as Wikimedia's own smaller
+        version first (`wikimedia_thumb`), and as itself when that is refused. Raises MediaRefused: 415 for anything
+        but an image, 413 past `thumbnails.MAX_SOURCE` bytes or `MAX_PIXELS`."""
+        if not clicked and not host_trusted(url, self.hosts):
+            raise MediaRefused(403, "click to load: that host is not on the trusted list")
+        key = (url, width, clicked)
+        if (hit := self._thumbs.get(key)) is not None:
+            if hit == TOO_LARGE_MARK:  # refused before: the GUI asks again to learn why, so answer without refetching
+                raise MediaRefused(413, "too large to preview")
+            return hit
+        try:
+            return await self._make_thumbnail(url, clicked, width, key)
+        except MediaRefused as e:
+            if e.status == 413:
+                self._thumbs.put(key, *TOO_LARGE_MARK)
+            raise
+
+    async def _make_thumbnail(self, url: str, clicked: bool, width: int, key: tuple) -> tuple[bytes, str]:
+        fetched = None
+        if (smaller := wikimedia_thumb(url, width)) is not None:
+            try:
+                fetched = await self._picture(smaller, clicked)
+            except MediaRefused:
+                fetched = None  # a size Wikimedia will not make, a rate limit, a gap: the original instead
+        data, kind = fetched or await self._picture(url, clicked)
+        try:
+            small = await asyncio.to_thread(thumbnails.shrink, data, width)
+        except thumbnails.TooLarge:
+            raise MediaRefused(413, "too large to preview") from None
+        result = (small, "image/webp") if small is not None else (data, kind)
+        self._thumbs.put(key, *result)
+        return result
+
+    async def _picture(self, url: str, clicked: bool) -> tuple[bytes, str]:
+        """The whole of a picture through `open`, at most `thumbnails.MAX_SOURCE` bytes, as (bytes, content type)."""
+        stream = await self.open(url, clicked, None)
+        try:
+            kind = stream.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if not kind.startswith("image/"):
+                raise MediaRefused(415, f"not an image ({kind or 'no type'})")
+            declared = stream.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > thumbnails.MAX_SOURCE:
+                raise MediaRefused(413, "too large to preview")
+            data = bytearray()
+            async for chunk in stream.body:
+                data += chunk
+                if len(data) > thumbnails.MAX_SOURCE:
+                    raise MediaRefused(413, "too large to preview")
+        except httpx.HTTPError as e:
+            raise MediaRefused(502, f"the host did not answer ({type(e).__name__})") from None
+        finally:
+            await stream.close()
+        return bytes(data), kind
