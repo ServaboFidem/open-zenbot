@@ -139,12 +139,32 @@ const viaHarness = (base, url) => `${base}/media?url=${encodeURIComponent(url)}`
 
 const withConsent = (href, token) => (token ? `${href}&ok=${encodeURIComponent(token)}` : href);
 
+/** The picture widths the harness makes copies at (thumbnails.SIZES): a chat card, and the large viewer. The page
+ *  never shows a full-size original, which can decode to over 100 MB of pixels for a card a few hundred pixels wide. */
+export const CARD_WIDTH = 960;
+export const VIEWER_WIDTH = 2560;
+
+/** What a card or the viewer says when a picture did not load: the harness answers 413 for one too large to copy
+ *  (over 60 MB or 150 million pixels), which Open and Save… still reach whole. */
+export const TOO_LARGE = 'Too large to preview. Use Open or Save… for the full picture.';
+export const failureText = (kind, status) => (status === 413 ? TOO_LARGE : `Couldn't load this ${kind}`);
+
+/** A failure record after the status check for `probed` answered `status`: kept for that picture only. The one
+ *  viewer serves every picture in a grid, so an answer for a picture shown earlier must not relabel the current one. */
+export const settleFailure = (failure, probed, status) => (failure && failure.src === probed ? { src: probed, status } : failure);
+
+/** What to say for `src`, or null: a failure recorded for another picture says nothing. */
+export const failureFor = (failure, src, kind) => (failure && failure.src === src ? failureText(kind, failure.status) : null);
+
+/** `url` asking the harness for a copy `width` pixels at most on its longer side; no width leaves it as it is. */
+export const sized = (url, width) => (url && width ? `${url}${url.includes('?') ? '&' : '?'}w=${width}` : url);
+
 /** Where a remote preview loads from, or null while it waits for the user's click. `unlocked` maps each
- *  URL the user clicked to the consent token the harness gave for it. */
-export function previewUrl(url, { base, trusted, unlocked }) {
-  if (isTrusted(url, trusted)) return viaHarness(base, url);
+ *  URL the user clicked to the consent token the harness gave for it. `width`, for a picture, asks for a copy. */
+export function previewUrl(url, { base, trusted, unlocked }, width = 0) {
+  if (isTrusted(url, trusted)) return sized(viaHarness(base, url), width);
   const token = unlocked?.get(url);
-  return token ? withConsent(viaHarness(base, url), token) : null;
+  return token ? sized(withConsent(viaHarness(base, url), token), width) : null;
 }
 
 /** What Save… fetches: an attachment as served, remote media with its consent token (Save… is a click). */

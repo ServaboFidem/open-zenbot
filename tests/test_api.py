@@ -2103,3 +2103,32 @@ async def test_shutdown_closes_discovery_before_the_calendar(vault: Path, tmp_pa
     async with app.router.lifespan_context(app):
         pass
     assert order == ["discover", "calendar"]
+
+
+
+async def test_an_attached_picture_has_a_copy_for_the_chat(client, harness: Harness, tmp_path: Path):
+    import io
+    from PIL import Image
+    Image.new("RGB", (4000, 3000), (10, 20, 30)).save(tmp_path / "photo.jpg", "JPEG")
+    Image.new("RGB", (300, 200), (10, 20, 30)).save(tmp_path / "small.png", "PNG")
+    harness.provider.script = [
+        completion(calls=[("c1", "attach_file", {"path": "photo.jpg", "title": "Photo"}),
+                          ("c2", "attach_file", {"path": "small.png", "title": "Small"})]),
+        completion("Here they are."),
+    ]
+    sid = (await client.post("/bots/bot1/tasks", json={"task": "show the photos"})).json()["session_id"]
+    await wait_for(client, sid, {"done"})
+    await harness.tasks[sid]
+    cid = harness.conversations.current("bot1").id
+    big, small = (await client.get(f"/conversations/{cid}")).json()["exchanges"][-1]["attachments"]
+    r = await client.get(f"/conversations/{cid}/attachments/{big['id']}?w=960")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert r.headers["content-security-policy"] == PREVIEW_CSP and r.headers["x-content-type-options"] == "nosniff"
+    assert Image.open(io.BytesIO(r.content)).size == (960, 720)
+    whole = await client.get(f"/conversations/{cid}/attachments/{big['id']}")  # Save... still gets the original
+    assert whole.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(whole.content)).size == (4000, 3000)
+    s = await client.get(f"/conversations/{cid}/attachments/{small['id']}?w=960")
+    assert s.status_code == 200 and s.headers["content-type"] == "image/png"  # already small: as it is
+    assert (await client.get(f"/conversations/{cid}/attachments/{big['id']}?w=123")).status_code == 422
+    (tmp_path / "photo.jpg").unlink()
+    assert (await client.get(f"/conversations/{cid}/attachments/{big['id']}?w=2560")).status_code == 404

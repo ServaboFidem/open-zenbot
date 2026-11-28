@@ -13,6 +13,10 @@ import { HELP_LINE as SONOS_LINE } from './sonos.js';
 import { TELNYX_LINE } from './telnyx.js';
 import { NETWORK_LINE as SPEAKERS_LINE } from './wifi-speakers.js';
 
+// The Learn from your files section of Settings > Memory (drawn in app.jsx), kept here so the search finds it.
+export const LEARN_FROM_FILES = 'ZenBot can learn more about you by reading your files: your résumé, samples of your work, things you have written, notes on your projects.';
+export const LEARN_FROM_FILES_HOW = 'Each file is read and summarised into shared memory, where every bot can recall it. A folder is counted first, so you see how many files it holds before anything is read.';
+
 export const PANELS = [
   { id: 'models', name: 'Models', description: 'Which model each job runs on (chat, summaries, the decider, images, reading aloud), and the providers and keys they come from.' },
   { id: 'mcps', name: 'MCP servers', description: 'Tools your bots can reach: the servers in mcp.json, their API keys and what they need installed.' },
@@ -22,7 +26,7 @@ export const PANELS = [
   { id: 'calendar', name: 'Calendar', description: 'Google Calendar: your own Google app, which calendars to bring in, and sending events made here to Google.' },
   { id: 'tracing', name: 'Tracing', description: 'Where errors and traces go: Sentry, GlitchTip and Langfuse.' },
   { id: 'ledger', name: 'Ledger', description: 'Everything on the record: model calls, tool calls, decider scores, approvals, memory and settings changes.' },
-  { id: 'memory', name: 'Memory', description: 'Your name in memory, dreaming (learning from your conversations while the computer is idle), and rebuilding what the bots have learned.' },
+  { id: 'memory', name: 'Memory', description: 'Your name in memory, learning from your files, dreaming (learning from your conversations while the computer is idle), and rebuilding what the bots have learned.' },
   { id: 'notifications', name: 'Notifications', description: 'What ZenBot sends you and when: the spoken morning briefing on your speakers, the morning digest email and text reminders.' },
   { id: 'apps', name: 'Connected apps', description: 'Outside services ZenBot works through: AgentMail, its own email address, and Telnyx, the number it texts you from.' },
   { id: 'speakers', name: 'Speakers', description: 'Sonos speakers, and the AirPlay, Chromecast and DLNA speakers on your network with the default speaker ZenBot will use.' },
@@ -134,6 +138,7 @@ export const SECTIONS = [
     'Kind', 'All kinds', 'Refresh', 'log', 'history', 'activity', 'audit', 'record',
   ]),
   section('memory', 'About you', ['Your name', 'Also called: nicknames, separated by commas', 'Owner']),
+  section('memory', 'Learn from your files', [LEARN_FROM_FILES, LEARN_FROM_FILES_HOW, 'Import a file', 'Import a folder', 'import', 'ingest', 'resume', 'documents']),
   section('memory', 'Rebuild memory', ["Re-learn everything shared under the current knowledge model: people, organizations, and how they relate. Your facts and each bot's private memory stay."]),
   section('memory', 'Dreaming', [
     'Learn from my conversations while the computer is idle',

@@ -92,7 +92,7 @@ from .config import HarnessConfig
 from .conversations import Conversation, ConversationStore, Conversations
 from .dream_routes import dream_router
 from .upload_routes import upload_router
-from . import chat_files, chat_turn
+from . import chat_files, chat_turn, thumbnails
 from .speech_routes import speech_providers, speech_router
 from .loop import Session, SessionState, TaskLoop
 from .scheduler import Routine, RoutineError, RoutineStore, Schedule, Scheduler, next_run, parse_schedule
@@ -152,6 +152,7 @@ PREVIEW_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-in
 OPEN_POLICY = "sandbox allow-scripts"  # an opened page: off this origin, but its scripts may reach the network
 # every type a browser will run as a page (script, or markup that can carry it): served under PREVIEW_CSP unless opened
 CLOSED_SUFFIXES = chat_files.CLOSED_SUFFIXES
+THUMB_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}  # attached pictures the chat gets a copy of
 
 
 class OpenTokens:
@@ -1877,6 +1878,39 @@ def create_app(h: Harness) -> FastAPI:
                             headers={"Content-Security-Policy": PREVIEW_CSP if closed else OPEN_POLICY,
                                      "X-Content-Type-Options": "nosniff"})
 
+    async def attachment_thumbnail(path: str, width: int) -> Response:
+        """An attached picture fitted to `width` (`thumbnails.SIZES`), with serve_attachment's checks; anything that
+        is not a raster picture, or one already that small, is served as serve_attachment serves it."""
+        if width not in thumbnails.SIZES:
+            raise HTTPException(422, f"w must be one of {', '.join(map(str, thumbnails.SIZES))}")
+        try:
+            target = Path(path).resolve(strict=True)
+            st = target.stat()
+        except OSError:
+            raise HTTPException(404, "the file is gone") from None
+        if not isinstance(h.attachable(str(target)), Path):
+            raise HTTPException(404, "the file is gone")
+        if target.suffix.lower() not in THUMB_SUFFIXES:
+            return serve_attachment(path)
+        key = (str(target), st.st_mtime_ns, st.st_size, width)
+        hit = attachment_thumbs.get(key)
+        if hit is None:
+            if st.st_size > thumbnails.MAX_SOURCE:
+                raise HTTPException(413, "too large to preview")
+            try:
+                data = await asyncio.to_thread(target.read_bytes)
+                small = await asyncio.to_thread(thumbnails.shrink, data, width)
+            except OSError:
+                raise HTTPException(404, "the file is gone") from None
+            except thumbnails.TooLarge:
+                raise HTTPException(413, "too large to preview") from None
+            hit = (small, "image/webp") if small is not None else (b"", "")  # empty: the original is small enough
+            attachment_thumbs.put(key, *hit)
+        if not hit[0]:
+            return serve_attachment(path)
+        return Response(hit[0], media_type=hit[1], headers={"Content-Security-Policy": PREVIEW_CSP,
+                        "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
+
     def mcp_vars() -> dict[str, str | list[str]]:
         """What the harness itself hands mcp.json's ${VAR}s; never a key the user enters."""
         return {"ZEN_VAULT_ROOT": str(h.config.vault_root), **AllowedFolders.load(h.config.vault_root).server_args()}
@@ -2023,6 +2057,7 @@ def create_app(h: Harness) -> FastAPI:
     app = FastAPI(title="zen-agents harness", version="0.0.1", lifespan=lifespan)
     app.state.open_tokens = open_tokens = OpenTokens()
     media_consent = MediaConsent()
+    attachment_thumbs = thumbnails.ThumbCache()  # copies of attached pictures, by (path, mtime, size, width)
     for router in app_routers:
         app.include_router(router)
     app.add_middleware(CORSMiddleware, allow_origins=list(h.config.gui_origins), allow_methods=["*"], allow_headers=["*"])
@@ -2036,11 +2071,21 @@ def create_app(h: Harness) -> FastAPI:
         return h.settings()
 
     @app.get("/media")
-    async def get_media(url: str, request: Request, ok: str = "") -> StreamingResponse:
+    async def get_media(url: str, request: Request, ok: str = "", w: int = 0) -> Response:
         """A remote image, video or PDF for the chat. A host off the trusted list needs `ok`, the consent
         token for this URL from `POST /media/consent`: the user clicked."""
+        clicked = media_consent.valid(url, ok)
+        if w:  # a copy fitted to the chat card or the viewer, never the original decoded by the page
+            if w not in thumbnails.SIZES:
+                raise HTTPException(422, f"w must be one of {', '.join(map(str, thumbnails.SIZES))}")
+            try:
+                data, kind = await h.media.thumbnail(url, clicked, w)
+            except MediaRefused as e:
+                raise HTTPException(e.status, str(e)) from None
+            return Response(data, media_type=kind, headers={"X-Content-Type-Options": "nosniff",
+                            "Content-Security-Policy": "sandbox", "Cache-Control": "private, max-age=3600"})
         try:
-            stream = await h.media.open(url, clicked=media_consent.valid(url, ok), range_header=request.headers.get("range"))
+            stream = await h.media.open(url, clicked=clicked, range_header=request.headers.get("range"))
         except MediaRefused as e:
             raise HTTPException(e.status, str(e)) from None
         return StreamingResponse(stream.body, status_code=stream.status, headers=stream.headers,
@@ -3270,10 +3315,12 @@ def create_app(h: Harness) -> FastAPI:
 
     @app.get("/conversations/{conv_id}/attachments/{attachment_id}")
     async def conversation_attachment(conv_id: str, attachment_id: str, preview: str = "",
-                                      studio: str = "", open_: str = Query("", alias="open")) -> Response:
+                                      studio: str = "", open_: str = Query("", alias="open"), w: int = 0) -> Response:
         att = h.conversations.attachment(conv_id, attachment_id)
         if att is None:
             raise HTTPException(404, "no such attachment")
+        if w and not studio and not open_:
+            return await attachment_thumbnail(att["path"], w)
         # a token is spent by the first GET that shows it, even one it does not open (wrong file, studio)
         opened = bool(open_) and open_tokens.redeem(open_, ("conversation", conv_id, attachment_id))
         return serve_attachment(att["path"], opened=opened and studio != "1", preview=preview == "1",
@@ -3689,8 +3736,10 @@ def create_app(h: Harness) -> FastAPI:
 
     @app.get("/rooms/{room_id}/attachments/{attachment_id}")
     async def room_attachment(room_id: str, attachment_id: str, preview: str = "",
-                              open_: str = Query("", alias="open")) -> FileResponse:
+                              open_: str = Query("", alias="open"), w: int = 0) -> Response:
         att = _room_attachment(room_id, attachment_id)
+        if w and not open_:
+            return await attachment_thumbnail(att.path, w)
         opened = bool(open_) and open_tokens.redeem(open_, ("room", room_id, attachment_id))
         return serve_attachment(att.path, opened=opened, preview=preview == "1")
 

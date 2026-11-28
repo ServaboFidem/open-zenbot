@@ -5,7 +5,7 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import { toString } from 'mdast-util-to-string';
-import { attachmentItem, fileName, isTrusted, mediaItems, mediaKind, previewFrameUrl, previewUrl, saveUrl, splitMedia, viewerFrameUrl } from '../../src/gui/media.js';
+import { CARD_WIDTH, TOO_LARGE, VIEWER_WIDTH, attachmentItem, failureFor, failureText, settleFailure, fileName, isTrusted, mediaItems, mediaKind, previewFrameUrl, previewUrl, saveUrl, sized, splitMedia, viewerFrameUrl } from '../../src/gui/media.js';
 
 const parse = md => unified().use(remarkParse).use(remarkGfm).parse(md);
 const split = md => { const tree = parse(md); const items = splitMedia(tree); return { items, tree, text: toString(tree) }; };
@@ -98,6 +98,41 @@ test('preview urls go through the harness and only trusted or unlocked hosts loa
   assert.equal(previewUrl('https://images.pexels.com/p/1.jpeg', ctx), 'http://127.0.0.1:8765/media?url=https%3A%2F%2Fimages.pexels.com%2Fp%2F1.jpeg');
   assert.equal(previewUrl('https://cdn.x.net/a.png', ctx), 'http://127.0.0.1:8765/media?url=https%3A%2F%2Fcdn.x.net%2Fa.png&ok=t0k%2Fn');
   assert.equal(previewUrl('https://cdn.x.net/b.png', ctx), null);
+});
+
+test('pictures load as the harness copies at the card and viewer widths, never the original', () => {
+  const ctx = { base: 'http://127.0.0.1:8765', trusted: ['images.pexels.com'], unlocked: new Map([['https://cdn.x.net/a.png', 't0k/n']]) };
+  assert.equal(CARD_WIDTH, 960); assert.equal(VIEWER_WIDTH, 2560);  // equal to thumbnails.SIZES
+  assert.equal(previewUrl('https://images.pexels.com/p/1.jpeg', ctx, CARD_WIDTH), 'http://127.0.0.1:8765/media?url=https%3A%2F%2Fimages.pexels.com%2Fp%2F1.jpeg&w=960');
+  assert.equal(previewUrl('https://cdn.x.net/a.png', ctx, VIEWER_WIDTH), 'http://127.0.0.1:8765/media?url=https%3A%2F%2Fcdn.x.net%2Fa.png&ok=t0k%2Fn&w=2560');
+  assert.equal(previewUrl('https://cdn.x.net/b.png', ctx, CARD_WIDTH), null);  // still waits for the click
+  assert.equal(sized('http://h/conversations/c/attachments/a', CARD_WIDTH), 'http://h/conversations/c/attachments/a?w=960');
+  assert.equal(sized('http://h/x?preview=1', CARD_WIDTH), 'http://h/x?preview=1&w=960');
+  assert.equal(sized('http://h/x', 0), 'http://h/x');
+  assert.equal(sized(null, CARD_WIDTH), null);
+  const remote = { src: 'https://images.pexels.com/p/1.jpeg', local: false };
+  assert.ok(!saveUrl(remote, 'http://h', '').includes('w='));  // Save... keeps the original
+});
+
+test('a picture too large to copy says so, and any other failure says it could not load', () => {
+  assert.equal(failureText('image', 413), TOO_LARGE);
+  assert.equal(TOO_LARGE, 'Too large to preview. Use Open or Save… for the full picture.');
+  assert.equal(failureText('image', 502), "Couldn't load this image");
+  assert.equal(failureText('image', 0), "Couldn't load this image");
+  assert.equal(failureText('video', 0), "Couldn't load this video");
+});
+
+test('a late status answer for another picture does not relabel the one on show', () => {
+  const a = 'http://h/media?url=a&w=2560', b = 'http://h/media?url=b&w=2560';
+  let f = { src: a, status: 0 };
+  f = { src: b, status: 0 };                      // the viewer moved on to b, which failed too
+  f = settleFailure(f, a, 413);                   // a's answer arrives late
+  assert.deepEqual(f, { src: b, status: 0 });
+  assert.equal(failureFor(f, b, 'image'), "Couldn't load this image");
+  f = settleFailure(f, b, 413);
+  assert.equal(failureFor(f, b, 'image'), TOO_LARGE);
+  assert.equal(failureFor(f, a, 'image'), null);  // a record for another picture says nothing
+  assert.equal(settleFailure(null, a, 413), null);
 });
 
 test('save urls carry the consent token for remote media', () => {

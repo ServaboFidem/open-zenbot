@@ -11,7 +11,7 @@ import pytest
 from src.harness.api import Harness, create_app
 from src.harness.bot import Bot
 from src.harness.config import HarnessConfig
-from src.harness.media import DEFAULT_TRUSTED, USER_AGENT, MediaProxy, host_trusted, trusted_hosts
+from src.harness.media import DEFAULT_TRUSTED, USER_AGENT, MediaProxy, host_trusted, trusted_hosts, wikimedia_thumb
 from src.memory.ledger import Ledger
 from src.skills.catalog import Catalog
 from src.skills.loader import load_skill
@@ -270,3 +270,131 @@ async def test_every_fetch_names_the_app_not_the_http_library():
         await stream.close()
     assert seen == [USER_AGENT] * 3  # a redirect's next hop too
     assert USER_AGENT.startswith("OpenZenBot/") and "python-httpx" not in USER_AGENT
+
+
+
+# The chat's picture copies (?w=): the page never decodes a full-size original.
+
+def big_jpeg(size=(3000, 2000)) -> bytes:
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", size, (90, 60, 30)).save(out, "JPEG")
+    return out.getvalue()
+
+
+def sized(url: str, w: int, ok: str = "") -> str:
+    return media(url, ok) + f"&w={w}"
+
+
+async def test_a_picture_copy_is_a_small_webp_and_is_cached(client, harness):
+    fetched = []
+
+    def picture(request: httpx.Request) -> httpx.Response:
+        fetched.append(str(request.url))
+        assert "range" not in request.headers
+        return httpx.Response(200, content=big_jpeg(), headers={"Content-Type": "image/jpeg"})
+
+    harness.media = proxy(picture)
+    url = "https://images.pexels.com/photos/1/p.jpeg"
+    r = await client.get(sized(url, 960))
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["content-security-policy"] == "sandbox"
+    from PIL import Image
+    import io
+    assert Image.open(io.BytesIO(r.content)).size == (960, 640)
+    assert (await client.get(sized(url, 960))).content == r.content and len(fetched) == 1  # the second came from the cache
+    v = await client.get(sized(url, 2560))
+    assert Image.open(io.BytesIO(v.content)).size == (2560, 1707) and len(fetched) == 2
+
+
+async def test_a_small_picture_comes_back_as_it_was(client, harness):
+    harness.media = proxy(jpeg)
+    r = await client.get(sized("https://images.pexels.com/photos/1/p.jpeg", 960))
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == b"\xff\xd8jpegbytes"
+
+
+async def test_a_copy_still_needs_the_click_for_an_untrusted_host(client, harness):
+    harness.media = proxy(lambda request: httpx.Response(200, content=big_jpeg(), headers={"Content-Type": "image/jpeg"}))
+    url = "https://cdn.example.net/a.jpeg"
+    assert (await client.get(sized(url, 960))).status_code == 403
+    r = await client.get(sized(url, 960, await consent(client, url)))
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert (await client.get(sized(url, 960))).status_code == 403  # a copy made on a click is not served without one
+
+
+async def test_a_copy_is_only_made_at_the_two_widths(client, harness):
+    harness.media = proxy(jpeg)
+    assert (await client.get(sized("https://images.pexels.com/p.jpeg", 500))).status_code == 422
+
+
+async def test_a_copy_of_a_video_or_pdf_is_415(client, harness):
+    harness.media = proxy(lambda request: httpx.Response(200, content=b"%PDF-1.7", headers={"Content-Type": "application/pdf"}))
+    assert (await client.get(sized("https://images.pexels.com/a.pdf", 960))).status_code == 415
+
+
+async def test_a_picture_too_large_to_copy_is_413(client, harness, monkeypatch):
+    from src.harness import thumbnails
+    monkeypatch.setattr(thumbnails, "MAX_SOURCE", 1000)
+    harness.media = proxy(lambda request: httpx.Response(200, content=big_jpeg(), headers={"Content-Type": "image/jpeg"}))
+    assert (await client.get(sized("https://images.pexels.com/big.jpeg", 960))).status_code == 413
+
+
+GASSED = "https://upload.wikimedia.org/wikipedia/commons/d/d3/John_Singer_Sargent_-_Gassed_%281919%29.jpg"
+
+
+def test_wikimedia_originals_map_to_its_standard_smaller_versions():
+    name = "John_Singer_Sargent_-_Gassed_%281919%29.jpg"
+    assert wikimedia_thumb(GASSED, 960) == f"https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/{name}/960px-{name}"
+    assert wikimedia_thumb(GASSED, 2560).endswith(f"/1920px-{name}")  # Wikimedia does not make 2560
+    for other in ("https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/X.jpg/960px-X.jpg",  # a thumbnail already
+                  "https://upload.wikimedia.org/wikipedia/commons/d/d3/X.tif",                    # another thumbnail name
+                  "https://upload.wikimedia.org/wikipedia/commons/d/e3/X.jpg",                    # folders that do not nest
+                  "https://upload.wikimedia.org/wikipedia/commons/d/d3/X.jpg?x=1",
+                  "http://upload.wikimedia.org/wikipedia/commons/d/d3/X.jpg",
+                  "https://images.pexels.com/wikipedia/commons/d/d3/X.jpg"):
+        assert wikimedia_thumb(other, 960) is None, other
+    assert wikimedia_thumb(GASSED, 500) is None
+
+
+async def test_a_wikimedia_picture_comes_from_its_smaller_version(client, harness):
+    asked = []
+
+    def wikimedia(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if "/thumb/" in request.url.path:
+            return httpx.Response(200, content=big_jpeg((960, 640)), headers={"Content-Type": "image/jpeg"})
+        return httpx.Response(200, content=b"x" * 100, headers={"Content-Type": "image/jpeg", "Content-Length": "205735670"})
+
+    harness.media = proxy(wikimedia, hosts=("upload.wikimedia.org",))
+    r = await client.get(sized(GASSED, 960))
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"  # already 960: sent as Wikimedia made it
+    assert len(asked) == 1 and asked[0].endswith("/960px-John_Singer_Sargent_-_Gassed_(1919).jpg")
+
+
+async def test_a_refused_wikimedia_size_falls_back_to_the_original(client, harness):
+    asked = []
+
+    def wikimedia(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if "/thumb/" in request.url.path:
+            return httpx.Response(429, text="slow down")
+        return httpx.Response(200, content=big_jpeg(), headers={"Content-Type": "image/jpeg"})
+
+    harness.media = proxy(wikimedia, hosts=("upload.wikimedia.org",))
+    r = await client.get(sized(GASSED, 960))
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp" and len(asked) == 2
+
+
+async def test_a_picture_refused_as_too_large_is_not_fetched_again(client, harness):
+    asked = []
+
+    def huge(request: httpx.Request) -> httpx.Response:
+        asked.append(1)
+        return httpx.Response(200, content=b"x" * 100, headers={"Content-Type": "image/jpeg", "Content-Length": "205735670"})
+
+    harness.media = proxy(huge)
+    url = "https://images.pexels.com/huge.jpeg"
+    assert (await client.get(sized(url, 960))).status_code == 413
+    assert (await client.get(sized(url, 960))).status_code == 413 and len(asked) == 1  # the GUI asks again to learn why
+

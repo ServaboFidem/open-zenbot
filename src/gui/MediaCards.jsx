@@ -7,7 +7,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Spinner } from '@fluentui/react-components';
 import { ArrowDownload20Regular, Copy20Regular, Dismiss24Regular, DocumentPdf24Regular, DocumentText24Regular, Eye20Regular, Flowchart24Regular, Image24Regular, Open20Regular, Video24Regular } from '@fluentui/react-icons';
-import { previewFrameUrl, previewUrl, saveUrl, viewerFrameUrl } from './media.js';
+import { CARD_WIDTH, VIEWER_WIDTH, failureFor, previewFrameUrl, previewUrl, saveUrl, settleFailure, sized, viewerFrameUrl } from './media.js';
 import { loadPdf, renderPage, usingPdf } from './pdf.js';
 import { createApi, harnessUrl } from './api';
 
@@ -43,7 +43,8 @@ export function MediaProvider({ base, trusted, notify, scope, children }) {
 const FALLBACK = { base: harnessUrl(), trusted: DEFAULT_TRUSTED, unlocked: new Map(), unlock: () => {}, notify: () => {} };
 const useMedia = () => useContext(MediaContext) || FALLBACK;
 
-const srcOf = (url, item, ctx) => (!url ? null : item.local ? url : previewUrl(url, ctx));
+// `width` asks the harness for a picture's copy (a card, the viewer); Save… always fetches the original (saveUrl).
+const srcOf = (url, item, ctx, width = 0) => (!url ? null : item.local ? sized(url, width) : previewUrl(url, ctx, width));
 const hostOf = url => { try { return new URL(url).hostname; } catch { return 'another site'; } };
 const captionText = item => item.caption.map(s => s.text).join(' ');
 const KIND_ICON = { image: Image24Regular, video: Video24Regular, pdf: DocumentPdf24Regular, diagram: Flowchart24Regular, file: DocumentText24Regular };
@@ -90,17 +91,30 @@ function Locked({ kind, item, label, onLoad }) {
   return <div className="media-locked"><span>{kind === 'video' ? 'Video' : kind === 'image' ? 'Image' : 'File'} from {hostOf(item.src)}</span><Button size="small" onClick={onLoad}>{label}</Button></div>;
 }
 
+// A picture that did not load: why, for the words shown. The browser does not say, so a failed picture's address is
+// asked once more for its status (a refusal is a few bytes); a 413 is one too large to preview.
+function useFailure(src, kind) {
+  const [failure, setFailure] = useState(null);  // null, or { src, status } once that picture failed
+  useEffect(() => setFailure(null), [src]);
+  const onError = useCallback(() => {
+    const probed = src;
+    setFailure({ src: probed, status: 0 });
+    if (kind !== 'image' || !probed) return;
+    fetch(probed).then(r => { setFailure(f => settleFailure(f, probed, r.status)); r.body?.cancel?.().catch(() => {}); }, () => {});
+  }, [src, kind]);
+  return [failureFor(failure, src, kind), onError];
+}
+
 function VisualCard({ item, onView }) {
   const ctx = useMedia();
-  const [failed, setFailed] = useState(false);
-  const src = srcOf(item.src, item, ctx);
-  const poster = srcOf(item.poster, item, ctx);
-  useEffect(() => setFailed(false), [src]);
+  const src = srcOf(item.src, item, ctx, item.kind === 'image' ? CARD_WIDTH : 0);
+  const poster = srcOf(item.poster, item, ctx, CARD_WIDTH);
+  const [failed, onError] = useFailure(src, item.kind);
   let preview;
   if (!src) preview = <Locked kind={item.kind} item={item} label={item.kind === 'video' ? 'Load video' : 'Load image'} onLoad={() => ctx.unlock([item.src, item.poster])}/>;
-  else if (failed) preview = <div className="media-placeholder">Couldn't load this {item.kind}</div>;
-  else if (item.kind === 'video') preview = <video className="media-preview" src={src} poster={poster || undefined} controls preload="none" onError={() => setFailed(true)}/>;
-  else preview = <button type="button" className="media-preview-button" onClick={onView} aria-label={`View ${captionText(item)}`}><img className="media-preview" src={src} alt={captionText(item)} loading="lazy" onError={() => setFailed(true)}/></button>;
+  else if (failed) preview = <div className="media-placeholder" role="status">{failed}</div>;
+  else if (item.kind === 'video') preview = <video className="media-preview" src={src} poster={poster || undefined} controls preload="none" onError={onError}/>;
+  else preview = <button type="button" className="media-preview-button" onClick={onView} aria-label={`View ${captionText(item)}`}><img className="media-preview" src={src} alt={captionText(item)} loading="lazy" decoding="async" onError={onError}/></button>;
   return <figure className="media-card">
     {preview}
     <Caption item={item}/>
@@ -186,12 +200,14 @@ function useOpenToken(src, wanted, base) {
 
 function MediaViewer({ item, onClose }) {
   const ctx = useMedia();
-  const src = item ? srcOf(item.src, item, ctx) : null;
-  const poster = item ? srcOf(item.poster, item, ctx) : null;
+  const src = item ? srcOf(item.src, item, ctx, item.kind === 'image' ? VIEWER_WIDTH : 0) : null;
+  const poster = item ? srcOf(item.poster, item, ctx, VIEWER_WIDTH) : null;
   const token = useOpenToken(src, item?.kind === 'diagram' && item.local, ctx.base);
+  const [failed, onError] = useFailure(src, item?.kind);
   let body = null;
   if (item && !src) body = <p className="media-viewer-note">Loading…</p>;
-  else if (item?.kind === 'image') body = <img className="media-viewer-image" src={src} alt={captionText(item)}/>;
+  else if (item?.kind === 'image' && failed) body = <p className="media-viewer-note" role="status">{failed}</p>;
+  else if (item?.kind === 'image') body = <img className="media-viewer-image" src={src} alt={captionText(item)} decoding="async" onError={onError}/>;
   else if (item?.kind === 'video') body = <video className="media-viewer-image" src={src} poster={poster || undefined} controls autoPlay/>;
   else if (item?.kind === 'pdf') body = <PdfPages url={src}/>;
   else if (item?.kind === 'diagram') body = <iframe className="media-viewer-frame" sandbox="allow-scripts" src={item.local ? viewerFrameUrl(src, token) : src} title={item.name}/>;

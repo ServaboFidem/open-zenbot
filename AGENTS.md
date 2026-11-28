@@ -2033,6 +2033,45 @@ harness's. Tests never touch the network or a real model: a fake provider and `h
 additions in `tests/test_openrouter.py`, `tests/test_task_loop.py`, `tests/test_compaction.py` and
 `tests/test_conversations.py`; GUI `tests/gui/chat-files.test.mjs`, `api.test.mjs` and `save-media.test.mjs`.
 
+### Pictures in the chat
+
+The chat never shows a picture's full-size original: a museum's can be a 9 MB, 5,279 x 6,703 JPEG, about 142 MB of
+pixels once decoded, for a card a few hundred pixels wide, and a few of them made the page stop answering. A card
+asks for a copy at most 960 px on its longer side and the large viewer one at most 2,560 px (`?w=960`, `?w=2560`;
+`thumbnails.SIZES`, `media.js` `CARD_WIDTH` and `VIEWER_WIDTH`: keep them equal). Save... still fetches the original.
+
+- **Where.** `GET /media?url=...&w=` (a remote picture, through `MediaProxy.thumbnail`, which fetches with `open`'s
+  trust, consent, redirect and address checks) and `GET /conversations/{id}/attachments/{att}?w=` and
+  `/rooms/{id}/attachments/{att}?w=` (a picture a bot attached, `attachment_thumbnail` in `api.py`, with
+  `serve_attachment`'s checks). Any other width is 422.
+- **The copy** (`src/harness/thumbnails.py` `shrink`, in a worker thread): a JPEG is scaled while it decodes
+  (`draft`), turned upright by its EXIF orientation, fitted to the box and saved as a WebP at quality 82 with no
+  metadata. A picture already within the box, an animated one, or one Pillow cannot read is answered as it came. More
+  than 60,000,000 bytes (`MAX_SOURCE`) or 150,000,000 pixels (`MAX_PIXELS`, and Pillow's own bomb limit) is 413, never
+  sent on as it is; anything but an image from `/media` is 415. The card and the viewer then say `TOO_LARGE` ("Too
+  large to preview. Use Open or Save... for the full picture."): a picture that fails asks its address once more for
+  the status (`MediaCards.jsx` `useFailure`, `media.js` `failureText`), and a refusal is remembered so that ask is
+  answered without fetching again (`TOO_LARGE_MARK`).
+- **Wikimedia.** An original on `upload.wikimedia.org` (`/wikipedia/<project>/<a>/<ab>/<name>`, jpg, png, gif or
+  webp) is asked for first as Wikimedia's own smaller version (`media.wikimedia_thumb`: `.../thumb/.../<n>px-<name>`,
+  `WIKIMEDIA_WIDTHS`: 960 for a card, 1,920 for the viewer, since Wikimedia makes only standard widths and answers 400
+  for others, 2,560 included). A refused one (a 4xx, a 429 rate limit, anything) falls back to the original.
+- **Cache.** In memory, least recently used first out, up to 96,000,000 bytes (`ThumbCache`): remote copies by URL,
+  width and whether the user clicked (a redirect to an untrusted host is followed only on a click, so a copy made on a
+  click is never served without one); attached ones by path, modification time, size and width. Lost at restart.
+- **Not changed.** Pictures the user sends are already stored at most 2,048 px (`chat_files.to_webp`) and are shown as
+  stored. Video, PDFs and diagrams load as before.
+- **Measured** (2026-11-28, one machine): the 9.3 MB Wikimedia original became a 71 KB WebP (756 x 960, 2.9 MB
+  decoded) in 2.0 s including the download; a cached copy answered at once. Seen in Playwright Chromium against a
+  throwaway harness with a copy of that conversation: every card loaded a copy (largest side 960 px) and the viewer a
+  2,560 px one. The same reply links Wikimedia's `Gassed (1919).jpg`, 205,735,670 bytes, which the page used to
+  download and decode whole; through Wikimedia's smaller versions it is now 90 KB for the card (960 x 362) and 293 KB
+  for the viewer (1,920 x 723). Wikimedia answered 960, 1,280 and 1,920 px and refused 1,000 and 2,560 px (400), and
+  answered 429 to quick repeated requests from curl. Not seen in the Electron app.
+
+Tests: `tests/test_thumbnails.py`, the `?w=` cases in `tests/test_media.py` and
+`test_an_attached_picture_has_a_copy_for_the_chat` in `tests/test_api.py`; GUI `tests/gui/media.test.mjs`.
+
 ### Spoken briefings
 
 ZenBot can speak a morning briefing on the owner's Sonos speakers: at set days and times every chosen speaker stops what
