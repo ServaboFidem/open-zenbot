@@ -255,6 +255,8 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
       // Nothing is sent with the bearer before our child has said it is listening: until then whatever answers on
       // the port may be a stray that took it first. After that, only an answer to our token counts.
       if (ready && (await whoAnswers(c)) === 'ours') {
+        // a stop() that ran while /bots was out has closed the gate: the 200 must not open it again
+        if (stopped || stopping) return { ok: false, reason: 'stopped', detail: '' };
         if (exited || child !== c) continue;
         started = true;
         gate.open(c);

@@ -547,3 +547,15 @@ test('the gate never answers without a token, opens only with a holder, and clos
   assert.equal(g.headers(), null);
   assert.throws(() => g.open());
 });
+
+test('a stop() that runs while the launch poll waits on /bots is not undone by its 200: the gate stays shut', async () => {
+  const gate = createGate(() => 'tok');
+  let stopping = null;
+  const { t, h } = rig({ healthy: mine, gate, bots: () => { if (!stopping) stopping = h.stop(); return 200; } });
+  t.dies = true;
+  const result = await h.start();
+  await stopping;
+  assert.deepEqual(result, { ok: false, reason: 'stopped', detail: '' });
+  assert.equal(gate.headers(), null);
+  assert.equal(gate.token(), '');
+});
