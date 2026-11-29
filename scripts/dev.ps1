@@ -42,22 +42,18 @@ $rng.Dispose()
 $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 [Array]::Clear($bytes, 0, $bytes.Length)
 
-# The settings folder beside the vault, found as the app finds it: ZEN_VAULT from the shell, else .env, else the default.
-function Get-SettingsDir {
-    $vault = $env:ZEN_VAULT
-    if (-not $vault) {
-        $envFile = Join-Path $root '.env'
-        if (Test-Path $envFile) {
-            foreach ($line in Get-Content $envFile) {
-                if ($line -match '^\s*(?:export\s+)?ZEN_VAULT\s*=\s*(.*?)\s*$') { $vault = $Matches[1].Trim('"', "'") }
-            }
-        }
-    }
-    if (-not $vault) { $vault = '~/.zen-agents/vault' }
-    if ($vault.StartsWith('~')) { $vault = Join-Path $HOME $vault.Substring(1).TrimStart('/', '\') }
-    if (-not [System.IO.Path]::IsPathRooted($vault)) { $vault = Join-Path $root $vault }
-    $vault = [System.IO.Path]::GetFullPath($vault).TrimEnd('\', '/')
-    return (Join-Path (Split-Path -Parent $vault) ((Split-Path -Leaf $vault) + '-settings'))
+# The settings folder beside the vault, found by the app's own code, since the app is what checks the token file is
+# directly in it (harness-auth.cjs tokenFromFile): ZEN_VAULT from the shell, else the repo's .env read by
+# src/electron/env-file.cjs (Node's parseEnv: quotes, inline comments, export), else the default
+# (src/electron/tracing-settings.cjs settingsDir). The JavaScript holds no double quote, which Windows PowerShell 5.1
+# would mangle on its way to node.
+function Get-SettingsDir([string]$EnvFile = (Join-Path $root '.env'), [string]$Base = $root) {
+    $js = "const [dir, envFile, base] = process.argv.slice(1); const path = require('path'); " +
+          "require(path.join(dir, 'env-file.cjs')).loadEnvFile(envFile); " +
+          "process.stdout.write(require(path.join(dir, 'tracing-settings.cjs')).settingsDir(process.env, base));"
+    $dir = & node -e $js (Join-Path $root 'src\electron') $EnvFile $Base
+    if ($LASTEXITCODE -ne 0 -or -not $dir) { throw 'could not find the settings folder' }
+    return $dir
 }
 
 $env:ZEN_PORT = "$Port"
