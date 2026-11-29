@@ -100,3 +100,85 @@ def test_tracing_scrubs_before_sending(monkeypatch):
     telemetry.init_tracing({telemetry.DSN_ENV: "https://k@glitchtip.example/1"})
     assert calls[0]["before_send"] is telemetry.scrub_event
     assert calls[0]["before_send_transaction"] is telemetry.scrub_event
+
+
+async def test_a_request_that_raises_sends_no_token(monkeypatch, vault, tmp_path, example_skill_dir):
+    """Through the real middleware stack and a capturing transport: the bearer appears nowhere in what Sentry sends."""
+    import httpx
+    from sentry_sdk.transport import Transport
+
+    from src.harness.api import Harness, create_app
+    from src.harness.config import HarnessConfig
+    from src.memory.ledger import Ledger
+    from src.skills.catalog import Catalog
+
+    from .conftest import TEST_TOKEN, ScriptedProvider
+
+    sent: list[str] = []
+
+    class Capture(Transport):
+        def capture_envelope(self, envelope):
+            sent.extend(i.get_bytes().decode("utf-8", "replace") for i in envelope.items)
+
+    real_init = sentry_sdk.init
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kw: real_init(**{**kw, "transport": Capture}))
+    monkeypatch.setattr(telemetry, "_active", False)
+    cfg = HarnessConfig(vault_root=vault, skills_dir=example_skill_dir.parent, shell_cwd=tmp_path / "work")
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+    app = create_app(h)
+
+    @app.get("/boom")
+    async def boom():
+        raise RuntimeError("boom")
+
+    try:
+        assert telemetry.init_tracing({telemetry.DSN_ENV: "https://k@glitchtip.example/1"}) is True
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+            r = await c.get("/boom?exp=1&sig=s", headers={"Origin": "app://openzenbot", "Cookie": "c=" + TEST_TOKEN})
+        assert r.status_code == 500
+        sentry_sdk.flush()
+    finally:
+        sentry_sdk.get_client().close()
+        real_init(dsn="")
+        telemetry._active = False
+    blob = "\n".join(sent)
+    assert "RuntimeError" in blob  # the error was sent
+    assert TEST_TOKEN not in blob
+    assert "sig=s" not in blob
+
+
+def test_tracing_sends_no_local_variables(monkeypatch):
+    monkeypatch.setattr(telemetry, "_active", False)
+    calls = []
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kw: calls.append(kw))
+    telemetry.init_tracing({telemetry.DSN_ENV: "https://k@glitchtip.example/1"})
+    assert calls[0]["include_local_variables"] is False
+    assert calls[0]["before_breadcrumb"] is telemetry.scrub_breadcrumb
+
+
+def test_the_scrub_masks_registered_secrets_everywhere():
+    from src.memory.exclusion import exclusion
+
+    secret = "registered-secret-" + "q" * 20
+    exclusion.register_secret_value(secret)
+    event = {
+        "exception": {"values": [{"value": "failed with " + secret,
+                                  "stacktrace": {"frames": [{"vars": {"header": "Bearer " + secret}}]}}]},
+        "breadcrumbs": {"values": [{"data": {"url": "http://127.0.0.1:8765/media?url=u&ok=k&exp=1&sig=s"}}]},
+        "request": {"headers": {"Authorization": "Bearer x", "cookie": "a=b", "Accept": "*/*"},
+                    "url": "http://127.0.0.1:8765/uploads/a?exp=1&sig=s&w=960"},
+        "extra": {"t": (secret,)},
+        "spans": [{"description": "GET http://127.0.0.1:8765/uploads/a?open=o&w=1", "data": {"k": secret}}],
+    }
+    out = telemetry.scrub_event(event, {})
+    text = repr(out)
+    assert secret not in text
+    assert "sig=s" not in text and "ok=k" not in text and "open=o" not in text and "exp=1" not in text
+    assert out["request"]["headers"]["Authorization"] == "[filtered]"
+    assert out["request"]["headers"]["cookie"] == "[filtered]"
+    assert out["request"]["headers"]["Accept"] == "*/*"
+    assert out["request"]["url"] == "http://127.0.0.1:8765/uploads/a?exp=[filtered]&sig=[filtered]&w=960"
+    crumb = telemetry.scrub_breadcrumb({"data": {"url": "/media?sig=s", "auth": "x " + secret}}, {})
+    assert secret not in repr(crumb) and "sig=s" not in repr(crumb)
