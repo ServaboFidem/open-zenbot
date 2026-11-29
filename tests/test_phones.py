@@ -190,6 +190,48 @@ def test_new_code_voids_the_old(clock):
     p = Pairing(clock)
     old = p.make()["code"]
     new = p.make()["code"]
-    if old != new:
-        assert p.take(old) is False
+    assert old != new
+    assert p.take(old) is False
     assert p.take(new) is True
+
+
+def test_damaged_sentence_is_verbatim():
+    assert phones.DAMAGED == "The list of paired phones could not be read. No phone can sign in until it is fixed."
+
+
+def test_pairing_code_is_long_and_random(clock):
+    p = Pairing(clock)
+    assert len(p.make()["code"]) >= 43
+
+
+def test_revoke_holds_when_the_write_fails(store, monkeypatch):
+    async def go():
+        entry, cred = store.pair("Pixel")
+        ev = store.watch(entry["id"])
+
+        def boom():
+            raise OSError("disk full")
+
+        monkeypatch.setattr(store, "_write", boom)
+        assert store.revoke(entry["id"]) is True
+        assert store.match(cred) is None
+        assert ev.is_set()
+
+    asyncio.run(go())
+
+
+def test_revoke_all_and_expire_hold_when_the_write_fails(store, clock, monkeypatch):
+    async def go():
+        a, ca = store.pair("a")
+        b, cb = store.pair("b")
+        ea, eb = store.watch(a["id"]), store.watch(b["id"])
+
+        def boom():
+            raise OSError("disk full")
+
+        monkeypatch.setattr(store, "_write", boom)
+        clock.t += 91 * DAY
+        assert store.expire() == [a["id"], b["id"]]
+        assert ea.is_set() and eb.is_set() and store.match(ca) is None
+
+    asyncio.run(go())

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import logging
 import time
 import unicodedata
 from datetime import datetime, timezone
@@ -29,7 +30,7 @@ SEEN_WRITE_S = 600
 CODE_TTL_S = 600
 MAX_WRONG = 5
 PREFIX = "ozp_"
-DAMAGED = "The paired phones file could not be read. Phones are switched off until it is fixed or removed."
+DAMAGED = "The list of paired phones could not be read. No phone can sign in until it is fixed."
 BAD_NAME = "A phone's name must be 1 to 60 characters."
 FULL = "At most 10 phones. Revoke one first."
 
@@ -37,6 +38,7 @@ _ID = re.compile(r"[0-9a-f]{16}")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _UNUSED_S = UNUSED_DAYS * 86400
 _LINE_SEPARATORS = "  "
+log = logging.getLogger(__name__)
 
 
 class PhoneError(Exception):
@@ -121,6 +123,13 @@ class PhoneStore:
         tmp.replace(self.path)
         self._written_seen = {p["id"]: p["last_seen_at"] for p in self._phones}
 
+    def _save(self) -> None:
+        """Write the file; a failed write is logged by class name and never undoes an in-memory revoke."""
+        try:
+            self._write()
+        except OSError as e:
+            log.warning("phones: could not write the phones file (%s)", type(e).__name__)
+
     def _expired(self, p: dict[str, Any]) -> bool:
         last = p["last_seen_at"] if p["last_seen_at"] is not None else p["paired_at"]
         return self.clock() - last > _UNUSED_S
@@ -172,8 +181,8 @@ class PhoneStore:
         if len(keep) == len(self._phones):
             return False
         self._phones = keep
-        self._write()
         self._fire(phone_id)
+        self._save()
         return True
 
     def revoke_all(self) -> list[str]:
@@ -182,9 +191,9 @@ class PhoneStore:
         ids = [p["id"] for p in self._phones]
         if ids:
             self._phones = []
-            self._write()
             for i in ids:
                 self._fire(i)
+            self._save()
         return ids
 
     def expire(self) -> list[str]:
@@ -193,9 +202,9 @@ class PhoneStore:
         gone = [p["id"] for p in self._phones if self._expired(p)]
         if gone:
             self._phones = [p for p in self._phones if p["id"] not in gone]
-            self._write()
             for i in gone:
                 self._fire(i)
+            self._save()
         return gone
 
     def flush(self, force: bool = False) -> None:
@@ -234,7 +243,7 @@ class PhoneStore:
 
 
 class Pairing:
-    """One live pairing code at a time: eight digits, single use, ten minutes, five wrong tries."""
+    """One live pairing code at a time: 32 random bytes as URL-safe base64, single use, ten minutes, five wrong tries."""
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
@@ -244,7 +253,7 @@ class Pairing:
         self._voided = False
 
     def make(self) -> dict:
-        self._code = f"{secrets.randbelow(10**8):08d}"
+        self._code = secrets.token_urlsafe(32)
         self._expires = self.clock() + CODE_TTL_S
         self._wrong = 0
         self._voided = False
