@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import quote, quote_plus, urlencode
 import time
 from pathlib import Path
 
@@ -152,3 +153,55 @@ async def test_non_http_scope_passes_through():
     await mw({"type": "lifespan"}, None, None)
     assert seen == ["lifespan"]
     assert auth.WINDOW_S == 21600 and auth.MAX_AHEAD_S == 43260
+
+
+async def test_repeated_query_keys_refuse_a_signature():
+    a = ApiAuth(TOKEN)
+    base = {"url": "https://x/a.png", "ok": "k"}
+    q = a.sign("/media", base, time.time())
+    good = urlencode({**base, **q})
+    sq = a.sign("/uploads/x", {}, time.time())
+    async with _client_all() as c:
+        assert (await c.get("/media?" + good)).status_code == 200
+        assert (await c.get("/media?" + good + "&url=https://other")).status_code == 401
+        assert (await c.get("/media?" + good + "&url=https://x/a.png")).status_code == 401
+        up = urlencode(sq)
+        assert (await c.get("/uploads/x?" + up)).status_code == 200
+        assert (await c.get("/uploads/x?" + up + "&sig=" + sq["sig"])).status_code == 401
+        assert (await c.get("/uploads/x?" + up + "&exp=" + sq["exp"])).status_code == 401
+        h = {"Authorization": "Bearer " + TOKEN}
+        assert (await c.get("/media?" + good + "&url=https://other", headers=h)).status_code == 200
+
+
+def _client_all(now=None) -> httpx.AsyncClient:
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    app = Starlette(routes=[Route("/{p:path}", ok, methods=["GET", "HEAD"])])
+    clock = (lambda: now) if now is not None else None
+    wrapped = AuthMiddleware(app, lambda: ApiAuth(TOKEN), clock)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://t")
+
+
+async def test_vectors_pass_the_middleware_as_a_browser_builds_them():
+    for e in json.loads(VECTORS.read_text(encoding="utf-8")):
+        segs = e["path"].split("/")[1:]
+        path = "/" + "/".join(quote(sg, safe="") for sg in segs)
+        qs = urlencode({**e["query"], "exp": e["exp"], "sig": e["sig"]}, quote_via=quote_plus)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=AuthMiddleware(
+                    Starlette(routes=[Route("/{p:path}", _ok, methods=["GET"])]),
+                    lambda t=e["token"]: ApiAuth(t),
+                    lambda n=e["now"]: n,
+                )
+            ),
+            base_url="http://t",
+        ) as c:
+            for tail in ("", "&w=960"):
+                r = await c.get(path + "?" + qs + tail)
+                assert r.status_code == 200, (e["path"], tail)
+
+
+async def _ok(request):
+    return PlainTextResponse("ok")

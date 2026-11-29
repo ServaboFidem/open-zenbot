@@ -17,11 +17,11 @@
   },
   {
     "token": "vector-token-not-real-0123456789abcdefghij",
-    "path": "/uploads/a/b",
+    "path": "/uploads/50%-off#1?.png",
     "query": {},
     "now": 1800000000,
     "exp": "1800036000",
-    "sig": "4EdsWX_npTG5STBNPjlFPWl8wbCBFxAPDoG1JwAbbog"
+    "sig": "wzJgcEfEGHd53Aqf66PPNJfhHeqZKa2mNm3Te_hStvw"
   },
   {
     "token": "vector-token-not-real-0123456789abcdefghij",

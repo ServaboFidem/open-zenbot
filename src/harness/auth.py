@@ -122,9 +122,11 @@ class AuthMiddleware:
             await self.app(scope, receive, send)
             return
         raw = parse_qs(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+        # A repeated key is read differently by different parsers: never sign for one.
+        repeated = any(len(v) > 1 for v in raw.values())
         query = {k: v[0] for k, v in raw.items() if v}
         now = self.clock() if self.clock else time.time()
-        if auth.signature_ok(method, path, query, now):
+        if not repeated and auth.signature_ok(method, path, query, now):
             await self.app(scope, receive, send)
             return
         await send(
