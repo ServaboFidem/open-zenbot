@@ -11,6 +11,8 @@
 //   killTree(pid) -> Promise<void>   Windows: taskkill /PID <pid> /T /F
 //   kill(pid, signal)                process.kill (negative pid = the process group on Linux and macOS)
 //   logStream: { write(chunk) }; sleep(ms) -> Promise<void>
+//   record: { read() -> {pid, started, port} | null, write(r), remove() }   <userData>/harness.json
+//   processStartTime(pid) -> Promise<string | null>   the same string for the same process, null when it is gone
 const path = require('node:path');
 const { uvEnv } = require('./runtime-paths.cjs');
 const { authHeaders } = require('./harness-auth.cjs');
@@ -21,6 +23,9 @@ const STOP_STEPS = 180; // 45 s, as scripts/dev.sh
 const TAIL_LINES = 40;
 const GRACE_MS = 100;
 const GRACE_STEPS = 20;
+const LEFTOVER_WAIT_STEPS = 60;  // a harness that does not take our token is given 60 s to go, polled once a second
+const LEFTOVER_STEP_MS = 1000;
+const PORT_FREE_STEPS = 40;      // after a leftover is stopped, up to 10 s for the port to free
 
 // Keep harness.log and one harness.log.1: call before opening the log for a new start.
 function rotateLog({ dir, fs, platform = process.platform }) {
@@ -33,7 +38,9 @@ function rotateLog({ dir, fs, platform = process.platform }) {
   fs.renameSync(current, old);
 }
 
-function createHarness({ paths, platform, port = 8765, baseEnv = process.env, token = '', spawn, fetch, portInUse, killTree, kill = process.kill.bind(process), logStream, sleep }) {
+const NO_RECORD = { read: () => null, write: () => {}, remove: () => {} };
+
+function createHarness({ paths, platform, port = 8765, baseEnv = process.env, token = '', spawn, fetch, portInUse, killTree, kill = process.kill.bind(process), logStream, sleep, record = NO_RECORD, processStartTime = async () => null }) {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const sep = platform === 'win32' ? ';' : ':';
   const url = `http://127.0.0.1:${port}`;
@@ -72,15 +79,27 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     return env;
   }
 
-  async function healthy() {
+  // Does something answer /health on our port (a bare call: all it says is ok)?
+  async function answering() {
     try {
-      // the bearer, so a harness of ours answers its full body (a bare /health says only ok)
-      const res = await fetch(`${url}/health`, token ? { headers: authHeaders(token) } : undefined);
+      const res = await fetch(`${url}/health`);
       if (!res || !res.ok) return false;
       const body = await res.json();
       return !!body && body.ok === true;
     } catch {
       return false;
+    }
+  }
+
+  // Is what answers on our port ours, that is, does it take this run's token? An authorized GET /bots: 200 is ours,
+  // any other answer (401 for another token) is not. 'none' when nothing answers.
+  async function whoAnswers() {
+    if (!(await answering())) return 'none';
+    try {
+      const res = await fetch(`${url}/bots`, { headers: authHeaders(token) });
+      return res && res.status === 200 ? 'ours' : 'other';
+    } catch {
+      return 'none';
     }
   }
 
@@ -114,6 +133,12 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
       windowsHide: true,
     });
     child = c;
+    // Remember which process this is, so a harness left running after a crash can be told from a stranger's.
+    if (c.pid) {
+      Promise.resolve(processStartTime(c.pid)).then(startedAt => {
+        if (startedAt && child === c && !exited) record.write({ pid: c.pid, started: startedAt, port });
+      }).catch(() => {});
+    }
     // The token goes in on stdin and nowhere else: never the environment or the command line. A child that dies at
     // once breaks the pipe; that must not take the main process down (its exit is handled below).
     if (c.stdin) {
@@ -128,6 +153,7 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     const gone = () => {
       if (child !== c || exited) return;
       exited = true;
+      record.remove();
       // It died on its own: what it started (a bot's shell command) is still in its group, and a restart would
       // know nothing of it. Asked to end now, while the group id is certainly still ours; stop() does its own.
       if (platform !== 'win32' && !stopping) { try { kill(-c.pid, 'SIGTERM'); } catch { /* nothing left */ } }
@@ -138,9 +164,58 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     c.on('error', err => { gone(); tail.push(`could not start: ${err && err.message}`); closed = true; });
   }
 
+  // Stops a process group (Linux, macOS) or tree (Windows) the way a child is stopped: TERM, then KILL after 45 s.
+  async function terminate(pid) {
+    if (platform === 'win32') {
+      await killTree(pid);
+      return;
+    }
+    const signal = sig => { try { kill(-pid, sig); } catch { /* already gone */ } };
+    // The group can outlive its leader (a shell command that ignores TERM), so the wait and the KILL are on the
+    // group, not on the Python process.
+    const groupGone = () => {
+      try { kill(-pid, 0); return false; } catch (err) { return !(err && err.code === 'EPERM'); }
+    };
+    signal('SIGTERM');
+    for (let i = 0; i < STOP_STEPS; i++) {
+      if (groupGone()) return;
+      await sleep(STOP_STEP_MS);
+    }
+    if (!groupGone()) signal('SIGKILL');
+  }
+
+  // A harness answering on our port that refuses this run's token. It is the one this app started earlier only when
+  // harness.json names a process whose start time still matches (a reused pid does not).
+  async function leftoverIsOurs() {
+    const r = record.read();
+    if (!r || !Number.isInteger(r.pid) || r.pid <= 0 || r.port !== port || typeof r.started !== 'string') return null;
+    const now = await processStartTime(r.pid);
+    return now && now === r.started ? r : null;
+  }
+
+  async function replaceLeftover() {
+    for (let i = 0; i < LEFTOVER_WAIT_STEPS; i++) {
+      if (stopped) return { ok: false, reason: 'stopped', detail: '' };
+      await sleep(LEFTOVER_STEP_MS);
+      if (!(await answering())) return null;  // it went by itself
+    }
+    const mineToStop = await leftoverIsOurs();
+    if (!mineToStop) return { ok: false, reason: 'foreign', detail: `Another OpenZenBot is already running on port ${port}. Quit it and start again.` };
+    if (stopped) return { ok: false, reason: 'stopped', detail: '' };
+    await terminate(mineToStop.pid);
+    record.remove();
+    for (let i = 0; i < PORT_FREE_STEPS && await portInUse(port); i++) await sleep(STOP_STEP_MS);
+    return null;
+  }
+
   async function doStart() {
     if (stopped) return { ok: false, reason: 'stopped', detail: '' };
-    if (await healthy()) return { ok: true, adopted: true };
+    const who = await whoAnswers();
+    if (who === 'ours') return { ok: true, adopted: true };
+    if (who === 'other') {
+      const r = await replaceLeftover();
+      if (r) return r;
+    }
     if (await portInUse(port)) return { ok: false, reason: 'port-in-use', detail: `Port ${port} is in use by another program.` };
     if (stopped) return { ok: false, reason: 'stopped', detail: '' };
     launch();
@@ -152,7 +227,9 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
         await sleep(GRACE_MS);
         continue;
       }
-      if (await healthy()) {
+      // only an answer to our token counts: a stray holding the port would answer 401, and our child would not
+      // have been able to take the port
+      if ((await whoAnswers()) === 'ours') {
         if (exited) continue;
         started = true;
         return { ok: true, adopted: false };
@@ -173,22 +250,7 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     const c = child;
     if (!c || exited) return;
     stopping = true;
-    if (platform === 'win32') {
-      await killTree(c.pid);
-      return;
-    }
-    const signal = sig => { try { kill(-c.pid, sig); } catch { /* already gone */ } };
-    // The group can outlive its leader (a shell command that ignores TERM), so the wait and the KILL are on the
-    // group, not on the Python process.
-    const groupGone = () => {
-      try { kill(-c.pid, 0); return false; } catch (err) { return !(err && err.code === 'EPERM'); }
-    };
-    signal('SIGTERM');
-    for (let i = 0; i < STOP_STEPS; i++) {
-      if (groupGone()) return;
-      await sleep(STOP_STEP_MS);
-    }
-    if (!groupGone()) signal('SIGKILL');
+    await terminate(c.pid);
   }
 
   return {

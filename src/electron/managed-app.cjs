@@ -84,6 +84,8 @@ function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, 
       paths, platform, port, spawn, killTree, logStream: harnessLog, sleep, token: runToken,
       fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }),
       portInUse: host.portInUseWith(nodeNet),
+      record: host.harnessRecord(fs, path.join(path.dirname(paths.envFile), 'harness.json')),
+      processStartTime: host.processStartTime({ platform, readFile: f => fs.promises.readFile(f, 'utf8'), execFile }),
     });
   }
 

@@ -154,4 +154,51 @@ function readStamp(fs, file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-module.exports = { createRun, createExtract, killTreeWith, freeBytesWith, findNodeWith, nodeMajor, portInUseWith, fileSha256, readStamp, isFile };
+// When a process started, as a string that is the same for the same process and differs for a reused pid. Linux:
+// field 22 of /proc/<pid>/stat (clock ticks since boot), read after the last ")" since the name can hold spaces and
+// parentheses. Windows: PowerShell's StartTime in UTC, run with no shell. null when the process is gone or on any
+// error. The pid must be a positive integer before it goes near a command.
+function processStartTime({ platform = process.platform, readFile, execFile, env = process.env }) {
+  return async pid => {
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    try {
+      if (platform === 'win32') {
+        const ps = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        const out = await new Promise((resolve, reject) => {
+          execFile(ps, ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`],
+            { windowsHide: true, timeout: 10000 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+        });
+        return out.trim() || null;
+      }
+      const stat = String(await readFile(`/proc/${pid}/stat`));
+      const fields = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/);  // fields[0] is field 3
+      return fields[19] || null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+// <userData>/harness.json: { pid, started, port } of the harness this app started. A file that cannot be read or
+// parsed counts as none; a write goes to a temporary name and is renamed into place.
+function harnessRecord(fs, file) {
+  return {
+    read() {
+      try {
+        const r = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return r && Number.isInteger(r.pid) && typeof r.started === 'string' && Number.isInteger(r.port) ? r : null;
+      } catch { return null; }
+    },
+    write(r) {
+      try {
+        const tmp = `${file}.tmp`;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(tmp, JSON.stringify(r));
+        fs.renameSync(tmp, file);
+      } catch { /* a record that cannot be written only means a leftover is not replaced later */ }
+    },
+    remove() { try { fs.rmSync(file, { force: true }); } catch { /* nothing to remove */ } },
+  };
+}
+
+module.exports = { processStartTime, harnessRecord, createRun, createExtract, killTreeWith, freeBytesWith, findNodeWith, nodeMajor, portInUseWith, fileSha256, readStamp, isFile };

@@ -72,6 +72,15 @@ function failedView(harness) {
       detail: text(harness.detail),
     };
   }
+  if (harness && harness.reason === 'foreign') {
+    return {
+      heading: 'OpenZenBot is already running',
+      body: text(harness.detail) || 'Another OpenZenBot is already running. Quit it and start again.',
+      steps: [],
+      actions: ['open-logs'],
+      detail: '',
+    };
+  }
   if (harness && harness.reason === 'port-in-use') {
     return {
       heading: 'Port 8765 is in use',

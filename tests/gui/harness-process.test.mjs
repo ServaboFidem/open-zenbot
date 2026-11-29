@@ -19,21 +19,30 @@ function fakeChild(pid = 4242) {
   return c;
 }
 
-function rig({ platform = 'linux', healthy = () => false, portBusy = false, baseEnv = { PATH: '/usr/bin' } } = {}) {
+// bots(t) is the status GET /bots answers (200 for the run's token, 401 for another); record is what harness.json
+// holds; startTimes maps a pid to what processStartTime answers (absent: the process is gone).
+function rig({ platform = 'linux', healthy = () => false, bots = () => 200, portBusy = () => false, record = null, startTimes = {}, baseEnv = { PATH: '/usr/bin' } } = {}) {
   const resources = platform === 'win32' ? 'C:\\App\\resources' : '/opt/OpenZenBot/resources';
   const userData = platform === 'win32' ? 'C:\\Users\\a\\AppData\\Roaming\\OpenZenBot' : '/home/a/.config/OpenZenBot';
   const paths = runtimePaths({ userData, resources, platform });
-  const t = { spawned: [], kills: [], tree: [], log: [], sleeps: 0, polls: 0, child: null, onSleep: () => {}, groupAlive: true };
+  const t = { spawned: [], kills: [], tree: [], log: [], sleeps: 0, polls: 0, child: null, onSleep: () => {}, groupAlive: true, record, written: [], removed: 0, botCalls: [], startTimes, portChecks: 0 };
   const h = createHarness({
-    paths, platform, baseEnv,
+    paths, platform, baseEnv, token: 'tok',
     spawn: (cmd, args, opts) => { t.spawned.push([cmd, args, opts]); t.child = fakeChild(); return t.child; },
-    fetch: async () => { t.polls++; return { ok: true, json: async () => ({ ok: healthy(t) }) }; },
-    portInUse: async () => portBusy,
+    fetch: async (u, o) => {
+      if (u.endsWith('/bots')) { t.botCalls.push(o); return { ok: bots(t) === 200, status: bots(t), json: async () => [] }; }
+      t.polls++;
+      return { ok: true, status: 200, json: async () => ({ ok: healthy(t) }) };
+    },
+    portInUse: async () => { t.portChecks++; return portBusy(t); },
+    record: { read: () => t.record, write: r => { t.written.push(r); t.record = r; }, remove: () => { t.removed++; t.record = null; } },
+    processStartTime: async pid => (pid in t.startTimes ? t.startTimes[pid] : null),
     killTree: async pid => { t.tree.push(pid); },
     // signal 0 only asks whether the group is there (t.groupAlive); it is not recorded as a kill
     kill: (pid, sig) => {
       if (sig === 0) { if (!t.groupAlive) throw Object.assign(new Error('no such process'), { code: 'ESRCH' }); return; }
       t.kills.push([pid, sig]);
+      if (sig === 'SIGTERM' && t.dies) t.groupAlive = false;
     },
     logStream: { write: c => t.log.push(String(c)) },
     sleep: async () => { t.sleeps++; await t.onSleep(t); },
@@ -44,13 +53,14 @@ function rig({ platform = 'linux', healthy = () => false, portBusy = false, base
 test('a harness already answering /health is adopted and never stopped', async () => {
   const { t, h } = rig({ healthy: () => true });
   assert.deepEqual(await h.start(), { ok: true, adopted: true });
+  assert.equal(t.botCalls[0].headers.Authorization, 'Bearer ' + 'tok');
   assert.equal(t.spawned.length, 0);
   await h.stop();
   assert.deepEqual([t.kills, t.tree], [[], []]);
 });
 
 test('the port held by something else is reported, and nothing is spawned', async () => {
-  const { t, h } = rig({ portBusy: true });
+  const { t, h } = rig({ portBusy: () => true });
   assert.deepEqual(await h.start(), { ok: false, reason: 'port-in-use', detail: 'Port 8765 is in use by another program.' });
   assert.equal(t.spawned.length, 0);
 });
@@ -303,11 +313,78 @@ test('a stdin that errors (the child died at once) does not crash the main proce
   await new Promise(r => setImmediate(r));  // the error fires after start; an unhandled one would throw here
 });
 
-test('the health poll carries the bearer so adoption sees the full body', async () => {
-  const seen = [];
-  const { h } = rigWith({ token: 'abc', healthy: () => true, onFetch: (u, o) => seen.push(o) });
+// --- a harness already on the port: adopted only when it answers to this run's token ---
+const SENTENCE = 'Another OpenZenBot is already running on port 8765. Quit it and start again.';
+const mine = t => t.child !== null;
+
+test('a harness that answers 401 to the token and then stops answering is waited out, and a new one launched', async () => {
+  const { t, h } = rig({ healthy: t2 => mine(t2) || t2.polls <= 4, bots: t2 => (mine(t2) ? 200 : 401) });
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
+  assert.equal(t.spawned.length, 1);
+  assert.deepEqual([t.kills, t.tree], [[], []]);
+  assert.ok(t.sleeps >= 3);
+});
+
+test('a leftover of our own that stays is stopped like a child, the port is waited for, and a new one launched', async () => {
+  const { t, h } = rig({
+    healthy: t2 => mine(t2) || t2.kills.length === 0,
+    bots: t2 => (mine(t2) ? 200 : 401),
+    portBusy: t2 => !mine(t2) && t2.kills.length === 0,
+    record: { pid: 777, started: 'A', port: 8765 }, startTimes: { 777: 'A', 4242: 'B' },
+  });
+  t.dies = true;
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
+  assert.deepEqual(t.kills, [[-777, 'SIGTERM']]);
+  assert.equal(t.spawned.length, 1);
+  assert.ok(t.removed >= 1);
+  assert.deepEqual(t.written, [{ pid: 4242, started: 'B', port: 8765 }]);
+  assert.ok(t.sleeps >= 59);  // the 60 s wait ran first, polling about once a second
+});
+
+test('on Windows the leftover is stopped with killTree', async () => {
+  const { t, h } = rig({
+    platform: 'win32',
+    healthy: t2 => mine(t2) || t2.tree.length === 0,
+    bots: t2 => (mine(t2) ? 200 : 401),
+    portBusy: t2 => !mine(t2) && t2.tree.length === 0,
+    record: { pid: 777, started: 'A', port: 8765 }, startTimes: { 777: 'A' },
+  });
+  assert.equal((await h.start()).ok, true);
+  assert.deepEqual(t.tree, [777]);
+});
+
+test('a leftover whose pid was reused (another start time) is never stopped: foreign', async () => {
+  const { t, h } = rig({ healthy: () => true, bots: () => 401, record: { pid: 777, started: 'A', port: 8765 }, startTimes: { 777: 'Z' } });
+  assert.deepEqual(await h.start(), { ok: false, reason: 'foreign', detail: SENTENCE });
+  assert.deepEqual([t.kills, t.tree, t.spawned.length], [[], [], 0]);
+});
+
+test('a recorded process that is gone (no start time) is foreign too, and nothing is stopped', async () => {
+  const { t, h } = rig({ healthy: () => true, bots: () => 401, record: { pid: 777, started: 'A', port: 8765 }, startTimes: {} });
+  assert.equal((await h.start()).reason, 'foreign');
+  assert.deepEqual([t.kills, t.tree], [[], []]);
+});
+
+test('with no record a harness answering 401 is foreign and never stopped', async () => {
+  const { t, h } = rig({ healthy: () => true, bots: () => 401 });
+  assert.deepEqual(await h.start(), { ok: false, reason: 'foreign', detail: SENTENCE });
+  assert.deepEqual([t.kills, t.tree, t.spawned.length], [[], [], 0]);
+});
+
+test('the launch poll counts only an answer to our token: a stray on the port is not our child', async () => {
+  const { t, h } = rig({ healthy: mine, bots: () => 401 });
+  t.onSleep = () => { if (t.sleeps === 3) t.child.emit('exit', 1, null); };
+  const r = await h.start();
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'exited');
+});
+
+test('the record is written once the child is spawned with its start time, and removed when it exits', async () => {
+  const { t, h } = rig({ healthy: mine, startTimes: { 4242: 'B' } });
   await h.start();
-  assert.equal(seen[0].headers.Authorization, 'Bearer abc');
+  assert.deepEqual(t.written, [{ pid: 4242, started: 'B', port: 8765 }]);
+  t.child.emit('exit', 1, null);
+  assert.equal(t.removed, 1);
 });
 
 function rigWith({ token, healthy, stdin, onFetch = () => {} }) {
@@ -317,7 +394,7 @@ function rigWith({ token, healthy, stdin, onFetch = () => {} }) {
   const h = createHarness({
     paths, platform, baseEnv: { PATH: '/usr/bin' }, token,
     spawn: (cmd, args, opts) => { t.spawned.push([cmd, args, opts]); t.child = fakeChild(); t.child.stdin = stdin; return t.child; },
-    fetch: async (u, o) => { onFetch(u, o); return { ok: true, json: async () => ({ ok: healthy(t) }) }; },
+    fetch: async (u, o) => { onFetch(u, o); return { ok: true, status: 200, json: async () => ({ ok: healthy(t) }) }; },
     portInUse: async () => false, killTree: async () => {}, kill: () => {},
     logStream: { write() {} }, sleep: async () => {},
   });
