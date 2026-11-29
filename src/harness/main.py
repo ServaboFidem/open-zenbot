@@ -124,7 +124,10 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 def read_token(stream: TextIO, limit: int = 200) -> str:
     """One line from the stream, stripped. The refusal never echoes the line: it may be a secret."""
-    token = stream.readline().strip()
+    try:
+        token = stream.readline().lstrip("\ufeff").strip()  # some Windows pipes start with a BOM
+    except (AttributeError, ValueError, OSError):  # no stdin, a closed one, or bytes that are not text
+        raise SystemExit("--token-stdin: standard input could not be read as text.") from None
     if not token:
         raise SystemExit("--token-stdin: no token on standard input.")
     if len(token) > limit or not TOKEN_RE.fullmatch(token):
@@ -139,8 +142,11 @@ def choose_token(argv: list[str], stdin: TextIO) -> tuple[str, bool]:
     return api_auth.new_token(), True
 
 
-def sign_in_line(token: str, host: str = "127.0.0.1", port: int = 8765) -> str:
-    return f"Developer sign-in: http://{host}:{port}/#token={token}"
+GUI_ADDRESS = "http://127.0.0.1:8080"  # where `npm run serve` shows the workspace
+
+
+def sign_in_line(token: str) -> str:
+    return f"Developer sign-in: {GUI_ADDRESS}/#token={token}"
 
 
 class QueryFreeAccess(logging.Filter):
@@ -198,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"zen-agents harness on http://{h.config.host}:{h.config.port}  provider={h.provider.kind}  scorer={h.scorer.kind if h.scorer else None}  "
           f"bots={len(h.bots)}  skills={len(h.catalog.skills())}  ledger={h.ledger.file}")
     if made_here:
-        print(sign_in_line(token, h.config.host, h.config.port), file=sys.stderr)
+        print(sign_in_line(token), file=sys.stderr)
     try:
         uvicorn.run(create_app(h), host=h.config.host, port=h.config.port, log_level="info", log_config=log_config())
     finally:
