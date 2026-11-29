@@ -103,7 +103,7 @@ You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/getting-sta
 
 Run it from a real terminal (sudo asks for a password) after `npm install`. The profile names the Electron binary by its full path, so run it again if the repo moves. Making `node_modules/electron/dist/chrome-sandbox` root-owned with mode 4755 also works, but `npm install` resets it. Don't start Electron with `--no-sandbox`: the design pane runs bot-made pages. This is only for running from source: the `.deb` installer ships its own profile for the installed app.
 
-`dev` runs `npm install` on the first start (when `node_modules` is missing), builds the GUI, starts the harness on `http://127.0.0.1:8765`, waits for it to answer and opens the app window. Closing the window stops the harness. Use `-Port 9000` (`--port 9000` on Linux) to move it to another port. `install-deps` takes `--dry-run` to show what it would do. A server whose tool is still missing shows "needs install" on the MCP servers page, with the fix and a Recheck button.
+`dev` runs `npm install` on the first start (when `node_modules` is missing), builds the GUI, starts the harness on `http://127.0.0.1:8765`, waits for it to answer and opens the app window. Closing the window stops the harness. The script makes the harness's sign-in token for that run and hands it to the harness and the app itself, so there is nothing to type. Starting the app alone with `npm start` shows only a page asking for the `dev` script. `dev` also prints a `Developer sign-in: http://127.0.0.1:8080/#token=...` link: to use a plain browser instead of the app window, serve the GUI with `npm run serve`, add `ZEN_GUI_ORIGINS=app://openzenbot,http://127.0.0.1:8080` to `.env`, and open that link. A browser tab without it can't reach the harness. Use `-Port 9000` (`--port 9000` on Linux) to move it to another port. `install-deps` takes `--dry-run` to show what it would do. A server whose tool is still missing shows "needs install" on the MCP servers page, with the fix and a Recheck button.
 
 No key is needed to start. The harness starts unbound, and you add your OpenRouter key on the app's Settings page. To set anything else, copy `.env.example` to `.env` at the repo root. It lists every variable with its default. A variable already set in the shell wins over the file. Restart after editing `.env`.
 
@@ -416,16 +416,18 @@ On first launch, with nothing in memory yet, the Overview offers to introduce yo
 
 ### HTTP API
 
-The app is a client of the harness's HTTP API, which you can also call directly:
+The app is a client of the harness's HTTP API. Every call needs the run's sign-in token, so you can call it directly only when running from source:
 
 ```sh
-curl -s localhost:8765/bots
-curl -s -X POST localhost:8765/bots/<bot_id>/tasks -H 'content-type: application/json' \
+curl -s localhost:8765/bots -H "Authorization: Bearer $TOKEN"
+curl -s -X POST localhost:8765/bots/<bot_id>/tasks -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"task":"Use the shell to run: uname -a. Report the kernel."}'
-curl -s localhost:8765/sessions/<session_id>
-curl -s localhost:8765/approvals?state=pending
-curl -s localhost:8765/ledger?n=20
+curl -s localhost:8765/sessions/<session_id> -H "Authorization: Bearer $TOKEN"
+curl -s 'localhost:8765/approvals?state=pending' -H "Authorization: Bearer $TOKEN"
+curl -s 'localhost:8765/ledger?n=20' -H "Authorization: Bearer $TOKEN"
 ```
+
+`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except three: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, and the Facebook helper's. The installed app's harness takes no curl: its token is never printed.
 
 The ledger is JSONL in a directory next to the vault (default
 `~/.zen-agents/vault-ledger/`). Set `ZEN_VAULT` to move it.
