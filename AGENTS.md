@@ -203,9 +203,10 @@ and does not close is in each feature's residual-risk paragraph below.
   lifespan first and binds after it, and exits when the bind fails), the harness prints one line on stdout:
   `openzenbot-ready <proof>`, the proof being `HMAC-SHA256(token, "openzenbot-ready-v1\n<port>")` as base64url
   (`auth.ready_proof`, `harness-auth.cjs` `readyProof`; one shared vector in `tests/test_auth.py` and
-  `tests/gui/harness-process.test.mjs`). It reveals nothing of the token, and only the holder of the token can make it,
-  so nothing the harness starts (an MCP server writing to the stderr it inherits, a probe) can print it. Every harness
-  prints it, a hand-started or developer one too.
+  `tests/gui/harness-process.test.mjs`). It reveals nothing of the token, and making it for a port needs the token, so
+  nothing the harness starts (an MCP server writing to the stderr it inherits, a probe) can work it out. It is the same
+  for every harness of one app run (one token, one port, across Restart and Try again), and once printed it is a known
+  string: see Known limits. Every harness prints it, a hand-started or developer one too.
 - **The check** (`AuthMiddleware`, pure ASGI, on the whole app, so a new route is covered with no change; added before
   CORS, so CORS wraps it and a 401 or a preflight carries the CORS headers). A request passes with the bearer (compared
   in constant time, `ApiAuth.bearer_ok`), as a `GET` or `HEAD` of a signed route with a good signature, or when it is one
@@ -306,7 +307,8 @@ and does not close is in each feature's residual-risk paragraph below.
     settings folder, closes it to this account (`icacls /inheritance:r /grant:r *<SID>:(R,W,D)`), writes the token and
     runs `npm start -- --zen-token-file=<path>`; a file the app has not deleted is removed in a `finally`. That file is
     the only place the token touches disk. The settings folder is found by the app's own code, run through `node`
-    (`Get-SettingsDir`: `env-file.cjs`, Node's `parseEnv`, then `tracing-settings.cjs` `settingsDir`), since the app
+    (`Get-SettingsDir`: `env-file.cjs`, Node's `parseEnv`, then `tracing-settings.cjs` `settingsDir`; node writes the
+    folder percent-encoded, so a non-ASCII path such as `C:\Users\José` survives the console's code page), since the app
     is what checks the file is directly in it; checked by hand against scratch `.env` files (a double-quoted path with
     a space and a comment, single quotes, an unquoted value with a comment, `export`, a relative path, a commented-out
     line, the shell's `ZEN_VAULT` winning). The harness reads `.env` with python-dotenv, which decodes escapes inside
@@ -335,8 +337,10 @@ and does not close is in each feature's residual-risk paragraph below.
   'foreign'`, plain text) and waits for the owner. With nothing answering, the port-in-use check runs, then the launch.
   The launch poll sends nothing with the bearer until our child has printed its ready line on its own stdout (whole on
   its line; stderr, which what the harness starts shares, does not count, and the line is kept out of the setup page's
-  tail): a stray that took the port before our child's bind made that bind fail, so once the line is read the listener
-  is our child. Then it counts only an authorized `GET /bots` answering 200, sent only while our child's exit has not
+  tail). A stray that holds `127.0.0.1:<port>` before our child's bind makes that bind fail, so no line comes; one that
+  holds the wildcard `0.0.0.0:<port>` can sit beside ours on Windows, but a connection to `127.0.0.1:<port>` reaches
+  the more specific socket, ours. Either way, once the line is read, what the app reaches at `127.0.0.1:<port>` is our
+  child. Then it counts only an authorized `GET /bots` answering 200, sent only while our child's exit has not
   been seen (checked again just before the request), and only then opens the gate.
 - **Tests** never switch the check off. `tests/conftest.py` makes every harness the suite builds take `TEST_TOKEN` (it
   patches `auth.new_token`) and adds the bearer to every request sent through `httpx.ASGITransport`, unless the request
@@ -358,9 +362,15 @@ and does not close is in each feature's residual-risk paragraph below.
     resource, with any `w`, `preview`, `studio` or `open`. Not through the harness's own log.
   - The ready line proves our child bound the port, not that it keeps it. A child that dies after its ready line frees
     the port; until the app has seen its exit (the launch poll checks just before its request, the gate closes on the
-    exit event), a process that took the freed port in that moment could receive one request with the bearer. On
-    Windows a process of the same account that binds with `SO_REUSEADDR` may be able to share a port whose holder did
-    not ask for exclusive use (uvicorn does not); not checked here.
+    exit event), a process that took the freed port in that moment could receive one request with the bearer.
+  - Sharing the port, checked once by hand outside the app (2026-11-29, Windows 11 26200, Python 3.13): asyncio sets
+    `SO_REUSEADDR` only on POSIX; a second bind of `127.0.0.1:<port>` by the same account, with or without
+    `SO_REUSEADDR`, was refused (WSAEACCES 13 / WSAEADDRINUSE 10048); a wildcard `0.0.0.0:<port>` bind succeeds beside
+    ours, but connections to `127.0.0.1:<port>` reach our specific socket. Linux and macOS were not checked.
+  - The ready line is the same for a whole app run, and it is in `<userData>/logs/harness.log` (and the dev terminal),
+    which a bot's `shell` can read, so the line a restarted child will print is known in advance to that reader.
+    Faking it needs a process of the owner's account writing into the new child's stdout pipe while it starts, with a
+    stray holding the port; no worse than the same-account memory read above.
   - The leftover check reads the record, not the port: if a different process holds the port while our recorded
     leftover is alive (with its start time), the app stops its own leftover and then reports the port in use.
   - The sign-in closes the harness's routes and nothing else: the vault is still writable by bots, and the Sonos and
