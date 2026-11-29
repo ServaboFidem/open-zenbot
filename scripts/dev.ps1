@@ -75,11 +75,11 @@ $psi.RedirectStandardInput = $true
 $oldEncoding = [Console]::InputEncoding
 [Console]::InputEncoding = [System.Text.Encoding]::ASCII
 try { $harness = [System.Diagnostics.Process]::Start($psi) } finally { [Console]::InputEncoding = $oldEncoding }
-$harness.StandardInput.Write($token + "`n")
-$harness.StandardInput.Close()
 $tokenFile = $null
 
 try {
+    $harness.StandardInput.Write($token + "`n")
+    $harness.StandardInput.Close()
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
     $ready = $false
     while ((Get-Date) -lt $deadline) {
@@ -98,7 +98,7 @@ try {
     New-Item -ItemType Directory -Force -Path $settings | Out-Null
     $tokenFile = Join-Path $settings ('dev-token-' + (-join (1..32 | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })))
     New-Item -ItemType File -Path $tokenFile | Out-Null
-    & icacls $tokenFile /inheritance:r /grant:r "$($env:USERNAME):(R,W,D)" | Out-Null
+    & icacls $tokenFile /inheritance:r /grant:r "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(R,W,D)" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'could not restrict the sign-in file to this account' }
     [System.IO.File]::WriteAllText($tokenFile, $token + "`n", [System.Text.Encoding]::ASCII)
 

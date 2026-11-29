@@ -64,7 +64,8 @@ echo "== starting the harness on $ZEN_HARNESS_URL"
 # job control puts the harness in its own process group, so uv and the
 # python child it spawns can be taken down together
 set -m
-printf '%s\n' "$token" | uv run python -m src.harness.main --token-stdin &
+# a single-process job (not a pipeline), so $! is also its process group id for stop_harness
+uv run python -m src.harness.main --token-stdin < <(printf '%s\n' "$token") &
 harness_pid=$!
 set +m
 
