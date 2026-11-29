@@ -61,7 +61,14 @@ const glitchtipDsn = (process.env.ZEN_GLITCHTIP_DSN || '').trim();
 if (glitchtipDsn) {
   const Sentry = require('@sentry/electron/main');
   // errors and crashes only: the main process's own requests are the app's files; the renderer traces
-  Sentry.init({ dsn: glitchtipDsn, sendDefaultPii: false, dataCollection: { userInfo: false }, ipcMode: Sentry.IPCMode.Classic });
+  const { scrubEvent, scrubBreadcrumb } = require('./telemetry-scrub.cjs');
+  Sentry.init({
+    dsn: glitchtipDsn, sendDefaultPii: false, dataCollection: { userInfo: false }, ipcMode: Sentry.IPCMode.Classic,
+    // the main process's own calls carry the bearer and sign URLs: no exp, sig, open, ok, bearer or #token= leaves
+    beforeSend: scrubEvent,
+    beforeSendTransaction: scrubEvent,
+    beforeBreadcrumb: scrubBreadcrumb,
+  });
 }
 
 // The renderer is served from its own origin, app://openzenbot, so the harness
