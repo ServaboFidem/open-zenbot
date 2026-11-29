@@ -217,3 +217,25 @@ def _clean_exclusion():
 @pytest.fixture
 def example_skill_dir() -> Path:
     return REPO / "skills" / "example-brief"
+
+
+TEST_TOKEN = "test-token-" + "x" * 32
+
+
+@pytest.fixture(autouse=True)
+def _api_credential(monkeypatch):
+    """Every harness the suite builds gets TEST_TOKEN, and every in-process request carries it unless the test
+    marks it bare with the request extension `zen_bare` (see tests/test_auth_routes.py). There is no switch that
+    turns the check off: the credential is supplied here, centrally."""
+    import httpx
+    from src.harness import auth
+
+    monkeypatch.setattr(auth, "new_token", lambda: TEST_TOKEN)
+    real = httpx.ASGITransport.handle_async_request
+
+    async def with_credential(self, request):
+        if "authorization" not in request.headers and not request.extensions.get("zen_bare"):
+            request.headers["Authorization"] = f"Bearer {TEST_TOKEN}"
+        return await real(self, request)
+
+    monkeypatch.setattr(httpx.ASGITransport, "handle_async_request", with_credential)
