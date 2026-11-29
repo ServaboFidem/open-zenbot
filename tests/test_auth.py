@@ -143,7 +143,7 @@ async def test_signed_get_passes_with_a_range_header():
         assert r.status_code == 401
 
 
-async def test_non_http_scope_passes_through():
+async def test_only_lifespan_passes_through():
     seen = []
 
     async def app(scope, receive, send):
@@ -153,6 +153,46 @@ async def test_non_http_scope_passes_through():
     await mw({"type": "lifespan"}, None, None)
     assert seen == ["lifespan"]
     assert auth.WINDOW_S == 21600 and auth.MAX_AHEAD_S == 43260
+
+
+async def test_a_websocket_without_the_bearer_is_closed_before_the_app():
+    seen, sent = [], []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    async def send(message):
+        sent.append(message)
+
+    mw = AuthMiddleware(app, lambda: ApiAuth(TOKEN))
+    for headers in ([], [(b"authorization", b"Bearer wrong")]):
+        await mw({"type": "websocket", "path": "/ws", "headers": headers, "query_string": b""}, None, send)
+    assert seen == []
+    assert sent == [{"type": "websocket.close", "code": 1008}] * 2
+
+
+async def test_a_websocket_with_the_bearer_reaches_the_app():
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    mw = AuthMiddleware(app, lambda: ApiAuth(TOKEN))
+    scope = {"type": "websocket", "path": "/ws", "headers": [(b"authorization", f"Bearer {TOKEN}".encode())]}
+    await mw(scope, None, None)
+    assert seen == ["websocket"]
+
+
+async def test_another_scope_type_is_not_served():
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    mw = AuthMiddleware(app, lambda: ApiAuth(TOKEN))
+    await mw({"type": "webtransport", "path": "/x", "headers": [(b"authorization", f"Bearer {TOKEN}".encode())]},
+             None, None)
+    assert seen == []
 
 
 async def test_repeated_query_keys_refuse_a_signature():

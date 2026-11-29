@@ -96,8 +96,17 @@ class ApiAuth:
         )
 
 
+def _authorization(scope) -> str | None:
+    for name, value in scope.get("headers", ()):
+        if name == b"authorization":
+            return value.decode("latin-1")
+    return None
+
+
 class AuthMiddleware:
-    """Pure ASGI: refuses an http request that has neither the bearer nor a good signature."""
+    """Pure ASGI: refuses an http request that has neither the bearer nor a good signature, and closes a
+    websocket that has no bearer before the app sees it. Only lifespan passes unchecked; any other scope type
+    is not served."""
 
     def __init__(self, app, auth: Callable[[], ApiAuth], clock: Callable[[], float] | None = None):
         self.app = app
@@ -105,20 +114,24 @@ class AuthMiddleware:
         self.clock = clock
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        kind = scope["type"]
+        if kind == "lifespan":
             await self.app(scope, receive, send)
+            return
+        if kind == "websocket":
+            if self.auth().bearer_ok(_authorization(scope)):
+                await self.app(scope, receive, send)
+            else:  # before accept: the server answers the handshake with 403
+                await send({"type": "websocket.close", "code": 1008})
+            return
+        if kind != "http":
             return
         method, path = scope["method"], scope["path"]
         if (method, path) in EXEMPT:
             await self.app(scope, receive, send)
             return
         auth = self.auth()
-        header = None
-        for name, value in scope.get("headers", ()):
-            if name == b"authorization":
-                header = value.decode("latin-1")
-                break
-        if auth.bearer_ok(header):
+        if auth.bearer_ok(_authorization(scope)):
             await self.app(scope, receive, send)
             return
         raw = parse_qs(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
