@@ -71,7 +71,7 @@ import zenbotLogo from '../assets/zenbot-logo.png';
 // component shows SIGNED_OUT in place of the offline banner until the page is loaded again.
 let signedOutNow = false; let signedOutListener = null;
 const api = createApi({ token: harnessToken(), onSignedOut: () => { signedOutNow = true; signedOutListener?.(); } });
-const SIGNED_OUT = typeof window !== 'undefined' && window.openzenbot ? 'ZenBot was restarted. Close this window and open it again.' : 'Sign in with the link the harness printed in its terminal.';
+const SIGNED_OUT = typeof window !== 'undefined' && window.openzenbot ? 'ZenBot was restarted. Close this window and open it again.' : 'Open the sign-in link the harness printed in its terminal in this tab, then reload the page.';
 const knowledge = recallAdapter(api);
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const STORAGE = 'openzenbot-workspace-v1';
