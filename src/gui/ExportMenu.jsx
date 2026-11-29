@@ -7,8 +7,8 @@ import { exportItems } from './design-edits.js';
 // ZIP is the working file and its pictures. In the desktop app both go through the Save dialog (saveMedia), in a
 // browser they download. PDF and PNG need the desktop app: the page sends the two ids and the main process renders the
 // page (export-design.cjs). A result or a refusal shows as a sentence under the menu, never a dialog.
-async function download(url, name) {
-  const res = await fetch(url);
+async function download(api, url, name) {
+  const res = await api.fetchUrl(url);
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.json())?.detail; } catch { /* not JSON */ }
@@ -39,7 +39,7 @@ export default function ExportMenu({ api, convId, shown, isNewest, disabled }) {
       setNote(e?.message || 'The design could not be exported.');
     } finally { setBusy(false); }
   };
-  const save = (url, name) => run(() => (bridge?.saveMedia ? bridge.saveMedia(url, name) : download(url, name)));
+  const save = (url, name) => run(() => (bridge?.saveMedia ? bridge.saveMedia(url, name) : download(api, url, name)));
   const start = item => {
     if (item.kind === 'html') save(api.conversationAttachmentUrl(convId, shown.attId), item.name);
     else if (item.kind === 'zip') save(api.designZipUrl(convId), item.name);

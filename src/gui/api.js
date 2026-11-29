@@ -13,7 +13,7 @@ import { createFrameParser, END_MISSING } from './speech.js';
 import { dreamApi } from './dream.js';
 import { tunerApi } from './skilltuner.js';
 import { readEvents } from './event-stream.js';
-import { setSigningKey } from './url-sign.js';
+import { setSigningKey, signUrl } from './url-sign.js';
 
 export const DEFAULT_HARNESS = 'http://127.0.0.1:8765';
 
@@ -95,6 +95,20 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     }
     return res;
   }
+  // A fetch of a full harness URL the page already holds (a signed attachment, an export): the same bearer as `send`,
+  // sent only to the harness's own origin, and the same signed-out handling. The caller reads the answer.
+  async function fetchUrl(url, init = {}) {
+    if (signedOut) throw refused();
+    const own = typeof url === 'string' && url.startsWith(base + '/');
+    const headers = { ...(init.headers || {}), ...(own && token ? { Authorization: `Bearer ${token}` } : {}) };
+    const res = await doFetch(url, { ...init, headers });
+    if (own && res.status === 401) {
+      let detail = '';
+      try { detail = (await res.clone().json())?.detail; } catch { /* not JSON */ }
+      if (detail === SIGN_IN_REQUIRED) markSignedOut();
+    }
+    return res;
+  }
   async function call(method, path, body, params) {
     const res = await send(method, path, body, params);
     if (res.status === 204) return null;
@@ -151,6 +165,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
   return {
     baseUrl: base,
     call,
+    fetchUrl,
     music: createMusicApi(call),
     calendar: createCalendarApi(call),
     discover: createDiscoverApi(call),
@@ -243,7 +258,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     // files added to a chat message before it is sent: one request per file, the bytes as base64
     upload: (name, data) => post('/uploads', { name, data }),
     removeUpload: id => del(`/uploads/${enc(id)}`),
-    uploadUrl: id => `${base}/uploads/${enc(id)}`,
+    uploadUrl: id => signUrl(`${base}/uploads/${enc(id)}`),
     // conversations
     conversations: botId => get(`/bots/${enc(botId)}/conversations`),
     designs: () => get('/designs'),  // every design made in a studio bot's conversation, newest first
@@ -255,13 +270,14 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     designSlots: convId => get(`/conversations/${enc(convId)}/design/slots`),
     saveDesignChanges: (convId, body) => post(`/conversations/${enc(convId)}/design/changes`, body),
     restoreDesign: (convId, version, newest) => post(`/conversations/${enc(convId)}/design/restore`, { version, newest }),
-    designZipUrl: convId => `${base}/conversations/${enc(convId)}/design/export.zip`,
+    designZipUrl: convId => signUrl(`${base}/conversations/${enc(convId)}/design/export.zip`),
     selectConversation: (botId, id) => post(`/bots/${enc(botId)}/conversations/${enc(id)}/current`),
-    conversationAttachmentUrl: (convId, attId) => `${base}/conversations/${enc(convId)}/attachments/${enc(attId)}`,
+    conversationAttachmentUrl: (convId, attId) => signUrl(`${base}/conversations/${enc(convId)}/attachments/${enc(attId)}`),
     // a single-use token that opens one attachment (conversation or room) with its scripts' network reach; the viewer asks on the user's click
     openToken: async attUrl => {
       if (typeof attUrl !== 'string' || !attUrl.startsWith(base + '/')) throw new HarnessError(0, 'That file is not served by the harness.');
-      return (await post(`${attUrl.slice(base.length)}/open`))?.token || '';
+      // the page's URL for the file carries exp and sig; the POST goes to the bare route with the bearer
+      return (await post(`${attUrl.slice(base.length).split('?')[0]}/open`))?.token || '';
     },
     mediaConsent: async urls => (await post('/media/consent', { urls }))?.tokens || {},
     sessions: () => get('/sessions'),
@@ -309,7 +325,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     deleteRoom: roomId => del(`/rooms/${enc(roomId)}`),
     newRoomConversation: roomId => post(`/rooms/${enc(roomId)}/conversations`),
     selectRoomConversation: (roomId, id) => post(`/rooms/${enc(roomId)}/conversations/${enc(id)}/current`),
-    attachmentUrl: (roomId, attId) => `${base}/rooms/${enc(roomId)}/attachments/${enc(attId)}`,
+    attachmentUrl: (roomId, attId) => signUrl(`${base}/rooms/${enc(roomId)}/attachments/${enc(attId)}`),
     // recorder
     recorderStatus: () => get('/recorder/status'),
     startRecording: name => post('/recorder/start', { name }),

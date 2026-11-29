@@ -5,6 +5,7 @@
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import { signUrl } from './url-sign.js';
 
 const KINDS = { jpg: 'image', jpeg: 'image', png: 'image', gif: 'image', webp: 'image', avif: 'image', svg: 'image', mp4: 'video', webm: 'video', mov: 'video', pdf: 'pdf' };
 const CAPTION = /^(Photo|Video) by\b/;
@@ -135,9 +136,9 @@ export function isTrusted(url, hosts) {
   return !!host && (hosts || []).some(h => host === h || host.endsWith('.' + h));
 }
 
-const viaHarness = (base, url) => `${base}/media?url=${encodeURIComponent(url)}`;
-
-const withConsent = (href, token) => (token ? `${href}&ok=${encodeURIComponent(token)}` : href);
+// The signed /media address for `url`; the consent token `ok` is part of what is signed. Sizes and frame flags are
+// added after, never signed.
+const viaHarness = (base, url, token) => signUrl(`${base}/media?url=${encodeURIComponent(url)}${token ? `&ok=${encodeURIComponent(token)}` : ''}`);
 
 /** The picture widths the harness makes copies at (thumbnails.SIZES): a chat card, and the large viewer. The page
  *  never shows a full-size original, which can decode to over 100 MB of pixels for a card a few hundred pixels wide. */
@@ -164,8 +165,8 @@ export const sized = (url, width) => (url && width ? `${url}${url.includes('?') 
 export function previewUrl(url, { base, trusted, unlocked }, width = 0) {
   if (isTrusted(url, trusted)) return sized(viaHarness(base, url), width);
   const token = unlocked?.get(url);
-  return token ? sized(withConsent(viaHarness(base, url), token), width) : null;
+  return token ? sized(viaHarness(base, url, token), width) : null;
 }
 
 /** What Save… fetches: an attachment as served, remote media with its consent token (Save… is a click). */
-export const saveUrl = (item, base, token) => (item.local ? item.src : withConsent(viaHarness(base, item.src), token));
+export const saveUrl = (item, base, token) => (item.local ? item.src : viaHarness(base, item.src, token));

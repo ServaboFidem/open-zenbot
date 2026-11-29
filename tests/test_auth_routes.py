@@ -118,3 +118,28 @@ async def test_token_never_reaches_a_shell_or_the_ledger(harness):
     assert out.ok and TEST_TOKEN not in out.output
     entry = harness.ledger.append("note", "bot1", "s1", text=f"the token is {TEST_TOKEN}")
     assert TEST_TOKEN not in str(entry.data)
+
+
+SIGNED_PATHS = [
+    ("/media", {"url": "https://example.com/a b+c.png", "ok": "tok"}),
+    ("/conversations/c1/attachments/a1", {}),
+    ("/rooms/r1/attachments/a1", {}),
+    ("/uploads/u1", {}),
+    ("/discover/images/card1", {}),
+    ("/discover/events/e1/image", {}),
+    ("/music/covers/m1", {}),
+    ("/conversations/c1/design/export.zip", {}),
+]
+
+
+@pytest.mark.parametrize("path,query", SIGNED_PATHS)
+async def test_each_signed_route_accepts_its_signature(client, harness, path, query):
+    assert (await client.get(path, params=query, extensions=BARE)).status_code == 401
+    signed = {**query, **harness.auth.sign(path, query, time.time())}
+    r = await client.get(path, params=signed, extensions=BARE)
+    assert r.status_code != 401  # the resource itself may be missing
+
+
+async def test_a_signature_for_another_route_is_refused(client, harness):
+    q = harness.auth.sign("/bots", {}, time.time())
+    assert (await client.get("/bots", params=q, extensions=BARE)).status_code == 401

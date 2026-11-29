@@ -35,7 +35,8 @@ function b64url(bytes) {
 
 export function signUrl(url, nowMs = Date.now()) {
   if (!key) return url;
-  const u = new URL(url);
+  let u;
+  try { u = new URL(url); } catch { return url; }  // relative or malformed: nothing to sign, never throw
   let path;
   try { path = decodeURIComponent(u.pathname); } catch { return url; }
   if (!isSignedRoute(path)) return url;

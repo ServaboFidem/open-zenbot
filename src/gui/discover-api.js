@@ -1,8 +1,9 @@
 // The /discover routes, one function per route. Built on createApi's `call(method, path, body, params)`.
 // Every POST carries a JSON body, an empty one where the route needs nothing: the harness refuses a POST without.
+import { signUrl } from './url-sign.js';
 const enc = encodeURIComponent;
 // A picture's address for <img>: base is the harness origin, item.image the route the harness gave; '' for none.
-const pictureSrc = (base, item) => (item && item.image ? `${String(base || '').replace(/\/+$/, '')}${item.image}` : '');
+const pictureSrc = (base, item) => (item && item.image ? signUrl(`${String(base || '').replace(/\/+$/, '')}${item.image}`) : '');
 
 export function createDiscoverApi(call) {
   return {
