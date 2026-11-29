@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('openzenbot', Object.freeze({
   origin: 'app://openzenbot',
   version: zenArg('version'),
   managed: zenArg('managed') === '1',
+  // the harness's sign-in token, from the main process, and only to the workspace page (index.html); '' otherwise
+  harnessToken: () => ipcRenderer.sendSync('harness:token'),
   pickDirectory: () => ipcRenderer.invoke('pick-directory'),
   pickFile: () => ipcRenderer.invoke('pick-file'),
   // Browse your vault: no path is sent; answers '' or a sentence to show

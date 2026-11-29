@@ -1,0 +1,66 @@
+// The harness's sign-in token, held by the main process only: made once per Electron run, handed to each harness it
+// starts on stdin, sent as a bearer on every call the main process makes, and used to sign the URLs a window it makes
+// fetches by itself. Must agree with src/gui/url-sign.js and src/harness/auth.py. The token never goes in an
+// environment, a command line, a URL, a log or an error message.
+const crypto = require('node:crypto');
+
+const WINDOW_S = 21600;
+const STDIN_WAIT_MS = 2000;
+
+const SIGNED_ROUTES = [
+  /^\/media$/,
+  /^\/conversations\/[^/]+\/attachments\/[^/]+$/,
+  /^\/rooms\/[^/]+\/attachments\/[^/]+$/,
+  /^\/uploads\/[^/]+$/,
+  /^\/discover\/images\/[^/]+$/,
+  /^\/discover\/events\/[^/]+\/image$/,
+  /^\/music\/covers\/[^/]+$/,
+  /^\/conversations\/[^/]+\/design\/export\.zip$/,
+];
+
+const makeToken = () => crypto.randomBytes(32).toString('base64url');
+
+const authHeaders = token => ({ Authorization: `Bearer ${token}` });
+
+/** `url` with `exp` and `sig` added when it is one of the signed routes; anything else (or unparsable) as it came. */
+function signUrl(token, url, nowMs = Date.now()) {
+  let u, p;
+  try { u = new URL(url); p = decodeURIComponent(u.pathname); } catch { return url; }
+  if (!token || !SIGNED_ROUTES.some(re => re.test(p))) return url;
+  const key = crypto.createHmac('sha256', Buffer.from(token, 'utf8')).update('openzenbot-url-v1').digest();
+  const exp = (Math.floor(nowMs / 1000 / WINDOW_S) + 2) * WINDOW_S;
+  const resource = p === '/media' ? `url=${u.searchParams.get('url') ?? ''}&ok=${u.searchParams.get('ok') ?? ''}` : '';
+  u.searchParams.set('exp', String(exp));
+  u.searchParams.set('sig', crypto.createHmac('sha256', key).update(`GET\n${p}\n${resource}\n${exp}`, 'utf8').digest('base64url'));
+  return u.toString();
+}
+
+/**
+ * Developer mode: scripts/dev.* start Electron with the token on stdin, one line. Answers it, or '' when none comes
+ * within 2 s (a terminal, a closed stdin, nothing written). A leading BOM is dropped. Task 8 adds a file fallback.
+ */
+function devToken({ stdin, waitMs = STDIN_WAIT_MS } = {}) {
+  return new Promise(resolve => {
+    if (!stdin || stdin.isTTY || typeof stdin.on !== 'function') { resolve(''); return; }
+    let buf = '';
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      for (const [ev, fn] of listeners) stdin.removeListener(ev, fn);
+      try { stdin.pause(); } catch { /* nothing to pause */ }
+      resolve(buf.replace(/^\uFEFF/, '').split(/\r?\n/)[0].trim());
+    };
+    const onData = chunk => {
+      buf += String(chunk);
+      if (/\n/.test(buf)) finish();
+    };
+    const listeners = [['data', onData], ['end', finish], ['error', finish], ['close', finish]];
+    const timer = setTimeout(finish, waitMs);
+    if (typeof stdin.setEncoding === 'function') stdin.setEncoding('utf8');
+    for (const [ev, fn] of listeners) stdin.on(ev, fn);
+  });
+}
+
+module.exports = { makeToken, signUrl, authHeaders, devToken, WINDOW_S };

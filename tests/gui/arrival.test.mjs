@@ -86,3 +86,11 @@ test('one album reads as one', async () => {
   assert.equal(state.shown[0].body, "This week's album is in");
   assert.equal(arrivalText(3), "This week's 3 albums are in");
 });
+
+test('every read carries the bearer headers it was given', async () => {
+  const seen = [];
+  const a = createArrival({ headers: { Authorization: 'Bearer t' }, get: async (p, h) => { seen.push(h); return p.startsWith('/music/status') ? { unread: 1, notify: true } : [weekly('d9')]; }, show() {}, load: () => null, save() {}, now: () => NOW });
+  await a.poll();
+  assert.ok(seen.length >= 2);
+  for (const h of seen) assert.deepEqual(h, { Authorization: 'Bearer t' });
+});

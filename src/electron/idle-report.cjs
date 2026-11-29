@@ -2,14 +2,14 @@
 // (no window needed); every failure is swallowed, since the harness may not be up yet. It posts every `every` ms, and
 // also reads the idle time every `watchEvery` ms and posts at once when it dropped below the previous reading: the
 // user touched the computer, and a dream under way should stop now, not up to a minute later.
-function createIdleReport({ idleSeconds, post, every = 60_000, watchEvery = 5_000,
+function createIdleReport({ idleSeconds, post, headers = {}, every = 60_000, watchEvery = 5_000,
   setInterval: setTimer = setInterval, clearInterval: clearTimer = clearInterval }) {
   let timer = null, watcher = null, last = null;
   function read() {
     try { return idleSeconds(); } catch { return null; }  // no monitor, say
   }
   async function send(idle) {
-    try { await post('/dream/idle', { idle_s: idle }); } catch { /* the harness may not be up yet */ }
+    try { await post('/dream/idle', { idle_s: idle }, headers); } catch { /* the harness may not be up yet */ }
   }
   async function tick() {  // post now
     const idle = read();

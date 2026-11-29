@@ -90,3 +90,10 @@ test('a throwing idle reader in the watch is swallowed', async () => {
   await settle();
   r.stop();
 });
+
+test('the post carries the bearer headers it was given', async () => {
+  const got = [];
+  const r = createIdleReport({ idleSeconds: () => 5, headers: { Authorization: 'Bearer t' }, post: async (p, b, h) => { got.push(h); } });
+  await r.tick();
+  assert.deepEqual(got, [{ Authorization: 'Bearer t' }]);
+});

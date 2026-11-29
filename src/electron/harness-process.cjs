@@ -5,13 +5,15 @@
 // minutes, so there is deliberately no deadline.
 //
 // Everything with a side effect is passed in, so this file needs no Electron:
-//   spawn(cmd, args, opts) -> child (pid, stdout, stderr, on('exit'|'error'))   no shell
+//   spawn(cmd, args, opts) -> child (pid, stdin, stdout, stderr, on('exit'|'error'))   no shell
+//   token: the run's sign-in token, written to the child's stdin and sent as a bearer on the health poll
 //   fetch(url) -> { ok, json() }; portInUse(port) -> Promise<boolean>
 //   killTree(pid) -> Promise<void>   Windows: taskkill /PID <pid> /T /F
 //   kill(pid, signal)                process.kill (negative pid = the process group on Linux and macOS)
 //   logStream: { write(chunk) }; sleep(ms) -> Promise<void>
 const path = require('node:path');
 const { uvEnv } = require('./runtime-paths.cjs');
+const { authHeaders } = require('./harness-auth.cjs');
 
 const POLL_MS = 500;
 const STOP_STEP_MS = 250;
@@ -31,7 +33,7 @@ function rotateLog({ dir, fs, platform = process.platform }) {
   fs.renameSync(current, old);
 }
 
-function createHarness({ paths, platform, port = 8765, baseEnv = process.env, spawn, fetch, portInUse, killTree, kill = process.kill.bind(process), logStream, sleep }) {
+function createHarness({ paths, platform, port = 8765, baseEnv = process.env, token = '', spawn, fetch, portInUse, killTree, kill = process.kill.bind(process), logStream, sleep }) {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const sep = platform === 'win32' ? ';' : ':';
   const url = `http://127.0.0.1:${port}`;
@@ -72,7 +74,8 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, sp
 
   async function healthy() {
     try {
-      const res = await fetch(`${url}/health`);
+      // the bearer, so a harness of ours answers its full body (a bare /health says only ok)
+      const res = await fetch(`${url}/health`, token ? { headers: authHeaders(token) } : undefined);
       if (!res || !res.ok) return false;
       const body = await res.json();
       return !!body && body.ok === true;
@@ -103,13 +106,21 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, sp
     started = false;
     exited = false;
     closed = false;
-    const c = spawn(paths.python, ['-m', 'src.harness.main'], {
+    const c = spawn(paths.python, ['-m', 'src.harness.main', '--token-stdin'], {
       cwd: paths.harness,
       env: childEnv(),
+      stdio: ['pipe', 'pipe', 'pipe'],
       detached: platform !== 'win32',
       windowsHide: true,
     });
     child = c;
+    // The token goes in on stdin and nowhere else: never the environment or the command line. A child that dies at
+    // once breaks the pipe; that must not take the main process down (its exit is handled below).
+    if (c.stdin) {
+      if (typeof c.stdin.on === 'function') c.stdin.on('error', () => {});
+      try { c.stdin.write(`${token}
+`); c.stdin.end(); } catch { /* the child is gone; 'exit' says so */ }
+    }
     const flushes = [collect(c.stdout), collect(c.stderr)];
     flushAll = () => flushes.forEach(f => f());
     // 'exit' means the process is gone (stop() and onExit act on it); 'close' comes after its output streams end,

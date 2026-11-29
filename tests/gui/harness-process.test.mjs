@@ -59,7 +59,7 @@ test('start spawns the venv python in the harness folder with the managed enviro
   const { t, h, paths, resources } = rig({ healthy: t2 => t2.child !== null });
   assert.deepEqual(await h.start(), { ok: true, adopted: false });
   const [cmd, args, opts] = t.spawned[0];
-  assert.deepEqual([cmd, args, opts.cwd], [paths.python, ['-m', 'src.harness.main'], paths.harness]);
+  assert.deepEqual([cmd, args, opts.cwd], [paths.python, ['-m', 'src.harness.main', '--token-stdin'], paths.harness]);
   assert.equal(opts.detached, true);
   assert.equal(opts.windowsHide, true);
   assert.equal(opts.env.ZEN_USER_CONTENT, '1');
@@ -277,3 +277,49 @@ test('a child whose streams never close does not hang start() or stop()', async 
   await b.h.stop();
   assert.deepEqual(b.t.kills, [[-4242, 'SIGTERM']]);
 });
+
+// --- the token: handed over on stdin, never in the environment or the arguments ---
+test('the token goes to the child on stdin as one line, which is then ended, and nowhere else', async () => {
+  const token = 'tok-' + 'x'.repeat(39);
+  const written = [];
+  let ended = false;
+  const { t, h } = rigWith({ token, healthy: t2 => t2.child !== null, stdin: { write: c => { written.push(String(c)); }, end: () => { ended = true; }, on() {} } });
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
+  const [, args, opts] = t.spawned[0];
+  assert.deepEqual(args, ['-m', 'src.harness.main', '--token-stdin']);
+  assert.deepEqual(opts.stdio, ['pipe', 'pipe', 'pipe']);
+  assert.deepEqual(written, [token + '\n']);
+  assert.equal(ended, true);
+  for (const v of Object.values(opts.env)) assert.notEqual(v, token);
+  assert.equal(args.some(a => a.includes(token)), false);
+});
+
+test('a stdin that errors (the child died at once) does not crash the main process', async () => {
+  const stdin = new EventEmitter();
+  stdin.write = () => { setImmediate(() => stdin.emit('error', Object.assign(new Error('EPIPE'), { code: 'EPIPE' }))); };
+  stdin.end = () => {};
+  const { h } = rigWith({ token: 't', healthy: t2 => t2.child !== null, stdin });
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
+  await new Promise(r => setImmediate(r));  // the error fires after start; an unhandled one would throw here
+});
+
+test('the health poll carries the bearer so adoption sees the full body', async () => {
+  const seen = [];
+  const { h } = rigWith({ token: 'abc', healthy: () => true, onFetch: (u, o) => seen.push(o) });
+  await h.start();
+  assert.equal(seen[0].headers.Authorization, 'Bearer abc');
+});
+
+function rigWith({ token, healthy, stdin, onFetch = () => {} }) {
+  const platform = 'linux';
+  const paths = runtimePaths({ userData: '/home/a/.config/OpenZenBot', resources: '/opt/OpenZenBot/resources', platform });
+  const t = { spawned: [], child: null };
+  const h = createHarness({
+    paths, platform, baseEnv: { PATH: '/usr/bin' }, token,
+    spawn: (cmd, args, opts) => { t.spawned.push([cmd, args, opts]); t.child = fakeChild(); t.child.stdin = stdin; return t.child; },
+    fetch: async (u, o) => { onFetch(u, o); return { ok: true, json: async () => ({ ok: healthy(t) }) }; },
+    portInUse: async () => false, killTree: async () => {}, kill: () => {},
+    logStream: { write() {} }, sleep: async () => {},
+  });
+  return { t, h };
+}

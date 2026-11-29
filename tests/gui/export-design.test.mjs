@@ -282,3 +282,15 @@ test('the pdf is one page of the given size in inches, with no margins and the b
     preferCSSPageSize: false, pageRanges: '1',
   });
 });
+
+test('with a token, pageUrl is signed with the harness algorithm', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vectors = JSON.parse(readFileSync(new URL('../fixtures/url_sign_vectors.json', import.meta.url), 'utf8'));
+  const { signUrl } = createRequire(import.meta.url)('../../src/electron/harness-auth.cjs');
+  const token = vectors[0].token;
+  const u = new URL(pageUrl(BASE, 'c1', 'a1', token));
+  assert.ok(u.searchParams.get('exp') && u.searchParams.get('sig'));
+  const again = new URL(signUrl(token, `${BASE}/conversations/c1/attachments/a1`, Date.now()));
+  assert.equal(u.searchParams.get('sig'), again.searchParams.get('sig'));
+  assert.equal(u.pathname, '/conversations/c1/attachments/a1');
+});

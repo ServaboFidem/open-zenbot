@@ -12,13 +12,14 @@
 // Everything with a side effect is passed in, so this file needs no Electron:
 //   checker: createUpdateChecker (update-check.cjs); needsSetup() -> Promise<boolean>
 //   makeSetup(emit) -> createSetup(...) (setup.cjs) reporting its state to emit
-//   makeHarness() -> Promise<createHarness(...)> (harness-process.cjs), log rotated and opened
+//   token: the run's one sign-in token, given to every makeHarness(token) so a retry keeps the page's token
+//   makeHarness(token) -> Promise<createHarness(...)> (harness-process.cjs), log rotated and opened
 //   show('setup' | 'workspace'); send(state) to the page; startChecker() -> stop (the periodic update check)
 //   logError(error) writes an unexpected error to the setup log
 
 //   hidden: true on a start at sign-in (--hidden): no window is showing, so a newer release is treated as "later" and
 //   the launch goes on; reveal() shows the window whenever the launch has to wait for or tell the user something
-function createManaged({ checker, needsSetup, makeSetup, makeHarness, show, send, startChecker, logError = () => {}, hidden = false, reveal = () => {} }) {
+function createManaged({ token = '', checker, needsSetup, makeSetup, makeHarness, show, send, startChecker, logError = () => {}, hidden = false, reveal = () => {} }) {
   let state = { phase: 'update', update: null, setup: null, harness: null };
   let quitting = false;
   let shutdownPromise = null;
@@ -43,7 +44,7 @@ function createManaged({ checker, needsSetup, makeSetup, makeHarness, show, send
   }
 
   async function startHarness(firstStart) {
-    const h = await makeHarness();
+    const h = await makeHarness(token);
     if (quitting) return;
     harness = h;
     h.onExit(() => {

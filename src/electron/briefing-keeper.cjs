@@ -87,8 +87,8 @@ function lines(status) {
   return out.slice(0, MAX_LINES);
 }
 
-// fetchStatus(): GET /briefings. runSchtasks(args: string[]). writeTaskXml(xml) -> { path, remove() }.
-function createBriefingKeeper({ platform, fetchStatus, runSchtasks, writeTaskXml, powerSaveBlocker, setLoginItem, getLoginItem,
+// fetchStatus(headers): GET /briefings, with the bearer headers. runSchtasks(args: string[]). writeTaskXml(xml) -> { path, remove() }.
+function createBriefingKeeper({ platform, headers = {}, fetchStatus, runSchtasks, writeTaskXml, powerSaveBlocker, setLoginItem, getLoginItem,
   managed, now = Date.now, setTimer = setInterval, clearTimer = clearInterval }) {
   let blockerId = null, wakeError = null, synced = null, timer = null, chain = Promise.resolve();
   let deadline = null, ticking = false;  // deadline: from the last good status, what justified the hold + LATE_LIMIT
@@ -117,7 +117,7 @@ function createBriefingKeeper({ platform, fetchStatus, runSchtasks, writeTaskXml
     chain = chain.then(async () => {
       if (platform !== 'win32') return;
       let status;
-      try { status = await fetchStatus(); } catch { return; }  // the harness may not be up yet
+      try { status = await fetchStatus(headers); } catch { return; }  // the harness may not be up yet
       if (!status || typeof status !== 'object') return;
       const wanted = lines(status);
       // only lines that were all made count as synced: a failed /Create is tried again on the next tick
@@ -139,7 +139,7 @@ function createBriefingKeeper({ platform, fetchStatus, runSchtasks, writeTaskXml
 
   async function tickOnce() {
     let status = null;
-    try { status = await fetchStatus(); } catch { status = null; }
+    try { status = await fetchStatus(headers); } catch { status = null; }
     if (!status || typeof status !== 'object') {
       // the harness did not answer: keep what was held only until the last good status's deadline
       if (blockerId !== null && (deadline === null || now() > deadline)) hold(false);

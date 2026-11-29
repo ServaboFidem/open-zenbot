@@ -6,6 +6,7 @@
 // untrusted: only a number or a numeric string counts.
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { signUrl } = require('./harness-auth.cjs');
 const { safeName, defaultFolder, lastDir, rememberDir } = require('./save-media.cjs');
 
 const WIDTH = 1440;
@@ -18,11 +19,13 @@ const PX_PER_INCH = 96;  // CSS pixels; printToPDF's pageSize is in inches (Elec
 
 class TimedOut extends Error {}
 
-/** The numbered copy, served closed and without the bridge: `<base>/conversations/<id>/attachments/<id>`, no query. */
-function pageUrl(harnessBase, convId, attId) {
+/** The numbered copy, served closed and without the bridge: `<base>/conversations/<id>/attachments/<id>`, signed when there is a token. */
+function pageUrl(harnessBase, convId, attId, token = '') {
   for (const id of [convId, attId]) if (typeof id !== 'string' || !ID.test(id)) throw new Error('not an id');
   const base = String(harnessBase).replace(/\/+$/, '');
-  return `${base}/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(attId)}`;
+  const url = `${base}/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(attId)}`;
+  // the offscreen window fetches this itself, so the address carries a signature (it holds no bearer)
+  return token ? signUrl(token, url, Date.now()) : url;
 }
 
 /** What the page said its height is, as a whole number from 1 to MAX_HEIGHT; anything else is 1. */
@@ -98,9 +101,9 @@ async function render(url, kind, makeWindow, ms) {
 
 /** Ask where to save, render the design, write it there. Answers {saved}, {canceled: true} or {error}. */
 async function exportDesign({ convId, attId, kind, name } = {}, deps) {
-  const { harnessBase, dialog, makeWindow, fs, storePath, paths, timeoutMs = TIMEOUT_MS, warn = console.warn } = deps;
+  const { harnessBase, dialog, makeWindow, fs, storePath, paths, token, timeoutMs = TIMEOUT_MS, warn = console.warn } = deps;
   let url;
-  try { url = pageUrl(harnessBase, convId, attId); } catch { return { error: 'That design cannot be exported.' }; }
+  try { url = pageUrl(harnessBase, convId, attId, token); } catch { return { error: 'That design cannot be exported.' }; }
   if (!KINDS.has(kind)) return { error: 'That design cannot be exported.' };
   const file = suggestedName(name, kind);
   const dir = lastDir(fs, storePath) || defaultFolder(file, paths);

@@ -42,7 +42,7 @@ function trace(paths, winOf) {
 }
 
 // port: the harness's port, the one in ZEN_HARNESS_URL (main.cjs), so the page and the harness it starts agree.
-function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port = 8765, fromApp, startArrivalPolling, hidden = false }) {
+function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port = 8765, fromApp, startArrivalPolling, hidden = false, token }) {
   const platform = process.platform;
   const appVersion = app.getVersion();
   const lockHash = host.fileSha256(fs, path.join(paths.harness, 'uv.lock'));
@@ -76,19 +76,19 @@ function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, 
     });
   }
 
-  async function makeHarness() {
+  async function makeHarness(runToken) {
     if (harnessLog) { const old = harnessLog; await new Promise(r => old.end(r)); }
     rotateLog({ dir: paths.logs, fs, platform });
     harnessLog = fs.createWriteStream(path.join(paths.logs, 'harness.log'), { flags: 'a' }).on('error', () => {});
     return createHarness({
-      paths, platform, port, spawn, killTree, logStream: harnessLog, sleep,
-      fetch: url => fetch(url, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }),
+      paths, platform, port, spawn, killTree, logStream: harnessLog, sleep, token: runToken,
+      fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }),
       portInUse: host.portInUseWith(nodeNet),
     });
   }
 
   const ctl = createManaged({
-    checker, makeSetup, makeHarness, show, hidden,
+    token, checker, makeSetup, makeHarness, show, hidden,
     reveal: () => { const w = winOf(); if (w) { if (w.isMinimized()) w.restore(); w.show(); } },
     needsSetup: async () => needsSetup({
       stamp: host.readStamp(fs, paths.stamp), appVersion, lockHash, pythonPresent: host.isFile(fs, paths.python),

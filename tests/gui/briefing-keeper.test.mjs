@@ -209,3 +209,16 @@ test('the timer callback never leaves an unhandled rejection', async () => {
   assert.ok(stopCalls >= 1, 'the release was attempted');
   assert.deepEqual(rejections, []);
 });
+
+test('the status read carries the bearer headers it was given', async () => {
+  const seen = [];
+  const keeper = createBriefingKeeper({
+    platform: 'win32', managed: true, headers: { Authorization: 'Bearer t' },
+    fetchStatus: async h => { seen.push(h); return { briefings: [] }; },
+    runSchtasks: async () => {}, writeTaskXml: async () => ({ path: 'x', remove() {} }),
+    powerSaveBlocker: { start: () => 1, stop() {} }, setLoginItem() {}, getLoginItem: () => false,
+    now: () => Date.now(), setTimer: () => 0,
+  });
+  await keeper.sync();
+  assert.deepEqual(seen[0], { Authorization: 'Bearer t' });
+});

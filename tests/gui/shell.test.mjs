@@ -16,7 +16,7 @@ function loadPreload(env, argv = []) {
   const listeners = [];
   const stub = {
     contextBridge: { exposeInMainWorld: (name, value) => { exposed[name] = value; } },
-    ipcRenderer: { on: (ch, fn) => { listeners.push([ch, fn]); }, removeListener: () => {}, invoke: (ch, ...a) => { invoked.push([ch, ...a]); return Promise.resolve('F:/picked'); }, send: () => {} },
+    ipcRenderer: { on: (ch, fn) => { listeners.push([ch, fn]); }, removeListener: () => {}, invoke: (ch, ...a) => { invoked.push([ch, ...a]); return Promise.resolve('F:/picked'); }, send: () => {}, sendSync: ch => { invoked.push([ch]); return 'sync-answer'; } },
   };
   const original = Module._load;
   Module._load = function (request, ...rest) { return request === 'electron' ? stub : original.call(this, request, ...rest); };
@@ -34,7 +34,7 @@ function loadPreload(env, argv = []) {
   return { exposed, invoked, listeners };
 }
 
-const KEYS = ['briefingKeeper', 'exportDesign', 'harnessUrl', 'managed', 'morningEmail', 'onOpenMusic', 'openVault', 'origin', 'pickDirectory', 'pickFile', 'saveMedia', 'setup', 'telnyxTexts', 'updates', 'version'];
+const KEYS = ['briefingKeeper', 'exportDesign', 'harnessToken', 'harnessUrl', 'managed', 'morningEmail', 'onOpenMusic', 'openVault', 'origin', 'pickDirectory', 'pickFile', 'saveMedia', 'setup', 'telnyxTexts', 'updates', 'version'];
 
 test('preload exposes only the workspace controls and named settings groups', async () => {
   const { exposed, invoked } = loadPreload({ ZEN_HARNESS_URL: '' });
@@ -49,6 +49,17 @@ test('preload exposes only the workspace controls and named settings groups', as
   assert.deepEqual(invoked, [['pick-directory'], ['pick-file'], ['save-media', { url: 'http://127.0.0.1:8765/media?url=x&ok=1', name: 'a.png' }],
     ['export-design', { convId: 'c1', attId: 'a1', kind: 'pdf', name: 'Page' }]]);
   assert.equal(loadPreload({ ZEN_HARNESS_URL: 'http://127.0.0.1:9000' }).exposed.openzenbot.harnessUrl, 'http://127.0.0.1:9000');
+});
+
+test('harnessToken asks the main process synchronously on its one channel and takes no argument', () => {
+  const { exposed, invoked } = loadPreload({});
+  assert.equal(exposed.openzenbot.harnessToken('ignored'), 'sync-answer');
+  assert.deepEqual(invoked, [['harness:token']]);
+});
+
+test('main answers harness:token only to index.html, and setup.html gets nothing', () => {
+  const src = readFileSync(new URL('../../src/electron/main.cjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(src, /ipcMain\.on\('harness:token', event => \{ event\.returnValue = fromApp\(event, 'index\.html'\) \? harnessToken : ''; \}\);/);
 });
 
 test('morning email bridge passes just the recipient and time', async () => {

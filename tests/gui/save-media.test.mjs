@@ -97,3 +97,15 @@ test('a broken folder memory falls back to the default folder', async () => {
   await saveMedia({ url: BASE + '/media?url=x&ok=1', name: 'a.png' }, deps);
   assert.equal(calls.dialog[0].defaultPath, path.join(paths.pictures, 'a.png'));
 });
+
+test('the fetch carries the bearer, and a refused url is refused before any fetch', async () => {
+  const { deps, calls } = setup();
+  const seen = [];
+  deps.token = 'tok';
+  deps.fetch = async (url, init) => { seen.push(init); return new Response('abc'); };
+  await saveMedia({ url: BASE + '/media?url=x&ok=1', name: 'a.png' }, deps);
+  assert.deepEqual(seen[0].headers, { Authorization: 'Bearer tok' });
+  seen.length = 0; calls.dialog.length = 0;
+  assert.deepEqual(await saveMedia({ url: 'https://evil.example/a.png', name: 'a.png' }, deps), { error: 'That item cannot be saved.' });
+  assert.deepEqual(seen, []); assert.deepEqual(calls.dialog, []);
+});

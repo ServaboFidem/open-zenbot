@@ -3,6 +3,7 @@
 // writes them there. The dialog opens in the folder of the last save (kept in userData).
 const path = require('node:path');
 const { Readable } = require('node:stream');
+const { authHeaders } = require('./harness-auth.cjs');
 const { pipeline } = require('node:stream/promises');
 
 const MAX_NAME = 120;
@@ -47,7 +48,7 @@ function rememberDir(fs, storePath, saved) {
 
 /** Show the save dialog, fetch `url` from the harness, write it where the user chose. */
 async function saveMedia({ url, name } = {}, deps) {
-  const { harnessBase, dialog, fetch, storePath, paths, fs } = deps;
+  const { harnessBase, dialog, fetch, storePath, paths, fs, token } = deps;
   if (!allowedUrl(url, harnessBase)) return { error: 'That item cannot be saved.' };
   const file = safeName(name);
   const dir = lastDir(fs, storePath) || defaultFolder(file, paths);
@@ -55,7 +56,7 @@ async function saveMedia({ url, name } = {}, deps) {
   if (choice.canceled || !choice.filePath) return { canceled: true };
   const chosen = choice.filePath;
   let res;
-  try { res = await fetch(url); } catch { return { error: 'The file could not be fetched (the harness did not answer).' }; }
+  try { res = await fetch(url, token ? { headers: authHeaders(token) } : undefined); } catch { return { error: 'The file could not be fetched (the harness did not answer).' }; }
   if (!res.ok || !res.body) return { error: `The file could not be fetched (${res.status}).` };
   try {
     await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(chosen));
