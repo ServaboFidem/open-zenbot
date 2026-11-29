@@ -1,0 +1,154 @@
+"""The harness API's token, URL signatures and the pure-ASGI check."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import httpx
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+
+from src.harness import auth
+from src.harness.auth import (
+    EXEMPT,
+    MAX_AHEAD_S,
+    WINDOW_S,
+    ApiAuth,
+    AuthMiddleware,
+    new_token,
+)
+
+TOKEN = "t" * 43
+NOW = 1_800_000_000
+VECTORS = Path(__file__).parent / "fixtures" / "url_sign_vectors.json"
+
+
+def test_new_token_is_long_and_fresh():
+    a, b = new_token(), new_token()
+    assert a != b
+    assert len(a) == 43
+
+
+def test_bearer_ok_only_for_the_exact_token():
+    a = ApiAuth(TOKEN)
+    assert a.bearer_ok("Bearer " + TOKEN) is True
+    for bad in (None, "", "Bearer ", "bearer " + TOKEN, "Bearer " + TOKEN + "x", "Basic " + TOKEN):
+        assert a.bearer_ok(bad) is False
+
+
+def test_repr_hides_the_token():
+    a = ApiAuth(TOKEN)
+    assert TOKEN not in repr(a)
+    assert TOKEN not in str(a)
+
+
+def test_signed_url_round_trip():
+    a = ApiAuth(TOKEN)
+    q = a.sign("/uploads/abc", {}, NOW)
+    assert a.signature_ok("GET", "/uploads/abc", q, NOW)
+    assert a.signature_ok("HEAD", "/uploads/abc", q, NOW)
+
+
+def test_signature_refused():
+    a = ApiAuth(TOKEN)
+    q = a.sign("/uploads/abc", {}, NOW)
+    exp = int(q["exp"])
+    assert not a.signature_ok("GET", "/uploads/other", q, NOW)
+    assert not a.signature_ok("POST", "/uploads/abc", q, NOW)
+    assert not a.signature_ok("GET", "/uploads/abc", q, exp + 1)
+    assert not a.signature_ok("GET", "/uploads/abc", {**q, "exp": str(exp + 1)}, NOW)
+    flipped = ("A" if q["sig"][0] != "A" else "B") + q["sig"][1:]
+    assert not a.signature_ok("GET", "/uploads/abc", {**q, "sig": flipped}, NOW)
+    cal = a.sign("/calendar/events", {}, NOW)
+    assert not a.signature_ok("GET", "/calendar/events", cal, NOW)
+    far = a.sign("/uploads/abc", {}, NOW + 10 * WINDOW_S)
+    assert int(far["exp"]) > NOW + MAX_AHEAD_S
+    assert not a.signature_ok("GET", "/uploads/abc", far, NOW)
+    assert not a.signature_ok("GET", "/uploads/abc", {"exp": q["exp"]}, NOW)
+    assert not a.signature_ok("GET", "/uploads/abc", {**q, "exp": "x"}, NOW)
+
+
+def test_media_signs_url_and_ok():
+    a = ApiAuth(TOKEN)
+    base = {"url": "https://x/a.png", "ok": "k"}
+    q = a.sign("/media", base, NOW)
+    full = {**base, **q}
+    assert a.signature_ok("GET", "/media", full, NOW)
+    assert not a.signature_ok("GET", "/media", {**full, "url": "https://x/b.png"}, NOW)
+    assert not a.signature_ok("GET", "/media", {**full, "ok": "z"}, NOW)
+    assert not a.signature_ok("GET", "/media", {k: v for k, v in full.items() if k != "ok"}, NOW)
+    extra = {**full, "w": "960", "preview": "1", "studio": "1", "open": "z"}
+    assert a.signature_ok("GET", "/media", extra, NOW)
+
+
+def test_window():
+    a = ApiAuth(TOKEN)
+    last = 5 * WINDOW_S - 1
+    assert int(a.sign("/uploads/a", {}, last)["exp"]) - last >= WINDOW_S
+    start = 5 * WINDOW_S
+    assert int(a.sign("/uploads/a", {}, start)["exp"]) - start == 2 * WINDOW_S
+
+
+def test_vectors():
+    entries = json.loads(VECTORS.read_text(encoding="utf-8"))
+    assert len(entries) >= 6
+    for e in entries:
+        got = ApiAuth(e["token"]).sign(e["path"], e["query"], e["now"])
+        assert got == {"exp": e["exp"], "sig": e["sig"]}, e["path"]
+
+
+def _client(token: str = TOKEN) -> httpx.AsyncClient:
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    paths = ["/protected", "/uploads/x", "/health", "/calendar/google/callback", "/intake/facebook"]
+    app = Starlette(routes=[Route(p, ok, methods=["GET", "POST", "HEAD"]) for p in paths])
+    wrapped = AuthMiddleware(app, lambda: ApiAuth(token))
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://t")
+
+
+async def test_protected_route_needs_the_bearer():
+    async with _client() as c:
+        r = await c.get("/protected")
+        assert r.status_code == 401
+        assert r.json() == {"detail": "Sign in required."}
+        r = await c.get("/protected", headers={"Authorization": "Bearer " + TOKEN})
+        assert r.status_code == 200
+
+
+async def test_exempt_pairs_need_no_credential():
+    async with _client() as c:
+        for method, path in EXEMPT:
+            r = await c.request(method, path)
+            assert r.status_code == 200, (method, path)
+        r = await c.post("/health")
+        assert r.status_code == 401
+
+
+async def test_signed_get_passes_with_a_range_header():
+    a = ApiAuth(TOKEN)
+    q = a.sign("/uploads/x", {}, time.time())
+    async with _client() as c:
+        r = await c.get("/uploads/x", params=q, headers={"Range": "bytes=0-1"})
+        assert r.status_code == 200
+        r = await c.head("/uploads/x", params=q)
+        assert r.status_code == 200
+        r = await c.get("/uploads/x", params={**q, "sig": "bad"})
+        assert r.status_code == 401
+        r = await c.post("/uploads/x", params=q)
+        assert r.status_code == 401
+
+
+async def test_non_http_scope_passes_through():
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    mw = AuthMiddleware(app, lambda: ApiAuth(TOKEN))
+    await mw({"type": "lifespan"}, None, None)
+    assert seen == ["lifespan"]
+    assert auth.WINDOW_S == 21600 and auth.MAX_AHEAD_S == 43260
