@@ -21,15 +21,18 @@ function fakeChild(pid = 4242) {
 
 // bots(t) is the status GET /bots answers (200 for the run's token, 401 for another); record is what harness.json
 // holds; startTimes maps a pid to what processStartTime answers (absent: the process is gone).
+const mine = t => t.child !== null;
+
 function rig({ platform = 'linux', healthy = () => false, bots = () => 200, portBusy = () => false, record = null, startTimes = {}, baseEnv = { PATH: '/usr/bin' } } = {}) {
   const resources = platform === 'win32' ? 'C:\\App\\resources' : '/opt/OpenZenBot/resources';
   const userData = platform === 'win32' ? 'C:\\Users\\a\\AppData\\Roaming\\OpenZenBot' : '/home/a/.config/OpenZenBot';
   const paths = runtimePaths({ userData, resources, platform });
-  const t = { spawned: [], kills: [], tree: [], log: [], sleeps: 0, polls: 0, child: null, onSleep: () => {}, groupAlive: true, record, written: [], removed: 0, botCalls: [], startTimes, portChecks: 0 };
+  const t = { spawned: [], kills: [], tree: [], log: [], sleeps: 0, polls: 0, child: null, onSleep: () => {}, groupAlive: true, record, written: [], removed: 0, botCalls: [], fetched: [], startTimes, portChecks: 0 };
   const h = createHarness({
     paths, platform, baseEnv, token: 'tok',
     spawn: (cmd, args, opts) => { t.spawned.push([cmd, args, opts]); t.child = fakeChild(); return t.child; },
     fetch: async (u, o) => {
+      t.fetched.push(o);
       if (u.endsWith('/bots')) { t.botCalls.push(o); return { ok: bots(t) === 200, status: bots(t), json: async () => [] }; }
       t.polls++;
       return { ok: true, status: 200, json: async () => ({ ok: healthy(t) }) };
@@ -50,13 +53,19 @@ function rig({ platform = 'linux', healthy = () => false, bots = () => 200, port
   return { t, h, paths, resources };
 }
 
-test('a harness already answering /health is adopted and never stopped', async () => {
+test('a squatter answering 200 to everything is not adopted and never sees the token', async () => {
   const { t, h } = rig({ healthy: () => true });
+  assert.deepEqual(await h.start(), { ok: false, reason: 'foreign', detail: 'Another OpenZenBot is already running on port 8765. Quit it and start again.' });
+  assert.deepEqual([t.spawned.length, t.botCalls.length, t.kills, t.tree], [0, 0, [], []]);
+  assert.equal(t.fetched.some(o => o && o.headers && o.headers.Authorization), false);
+});
+
+test('our own live child is adopted by a later start(), with no second spawn', async () => {
+  const { t, h } = rig({ healthy: mine });
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
   assert.deepEqual(await h.start(), { ok: true, adopted: true });
-  assert.equal(t.botCalls[0].headers.Authorization, 'Bearer ' + 'tok');
-  assert.equal(t.spawned.length, 0);
-  await h.stop();
-  assert.deepEqual([t.kills, t.tree], [[], []]);
+  assert.equal(t.spawned.length, 1);
+  assert.equal(t.botCalls[0].headers.Authorization, 'Bearer tok');
 });
 
 test('the port held by something else is reported, and nothing is spawned', async () => {
@@ -315,7 +324,6 @@ test('a stdin that errors (the child died at once) does not crash the main proce
 
 // --- a harness already on the port: adopted only when it answers to this run's token ---
 const SENTENCE = 'Another OpenZenBot is already running on port 8765. Quit it and start again.';
-const mine = t => t.child !== null;
 
 test('a harness that answers 401 to the token and then stops answering is waited out, and a new one launched', async () => {
   const { t, h } = rig({ healthy: t2 => mine(t2) || t2.polls <= 4, bots: t2 => (mine(t2) ? 200 : 401) });

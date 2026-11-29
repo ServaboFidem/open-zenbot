@@ -91,8 +91,8 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     }
   }
 
-  // Is what answers on our port ours, that is, does it take this run's token? An authorized GET /bots: 200 is ours,
-  // any other answer (401 for another token) is not. 'none' when nothing answers.
+  // Does our spawned child answer to this run's token? Called only while that child is alive: an authorized
+  // GET /bots, 200 is yes, 'none' when nothing answers.
   async function whoAnswers() {
     if (!(await answering())) return 'none';
     try {
@@ -210,9 +210,10 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
 
   async function doStart() {
     if (stopped) return { ok: false, reason: 'stopped', detail: '' };
-    const who = await whoAnswers();
-    if (who === 'ours') return { ok: true, adopted: true };
-    if (who === 'other') {
+    // The token is this run's own: only a harness this run spawned can hold it, so it is sent to nothing else. A live
+    // child of ours that answers is adopted; anything else answering is a leftover, never sent the token.
+    if (child && !exited && await answering()) return { ok: true, adopted: true };
+    if (await answering()) {
       const r = await replaceLeftover();
       if (r) return r;
     }
