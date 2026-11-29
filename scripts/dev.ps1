@@ -46,14 +46,16 @@ $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replac
 # directly in it (harness-auth.cjs tokenFromFile): ZEN_VAULT from the shell, else the repo's .env read by
 # src/electron/env-file.cjs (Node's parseEnv: quotes, inline comments, export), else the default
 # (src/electron/tracing-settings.cjs settingsDir). The JavaScript holds no double quote, which Windows PowerShell 5.1
-# would mangle on its way to node.
+# would mangle on its way to node. node writes the folder percent-encoded (plain ASCII), since PowerShell reads a
+# native program's output in the console's code page (often the OEM one), which would mangle a non-ASCII path such as
+# C:\Users\José.
 function Get-SettingsDir([string]$EnvFile = (Join-Path $root '.env'), [string]$Base = $root) {
     $js = "const [dir, envFile, base] = process.argv.slice(1); const path = require('path'); " +
           "require(path.join(dir, 'env-file.cjs')).loadEnvFile(envFile); " +
-          "process.stdout.write(require(path.join(dir, 'tracing-settings.cjs')).settingsDir(process.env, base));"
-    $dir = & node -e $js (Join-Path $root 'src\electron') $EnvFile $Base
-    if ($LASTEXITCODE -ne 0 -or -not $dir) { throw 'could not find the settings folder' }
-    return $dir
+          "process.stdout.write(encodeURIComponent(require(path.join(dir, 'tracing-settings.cjs')).settingsDir(process.env, base)));"
+    $encoded = & node -e $js (Join-Path $root 'src\electron') $EnvFile $Base
+    if ($LASTEXITCODE -ne 0 -or -not $encoded) { throw 'could not find the settings folder' }
+    return [Uri]::UnescapeDataString(($encoded -join ''))
 }
 
 $env:ZEN_PORT = "$Port"
