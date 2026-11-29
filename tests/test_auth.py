@@ -245,3 +245,10 @@ async def test_vectors_pass_the_middleware_as_a_browser_builds_them():
 
 async def _ok(request):
     return PlainTextResponse("ok")
+
+
+def test_ready_proof_is_the_shared_vector():
+    # the same literal is in tests/gui/harness-process.test.mjs: the app checks the harness's ready line with it
+    assert auth.ready_proof("abc_DEF-123", 8765) == "foVfogfhId8L3xKKr-kDQA6ICy74GDPXfwc1ZP1smkk"
+    assert "abc_DEF-123" not in auth.ready_proof("abc_DEF-123", 8765)
+    assert auth.ready_proof("abc_DEF-123", 8766) != auth.ready_proof("abc_DEF-123", 8765)

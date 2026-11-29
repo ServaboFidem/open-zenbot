@@ -1,12 +1,15 @@
-// Starts, adopts and stops the Python harness for the installed app. A harness already answering /health on our
-// port (a developer's, or one left by another window) is adopted and never stopped by us. Otherwise the venv's
-// Python runs `src.harness.main` in the bundled harness folder, with the managed environment, and /health is
-// polled for as long as the child is alive: the first start downloads tools and memory models and can take many
-// minutes, so there is deliberately no deadline.
+// Starts, adopts and stops the Python harness for the installed app. Only our own live child is adopted; anything
+// else answering /health on our port is a leftover (see doStart), never sent the token. Otherwise the venv's Python
+// runs `src.harness.main --token-stdin` in the bundled harness folder, with the managed environment, and is waited for
+// as long as the child is alive: the first start downloads tools and memory models and can take many minutes, so
+// there is deliberately no deadline. The bearer is sent only after the child has printed its ready line.
 //
 // Everything with a side effect is passed in, so this file needs no Electron:
 //   spawn(cmd, args, opts) -> child (pid, stdin, stdout, stderr, on('exit'|'error'))   no shell
-//   token: the run's sign-in token, written to the child's stdin and sent as a bearer on the health poll
+//   token: the run's sign-in token, written to the child's stdin and sent as a bearer on the launch poll, only once
+//          the child has printed its ready line (READY_PREFIX + readyProof(token, port)) on its stdout
+//   gate: createGate (harness-auth.cjs), opened with our child once it is established, closed when it exits or stop()
+//         begins: every other main-process caller of the harness asks it before sending the bearer
 //   fetch(url) -> { ok, json() }; portInUse(port) -> Promise<boolean>
 //   killTree(pid) -> Promise<void>   Windows: taskkill /PID <pid> /T /F
 //   kill(pid, signal)                process.kill (negative pid = the process group on Linux and macOS)
@@ -15,7 +18,7 @@
 //   processStartTime(pid) -> Promise<string | null>   the same string for the same process, null when it is gone
 const path = require('node:path');
 const { uvEnv } = require('./runtime-paths.cjs');
-const { authHeaders } = require('./harness-auth.cjs');
+const { authHeaders, readyProof, READY_PREFIX } = require('./harness-auth.cjs');
 
 const POLL_MS = 500;
 const STOP_STEP_MS = 250;
@@ -39,8 +42,9 @@ function rotateLog({ dir, fs, platform = process.platform }) {
 }
 
 const NO_RECORD = { read: () => null, write: () => {}, remove: () => {} };
+const NO_GATE = { open: () => {}, close: () => {} };
 
-function createHarness({ paths, platform, port = 8765, baseEnv = process.env, token = '', spawn, fetch, portInUse, killTree, kill = process.kill.bind(process), logStream, sleep, record = NO_RECORD, processStartTime = async () => null }) {
+function createHarness({ paths, platform, port = 8765, baseEnv = process.env, token = '', spawn, fetch, portInUse, killTree, kill = process.kill.bind(process), logStream, sleep, record = NO_RECORD, processStartTime = async () => null, gate = NO_GATE }) {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const sep = platform === 'win32' ? ';' : ':';
   const url = `http://127.0.0.1:${port}`;
@@ -54,6 +58,12 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
   let stopped = false;  // stop() was called: no launch from then on, even by a start() already under way
   const exitCallbacks = [];
   let tail = [];
+  // The line our child prints on its stdout once its socket is bound (src/harness/main.py ready_line). Only a process
+  // holding the token can print it, and a stray already holding the port would have made our child's bind fail, so
+  // once it is read from the child we spawned, the listener on the port is ours. Until then no request carries the
+  // bearer.
+  const readyLine = READY_PREFIX + readyProof(token, port);
+  let ready = false;
 
   // The harness and everything it starts (a bot's shell commands, stdio MCP servers) share the managed Python,
   // cache and tool folders, but never get UV_PROJECT_ENVIRONMENT: the harness's Python is started by full path, and
@@ -91,10 +101,12 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     }
   }
 
-  // Does our spawned child answer to this run's token? Called only while that child is alive: an authorized
-  // GET /bots, 200 is yes, 'none' when nothing answers.
-  async function whoAnswers() {
+  // Does our spawned child answer to this run's token? Called only once that child has said it is listening: an
+  // authorized GET /bots, 200 is yes, 'none' when nothing answers. Its exit is checked again just before the bearer
+  // goes, since a child gone after its ready line frees the port.
+  async function whoAnswers(c) {
     if (!(await answering())) return 'none';
+    if (child !== c || exited || !ready) return 'none';
     try {
       const res = await fetch(`${url}/bots`, { headers: authHeaders(token) });
       return res && res.status === 200 ? 'ours' : 'other';
@@ -103,11 +115,12 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     }
   }
 
-  // Returns a flush that moves a last line without a newline into the tail.
-  function collect(stream) {
+  // Returns a flush that moves a last line without a newline into the tail. onLine(line) sees each whole line first;
+  // a line it answers true for (the ready line) stays out of the tail.
+  function collect(stream, onLine = () => false) {
     if (!stream || typeof stream.on !== 'function') return () => {};
     let partial = '';
-    const push = l => { tail.push(l); if (tail.length > TAIL_LINES) tail = tail.slice(-TAIL_LINES); };
+    const push = l => { if (onLine(l)) return; tail.push(l); if (tail.length > TAIL_LINES) tail = tail.slice(-TAIL_LINES); };
     stream.on('data', chunk => {
       try { logStream.write(chunk); } catch { /* a broken log must not stop the harness */ }
       const lines = (partial + String(chunk)).split(/\r?\n/);
@@ -123,6 +136,7 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     tail = [];
     stopping = false;
     started = false;
+    ready = false;
     exited = false;
     closed = false;
     const c = spawn(paths.python, ['-m', 'src.harness.main', '--token-stdin'], {
@@ -146,13 +160,22 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
       try { c.stdin.write(`${token}
 `); c.stdin.end(); } catch { /* the child is gone; 'exit' says so */ }
     }
-    const flushes = [collect(c.stdout), collect(c.stderr)];
+    // the ready line counts only from this child's stdout, whole on its own line (stderr is shared with what the
+    // harness starts, an MCP server's included)
+    const onStdoutLine = l => {
+      if (l !== readyLine) return false;
+      if (child === c && !exited) ready = true;
+      return true;
+    };
+    const flushes = [collect(c.stdout, onStdoutLine), collect(c.stderr)];
     flushAll = () => flushes.forEach(f => f());
     // 'exit' means the process is gone (stop() and onExit act on it); 'close' comes after its output streams end,
     // so start() waits for that before it reads the tail.
     const gone = () => {
       if (child !== c || exited) return;
       exited = true;
+      ready = false;
+      gate.close(c);
       record.remove();
       // It died on its own: what it started (a bot's shell command) is still in its group, and a restart would
       // know nothing of it. Asked to end now, while the group id is certainly still ours; stop() does its own.
@@ -220,6 +243,7 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     if (await portInUse(port)) return { ok: false, reason: 'port-in-use', detail: `Port ${port} is in use by another program.` };
     if (stopped) return { ok: false, reason: 'stopped', detail: '' };
     launch();
+    const c = child;
     let grace = GRACE_STEPS;
     while (!closed) {
       if (exited) {
@@ -228,11 +252,12 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
         await sleep(GRACE_MS);
         continue;
       }
-      // only an answer to our token counts: a stray holding the port would answer 401, and our child would not
-      // have been able to take the port
-      if ((await whoAnswers()) === 'ours') {
-        if (exited) continue;
+      // Nothing is sent with the bearer before our child has said it is listening: until then whatever answers on
+      // the port may be a stray that took it first. After that, only an answer to our token counts.
+      if (ready && (await whoAnswers(c)) === 'ours') {
+        if (exited || child !== c) continue;
         started = true;
+        gate.open(c);
         return { ok: true, adopted: false };
       }
       await sleep(POLL_MS);
@@ -251,6 +276,7 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     const c = child;
     if (!c || exited) return;
     stopping = true;
+    gate.close(c);  // from here nothing more is sent to it with the bearer
     await terminate(c.pid);
   }
 

@@ -260,3 +260,23 @@ test('a Dock click on macOS shows a window hidden to the tray, in both modes', (
   assert.match(managed, /app\.on\('activate', \(\) => \{ if \(!bringBack\(\)\) win = createWindow\(/);
   assert.match(managed, /const bringBack = \(\) => \{[^}]*w\.show\(\)/s);
 });
+
+// Every main-process caller of the harness goes through main.cjs's one gate (harness-auth.cjs createGate), never a
+// token or headers captured up front: in the installed app the gate is shut until our own child is established.
+export function gateWiringProblems(src) {
+  const problems = [];
+  if (!/const gate = createGate\(\(\) => harnessToken\);/.test(src)) problems.push('no gate');
+  if (/authHeaders\(/.test(src)) problems.push('headers made outside the gate');
+  if ((src.match(/headers: \(\) => gate\.headers\(\)/g) || []).length !== 4) problems.push('arrival, idle report, keeper and Save... do not all ask the gate');
+  if (!/token: \(\) => gate\.token\(\)/.test(src)) problems.push('export does not ask the gate');
+  if (/token: harnessToken,\n/.test(src) || /token: harnessToken \}/.test(src)) problems.push('a sender is given the token itself');
+  if (!/startManaged\(\{[^\n]*token: harnessToken, gate \}\)/.test(src)) problems.push('the managed harness is not given the gate');
+  if (!/if \(!managed\) \{\n\s+harnessToken = await devToken\([^\n]*\n\s+if \(harnessToken\) gate\.open\('dev'\);/.test(src)) problems.push('developer mode does not open the gate once its token is read');
+  if ((src.match(/gate\.open\(/g) || []).length !== 1) problems.push('the gate is opened somewhere other than developer mode');
+  return problems;
+}
+
+test('main.cjs: every caller of the harness asks the one gate, the managed harness opens it, developer mode opens it once', () => {
+  const src = readFileSync(new URL('../../src/electron/main.cjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.deepEqual(gateWiringProblems(src), []);
+});

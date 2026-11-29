@@ -33,6 +33,7 @@ function setup({ win = fakeWindow(), choose, timeoutMs } = {}) {
   const calls = { dialog: [], windows: [], warned: [] };
   const deps = {
     harnessBase: BASE, paths, fs, storePath: path.join(root, 'media-save.json'), timeoutMs, warn: line => calls.warned.push(line),
+    token: () => 'tok',
     dialog: { showSaveDialog: async opts => { calls.dialog.push(opts); return choose ? choose(opts) : { canceled: false, filePath: opts.defaultPath }; } },
     makeWindow: async (url, opts) => { calls.windows.push({ url, opts }); return win; },
   };
@@ -69,7 +70,11 @@ test('a pdf is the page at 1440 px wide and its own height, written where the di
   const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'Bakery landing' }, deps);
   const file = path.join(paths.downloads, 'Bakery landing.pdf');
   assert.deepEqual(out, { saved: file });
-  assert.deepEqual(calls.windows, [{ url: `${BASE}/conversations/c1/attachments/a1`, opts: { width: WIDTH, height: VIEW_HEIGHT } }]);
+  assert.equal(calls.windows.length, 1);
+  const loaded = new URL(calls.windows[0].url);
+  assert.equal(`${loaded.origin}${loaded.pathname}`, `${BASE}/conversations/c1/attachments/a1`);
+  assert.deepEqual([...loaded.searchParams.keys()], ['exp', 'sig']);  // signed: the window holds no bearer
+  assert.deepEqual(calls.windows[0].opts, { width: WIDTH, height: VIEW_HEIGHT });
   assert.deepEqual(win.asked, [['pdf', { width: 1440, height: 900 }]]);
   assert.equal(fs.readFileSync(file, 'utf8'), '%PDF-fake');
   assert.equal(win.closed, 1);
@@ -293,4 +298,44 @@ test('with a token, pageUrl is signed with the harness algorithm', async () => {
   const again = new URL(signUrl(token, `${BASE}/conversations/c1/attachments/a1`, Date.now()));
   assert.equal(u.searchParams.get('sig'), again.searchParams.get('sig'));
   assert.equal(u.pathname, '/conversations/c1/attachments/a1');
+});
+
+test('with the gate shut nothing is rendered: no dialog before, no window after one', async () => {
+  const { deps, calls } = setup();
+  deps.token = () => '';
+  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps), { error: 'The design could not be exported (ZenBot is not running).' });
+  assert.deepEqual([calls.dialog.length, calls.windows.length], [0, 0]);
+  let open = true;
+  deps.token = () => (open ? 'tok' : '');
+  deps.dialog = { showSaveDialog: async opts => { calls.dialog.push(opts); open = false; return { canceled: false, filePath: opts.defaultPath }; } };
+  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps), { error: 'The design could not be exported (ZenBot is not running).' });
+  assert.deepEqual([calls.dialog.length, calls.windows.length], [1, 0]);
+  delete deps.token;  // no gate given: fail closed
+  assert.equal((await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps)).error, 'The design could not be exported (ZenBot is not running).');
+});
+
+test('the page url is signed only after the Save dialog closed, so a dialog left open cannot outlive its signature', async () => {
+  const { deps, calls } = setup();
+  let clock = 0;
+  const realNow = Date.now;
+  deps.dialog = { showSaveDialog: async opts => { calls.dialog.push(opts); clock = 1; return { canceled: false, filePath: opts.defaultPath }; } };
+  let signedAfterDialog = null;
+  deps.makeWindow = async (url, opts) => { signedAfterDialog = clock === 1 && new URL(url).searchParams.has('sig'); calls.windows.push({ url, opts }); return fakeWindow(); };
+  try {
+    // the signing reads Date.now(): a window more than 12 h after the dialog opened would still get a fresh signature
+    Date.now = () => (clock === 0 ? 0 : 100 * 3600 * 1000);
+    assert.ok((await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps)).saved);
+  } finally { Date.now = realNow; }
+  assert.equal(signedAfterDialog, true);
+  const exp = Number(new URL(calls.windows[0].url).searchParams.get('exp'));
+  assert.ok(exp * 1000 > 100 * 3600 * 1000, 'the signature is from after the dialog');
+});
+
+test('a failure whose message holds the signed url is logged without its query', async () => {
+  const { deps, calls } = setup();
+  deps.makeWindow = async url => { throw Object.assign(new Error(`ERR_FAILED (-2) loading '${url}'`), { name: 'Error' }); };
+  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'png', name: 'P' }, deps), { error: 'The design could not be exported.' });
+  assert.equal(calls.warned.length, 1);
+  assert.doesNotMatch(calls.warned[0], /sig=|exp=|\?/);
+  assert.match(calls.warned[0], /^export-design: png failed: Error: ERR_FAILED \(-2\) loading 'http:\/\/127\.0\.0\.1:8765\/conversations\/c1\/attachments\/a1'$/);
 });

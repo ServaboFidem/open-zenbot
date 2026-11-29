@@ -38,6 +38,34 @@ function signUrl(token, url, nowMs = Date.now()) {
   return u.toString();
 }
 
+// What a harness started with --token-stdin prints on stdout once it is listening (src/harness/main.py ready_line):
+// the prefix and an HMAC of the port under the run's token, so only the holder of the token can print it, and it says
+// nothing of the token. Must agree with src/harness/auth.py ready_proof.
+const READY_PREFIX = 'openzenbot-ready ';
+const readyProof = (token, port) => crypto.createHmac('sha256', Buffer.from(String(token), 'utf8')).update(`openzenbot-ready-v1\n${port}`, 'utf8').digest('base64url');
+
+/**
+ * The one gate every main-process caller of the harness asks before it sends the bearer or signs a URL. It is open
+ * only while a holder holds it: in the installed app our own harness child, from the moment it is established
+ * (spawned by this run, said on its stdout that it is listening, and answered our token) until it exits or is being
+ * stopped (harness-process.cjs opens and closes it); in developer mode the harness the dev script started with this
+ * token ('dev', opened once the token is read). close(holder) is ignored for any other holder, so an old child's
+ * late exit cannot shut a newer child's gate. headers() is the bearer headers or null; token() the token or ''.
+ */
+function createGate(getToken) {
+  let holder = null;
+  const live = () => (holder !== null ? String(getToken() || '') : '');
+  return {
+    open(h) {
+      if (h === undefined || h === null) throw new Error('a gate is opened by a holder');
+      holder = h;
+    },
+    close(h) { if (holder === h) holder = null; },
+    headers() { const t = live(); return t ? authHeaders(t) : null; },
+    token: live,
+  };
+}
+
 const TOKEN_FILE = /^dev-token-[0-9a-f]{32}$/;
 const FILE_FLAG = '--zen-token-file=';
 
@@ -95,4 +123,4 @@ function stdinLine(stdin, waitMs) {
   });
 }
 
-module.exports = { makeToken, signUrl, authHeaders, devToken, isSignedRoute, SIGNED_ROUTES, WINDOW_S };
+module.exports = { makeToken, signUrl, authHeaders, devToken, isSignedRoute, SIGNED_ROUTES, WINDOW_S, READY_PREFIX, readyProof, createGate };

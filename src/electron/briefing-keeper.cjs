@@ -88,10 +88,20 @@ function lines(status) {
 }
 
 // fetchStatus(headers): GET /briefings, with the bearer headers. runSchtasks(args: string[]). writeTaskXml(xml) -> { path, remove() }.
-function createBriefingKeeper({ platform, headers = {}, fetchStatus, runSchtasks, writeTaskXml, powerSaveBlocker, setLoginItem, getLoginItem,
+// headers() -> the bearer headers, or null while the harness gate is shut (harness-auth.cjs createGate): then the status
+// is not read and counts as no answer. In the installed app the keeper starts before our harness is up, so its first
+// ticks find the gate shut.
+function createBriefingKeeper({ platform, headers = () => null, fetchStatus, runSchtasks, writeTaskXml, powerSaveBlocker, setLoginItem, getLoginItem,
   managed, now = Date.now, setTimer = setInterval, clearTimer = clearInterval }) {
   let blockerId = null, wakeError = null, synced = null, timer = null, chain = Promise.resolve();
   let deadline = null, ticking = false;  // deadline: from the last good status, what justified the hold + LATE_LIMIT
+
+  // GET /briefings only through the gate; a shut gate throws as a harness that does not answer would
+  async function readStatus() {
+    const h = headers();
+    if (!h) throw new Error('the harness is not ready');
+    return fetchStatus(h);
+  }
 
   async function applyTasks(wanted) {
     let failed = false;
@@ -117,7 +127,7 @@ function createBriefingKeeper({ platform, headers = {}, fetchStatus, runSchtasks
     chain = chain.then(async () => {
       if (platform !== 'win32') return;
       let status;
-      try { status = await fetchStatus(headers); } catch { return; }  // the harness may not be up yet
+      try { status = await readStatus(); } catch { return; }  // the harness may not be up yet
       if (!status || typeof status !== 'object') return;
       const wanted = lines(status);
       // only lines that were all made count as synced: a failed /Create is tried again on the next tick
@@ -139,7 +149,7 @@ function createBriefingKeeper({ platform, headers = {}, fetchStatus, runSchtasks
 
   async function tickOnce() {
     let status = null;
-    try { status = await fetchStatus(headers); } catch { status = null; }
+    try { status = await readStatus(); } catch { status = null; }
     if (!status || typeof status !== 'object') {
       // the harness did not answer: keep what was held only until the last good status's deadline
       if (blockerId !== null && (deadline === null || now() > deadline)) hold(false);

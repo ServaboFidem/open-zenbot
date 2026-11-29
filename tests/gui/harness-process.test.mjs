@@ -10,6 +10,10 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createHarness, rotateLog, ownPort } = require('../../src/electron/harness-process.cjs');
 const { runtimePaths } = require('../../src/electron/runtime-paths.cjs');
+const { readyProof, createGate, READY_PREFIX } = require('../../src/electron/harness-auth.cjs');
+
+// what a harness started with the rig's token prints on stdout once it is listening on 8765
+const READY = `${READY_PREFIX}${readyProof('tok', 8765)}\n`;
 
 function fakeChild(pid = 4242) {
   const c = new EventEmitter();
@@ -23,14 +27,21 @@ function fakeChild(pid = 4242) {
 // holds; startTimes maps a pid to what processStartTime answers (absent: the process is gone).
 const mine = t => t.child !== null;
 
-function rig({ platform = 'linux', healthy = () => false, bots = () => 200, portBusy = () => false, record = null, startTimes = {}, baseEnv = { PATH: '/usr/bin' } } = {}) {
+// ready: the child prints its ready line as soon as it is spawned (false: the test says it, t.sayReady())
+function rig({ platform = 'linux', healthy = () => false, bots = () => 200, portBusy = () => false, record = null, startTimes = {}, baseEnv = { PATH: '/usr/bin' }, ready = true, gate } = {}) {
   const resources = platform === 'win32' ? 'C:\\App\\resources' : '/opt/OpenZenBot/resources';
   const userData = platform === 'win32' ? 'C:\\Users\\a\\AppData\\Roaming\\OpenZenBot' : '/home/a/.config/OpenZenBot';
   const paths = runtimePaths({ userData, resources, platform });
   const t = { spawned: [], kills: [], tree: [], log: [], sleeps: 0, polls: 0, child: null, onSleep: () => {}, groupAlive: true, record, written: [], removed: 0, botCalls: [], fetched: [], startTimes, portChecks: 0 };
   const h = createHarness({
-    paths, platform, baseEnv, token: 'tok',
-    spawn: (cmd, args, opts) => { t.spawned.push([cmd, args, opts]); t.child = fakeChild(); return t.child; },
+    paths, platform, baseEnv, token: 'tok', gate,
+    spawn: (cmd, args, opts) => {
+      t.spawned.push([cmd, args, opts]);
+      const c = fakeChild();
+      t.child = c;
+      if (ready) queueMicrotask(() => c.stdout.emit('data', READY));
+      return c;
+    },
     fetch: async (u, o) => {
       t.fetched.push(o);
       if (u.endsWith('/bots')) { t.botCalls.push(o); return { ok: bots(t) === 200, status: bots(t), json: async () => [] }; }
@@ -50,6 +61,7 @@ function rig({ platform = 'linux', healthy = () => false, bots = () => 200, port
     logStream: { write: c => t.log.push(String(c)) },
     sleep: async () => { t.sleeps++; await t.onSleep(t); },
   });
+  t.sayReady = (line = READY, stream = 'stdout') => t.child[stream].emit('data', line);
   return { t, h, paths, resources };
 }
 
@@ -401,10 +413,137 @@ function rigWith({ token, healthy, stdin, onFetch = () => {} }) {
   const t = { spawned: [], child: null };
   const h = createHarness({
     paths, platform, baseEnv: { PATH: '/usr/bin' }, token,
-    spawn: (cmd, args, opts) => { t.spawned.push([cmd, args, opts]); t.child = fakeChild(); t.child.stdin = stdin; return t.child; },
+    spawn: (cmd, args, opts) => {
+      t.spawned.push([cmd, args, opts]);
+      const c = fakeChild();
+      c.stdin = stdin;
+      t.child = c;
+      queueMicrotask(() => c.stdout.emit('data', `${READY_PREFIX}${readyProof(token, 8765)}\n`));
+      return c;
+    },
     fetch: async (u, o) => { onFetch(u, o); return { ok: true, status: 200, json: async () => ({ ok: healthy(t) }) }; },
     portInUse: async () => false, killTree: async () => {}, kill: () => {},
     logStream: { write() {} }, sleep: async () => {},
   });
   return { t, h };
 }
+
+// --- the bearer goes out only once our own child has said, on its stdout, that it is listening ---
+test('the ready proof is the shared vector (the same literal is in tests/test_auth.py)', () => {
+  assert.equal(readyProof('abc_DEF-123', 8765), 'foVfogfhId8L3xKKr-kDQA6ICy74GDPXfwc1ZP1smkk');
+  assert.equal(READY_PREFIX, 'openzenbot-ready ');
+});
+
+test('a stray answering before our child says it is listening never gets the bearer, and the child that exits is "exited"', async () => {
+  const { t, h } = rig({ ready: false, healthy: mine });
+  t.onSleep = () => { if (t.sleeps === 6) t.child.emit('exit', 1, null); };
+  const r = await h.start();
+  assert.equal(r.reason, 'exited');
+  assert.equal(t.botCalls.length, 0);
+  assert.equal(t.fetched.some(o => o && o.headers && o.headers.Authorization), false);
+});
+
+test('after the ready line the poll sends the bearer, and not before', async () => {
+  const { t, h } = rig({ ready: false, healthy: mine });
+  let botsBeforeReady = null;
+  t.onSleep = () => { if (t.sleeps === 4) { botsBeforeReady = t.botCalls.length; t.sayReady(); } };
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
+  assert.equal(botsBeforeReady, 0);
+  assert.equal(t.botCalls.length, 1);
+  assert.equal(t.botCalls[0].headers.Authorization, 'Bearer tok');
+});
+
+test('a ready line with the wrong proof, for another port, on stderr, or not alone on its line does not count', async () => {
+  const cases = [['openzenbot-ready nope\n', 'stdout'], [`${READY_PREFIX}${readyProof('tok', 8766)}\n`, 'stdout'], [READY, 'stderr'], [`x ${READY}`, 'stdout']];
+  for (const [line, stream] of cases) {
+    const { t, h } = rig({ ready: false, healthy: mine });
+    t.onSleep = () => {
+      if (t.sleeps === 1) t.sayReady(line, stream);
+      if (t.sleeps === 5) t.child.emit('exit', 1, null);
+    };
+    assert.equal((await h.start()).reason, 'exited', line);
+    assert.equal(t.botCalls.length, 0, line);
+  }
+});
+
+test('a ready line split across two chunks, or ending in CRLF, still counts', async () => {
+  const a = rig({ ready: false, healthy: mine });
+  a.t.onSleep = () => {
+    if (a.t.sleeps === 1) a.t.sayReady(READY.slice(0, 10));
+    if (a.t.sleeps === 2) a.t.sayReady(READY.slice(10));
+  };
+  assert.deepEqual(await a.h.start(), { ok: true, adopted: false });
+  const b = rig({ ready: false, healthy: mine });
+  b.t.onSleep = () => { if (b.t.sleeps === 1) b.t.sayReady(READY.replace('\n', '\r\n')); };
+  assert.deepEqual(await b.h.start(), { ok: true, adopted: false });
+});
+
+// --- the gate every main-process sender asks: open only while our own established child lives ---
+test('the gate opens when our child is established and closes when it exits', async () => {
+  const gate = createGate(() => 'tok');
+  const { t, h } = rig({ healthy: mine, gate });
+  assert.equal(gate.headers(), null);
+  assert.deepEqual(await h.start(), { ok: true, adopted: false });
+  assert.deepEqual(gate.headers(), { Authorization: 'Bearer tok' });
+  assert.equal(gate.token(), 'tok');
+  t.child.emit('exit', 1, null);
+  assert.equal(gate.headers(), null);
+  assert.equal(gate.token(), '');
+});
+
+test('the gate closes as soon as stop() begins, before the child has gone', async () => {
+  const gate = createGate(() => 'tok');
+  const { t, h } = rig({ healthy: mine, gate });
+  await h.start();
+  let openDuringStop = null;
+  t.onSleep = () => { if (openDuringStop === null) openDuringStop = gate.headers() !== null; };
+  await h.stop();
+  assert.equal(openDuringStop, false);
+  assert.equal(gate.headers(), null);
+});
+
+test('a start that fails never opens the gate, and neither does a leftover answering on the port', async () => {
+  const gate = createGate(() => 'tok');
+  const a = rig({ gate });
+  a.t.onSleep = () => a.t.child.emit('exit', 1, null);
+  assert.equal((await a.h.start()).reason, 'exited');
+  assert.equal(gate.headers(), null);
+  const b = rig({ healthy: () => true, bots: () => 401, gate });
+  assert.equal((await b.h.start()).reason, 'foreign');
+  assert.equal(gate.headers(), null);
+});
+
+test('a restarted child must say it is listening again, and an old child\'s late exit does not close the new one\'s gate', async () => {
+  const gate = createGate(() => 'tok');
+  const a = rig({ healthy: mine, gate });
+  assert.equal((await a.h.start()).ok, true);
+  const oldChild = a.t.child;
+  // a second harness object (Restart) whose child never says it is listening: no bearer, and the gate stays shut
+  const b = rig({ ready: false, healthy: mine, gate });
+  oldChild.emit('exit', 1, null);
+  b.t.onSleep = () => { if (b.t.sleeps === 4) b.t.child.emit('exit', 1, null); };
+  assert.equal((await b.h.start()).reason, 'exited');
+  assert.equal(b.t.botCalls.length, 0);
+  assert.equal(gate.headers(), null);
+  // a third whose child does: open, and the old child's exit arriving late changes nothing
+  const c = rig({ healthy: mine, gate });
+  assert.equal((await c.h.start()).ok, true);
+  a.t.child = oldChild;
+  oldChild.emit('close', 1, null);
+  assert.deepEqual(gate.headers(), { Authorization: 'Bearer tok' });
+});
+
+test('the gate never answers without a token, opens only with a holder, and closes only for that holder', () => {
+  const none = createGate(() => '');
+  none.open('dev');
+  assert.equal(none.headers(), null);
+  assert.equal(none.token(), '');
+  const g = createGate(() => 'tok');
+  g.open('dev');
+  assert.deepEqual(g.headers(), { Authorization: 'Bearer tok' });
+  g.close('someone else');
+  assert.notEqual(g.headers(), null);
+  g.close('dev');
+  assert.equal(g.headers(), null);
+  assert.throws(() => g.open());
+});

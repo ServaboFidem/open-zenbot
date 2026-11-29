@@ -17,7 +17,7 @@ function setup({ status = 200, body = 'abc', choose } = {}) {
   fs.mkdirSync(paths.pictures); fs.mkdirSync(paths.downloads);
   const calls = { dialog: [], fetch: [] };
   const deps = {
-    harnessBase: BASE, paths, fs, storePath: path.join(root, 'media-save.json'),
+    harnessBase: BASE, paths, fs, storePath: path.join(root, 'media-save.json'), headers: () => ({}),
     dialog: { showSaveDialog: async opts => { calls.dialog.push(opts); return choose ? choose(opts) : { canceled: false, filePath: opts.defaultPath }; } },
     fetch: async url => { calls.fetch.push(url); return new Response(status === 200 ? body : 'nope', { status }); },
   };
@@ -101,11 +101,27 @@ test('a broken folder memory falls back to the default folder', async () => {
 test('the fetch carries the bearer, and a refused url is refused before any fetch', async () => {
   const { deps, calls } = setup();
   const seen = [];
-  deps.token = 'tok';
+  deps.headers = () => ({ Authorization: 'Bearer tok' });
   deps.fetch = async (url, init) => { seen.push(init); return new Response('abc'); };
   await saveMedia({ url: BASE + '/media?url=x&ok=1', name: 'a.png' }, deps);
   assert.deepEqual(seen[0].headers, { Authorization: 'Bearer tok' });
   seen.length = 0; calls.dialog.length = 0;
   assert.deepEqual(await saveMedia({ url: 'https://evil.example/a.png', name: 'a.png' }, deps), { error: 'That item cannot be saved.' });
   assert.deepEqual(seen, []); assert.deepEqual(calls.dialog, []);
+});
+
+test('with the gate shut nothing is fetched: no dialog before, no fetch after one', async () => {
+  const { deps, calls } = setup();
+  deps.headers = () => null;
+  assert.deepEqual(await saveMedia({ url: BASE + '/media?url=x&ok=1', name: 'a.png' }, deps), { error: 'The file could not be fetched (ZenBot is not running).' });
+  assert.deepEqual([calls.dialog.length, calls.fetch.length], [0, 0]);
+  // open when the dialog opened, shut by the time the user picked a path (the harness exited meanwhile)
+  let open = true;
+  deps.headers = () => (open ? {} : null);
+  deps.dialog = { showSaveDialog: async opts => { calls.dialog.push(opts); open = false; return { canceled: false, filePath: opts.defaultPath }; } };
+  assert.deepEqual(await saveMedia({ url: BASE + '/media?url=x&ok=1', name: 'a.png' }, deps), { error: 'The file could not be fetched (ZenBot is not running).' });
+  assert.deepEqual([calls.dialog.length, calls.fetch.length], [1, 0]);
+  delete deps.headers;  // no gate given: fail closed
+  assert.equal((await saveMedia({ url: BASE + '/media?url=x&ok=1', name: 'a.png' }, deps)).error, 'The file could not be fetched (ZenBot is not running).');
+  assert.equal(calls.fetch.length, 0);
 });

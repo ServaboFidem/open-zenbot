@@ -42,7 +42,9 @@ function trace(paths, winOf) {
 }
 
 // port: the harness's port, the one in ZEN_HARNESS_URL (main.cjs), so the page and the harness it starts agree.
-function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port = 8765, fromApp, startArrivalPolling, hidden = false, token }) {
+// gate: main.cjs's one harness gate (harness-auth.cjs createGate), handed to every harness so it opens it for our own
+// established child and closes it when that child exits or is stopped.
+function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port = 8765, fromApp, startArrivalPolling, hidden = false, token, gate }) {
   const platform = process.platform;
   const appVersion = app.getVersion();
   const lockHash = host.fileSha256(fs, path.join(paths.harness, 'uv.lock'));
@@ -81,7 +83,7 @@ function startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, 
     rotateLog({ dir: paths.logs, fs, platform });
     harnessLog = fs.createWriteStream(path.join(paths.logs, 'harness.log'), { flags: 'a' }).on('error', () => {});
     return createHarness({
-      paths, platform, port, spawn, killTree, logStream: harnessLog, sleep, token: runToken,
+      paths, platform, port, spawn, killTree, logStream: harnessLog, sleep, token: runToken, gate,
       fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }),
       portInUse: host.portInUseWith(nodeNet),
       record: host.harnessRecord(fs, path.join(path.dirname(paths.envFile), 'harness.json')),

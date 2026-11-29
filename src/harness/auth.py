@@ -53,6 +53,14 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
+def ready_proof(token: str, port: int) -> str:
+    """What the harness prints, once it is listening on `port`, to show the app that started it that the listener is
+    this process: only the holder of the run's token can make it, and it reveals nothing of the token. Must agree
+    with src/electron/harness-auth.cjs readyProof."""
+    msg = f"openzenbot-ready-v1\n{port}".encode("utf-8")
+    return _b64(hmac.new(token.encode("utf-8"), msg, hashlib.sha256).digest())
+
+
 class ApiAuth:
     def __init__(self, token: str) -> None:
         self._token = token.encode("utf-8")

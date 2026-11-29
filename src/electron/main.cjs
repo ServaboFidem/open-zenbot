@@ -14,7 +14,7 @@ const { createUpdateChecker } = require('./update-check.cjs');
 const { runtimePaths } = require('./runtime-paths.cjs');
 const { openTray, closeToTray, allClosed, startsHidden } = require('./tray.cjs');
 const { createBriefingKeeper } = require('./briefing-keeper.cjs');
-const { makeToken, authHeaders, devToken } = require('./harness-auth.cjs');
+const { makeToken, devToken, createGate } = require('./harness-auth.cjs');
 
 // The installed app (or ZEN_MANAGED=1 from the repo) sets itself up, runs its own harness and checks for updates
 // (managed-app.cjs); a developer run does none of that. Its bundled uv and harness are in <resources>: from the repo
@@ -51,7 +51,12 @@ if (managed) process.env.ZEN_HARNESS_URL = `http://127.0.0.1:${managedPort}`;
 // starts; developer mode takes the one scripts/dev.* wrote to stdin (devToken, in whenReady). Only the page's own
 // index.html may ask for it (harness:token); it is never in an environment, a command line, a URL or a log.
 let harnessToken = managed ? makeToken() : '';
-const harnessHeaders = () => (harnessToken ? authHeaders(harnessToken) : {});
+// Every call this process makes to the harness asks this one gate first (the bearer, a signed URL): in the installed
+// app it is open only while our own harness child is established, from when it said on its stdout that it is listening
+// and answered our token until it exits or is being stopped (harness-process.cjs opens and closes it), so nothing that
+// happens to hold the port meanwhile (a leftover, a stray) is sent the token; in developer mode it opens once the token
+// the dev script gave this run is read, since that script started the harness with it.
+const gate = createGate(() => harnessToken);
 const NO_TOKEN = "Start ZenBot with scripts/dev.sh or scripts/dev.ps1: the app needs the harness's sign-in token.";
 const harnessBase = () => (process.env.ZEN_HARNESS_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
 
@@ -237,7 +242,7 @@ function startArrivalPolling() {
   const store = path.join(app.getPath('userData'), 'arrival-notified.json');
   const fs = require('node:fs');
   const arrival = createArrival({
-    headers: harnessHeaders(),
+    headers: () => gate.headers(),
     load: () => { try { const v = JSON.parse(fs.readFileSync(store, 'utf8')); return Array.isArray(v) ? v : null; } catch { return null; } },
     save: ids => fs.writeFileSync(store, JSON.stringify(ids)),
     get: async (p, headers) => { const r = await net.fetch(base + p, { headers }); if (!r.ok) throw new Error(String(r.status)); return r.json(); },
@@ -267,7 +272,7 @@ function startIdleReport() {
   const base = harnessBase();
   idleReport = createIdleReport({
     idleSeconds: () => powerMonitor.getSystemIdleTime(),
-    headers: harnessHeaders(),
+    headers: () => gate.headers(),
     post: async (p, body, headers) => {
       await net.fetch(base + p, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     },
@@ -321,7 +326,7 @@ function startKeeper() {
   const fs = require('node:fs');
   const { execFile } = require('node:child_process');
   keeper = createBriefingKeeper({
-    platform: process.platform, managed, headers: harnessHeaders(),
+    platform: process.platform, managed, headers: () => gate.headers(),
     fetchStatus: async headers => {
       const r = await net.fetch(`${harnessBase()}/briefings`, { headers, signal: AbortSignal.timeout(10_000) });
       if (!r.ok) throw new Error(String(r.status));
@@ -355,7 +360,10 @@ function startKeeper() {
 }
 app.whenReady().then(async () => {
   protocol.handle('app', serveApp);
-  if (!managed) harnessToken = await devToken({ stdin: process.stdin, argv: process.argv, fs: require('node:fs'), settingsDir: settingsDir(process.env, vaultBase) });
+  if (!managed) {
+    harnessToken = await devToken({ stdin: process.stdin, argv: process.argv, fs: require('node:fs'), settingsDir: settingsDir(process.env, vaultBase) });
+    if (harnessToken) gate.open('dev');  // the harness the dev script started with this token
+  }
   // the workspace page asks for the token once, synchronously, before its first request; setup.html never gets it
   ipcMain.on('harness:token', event => { event.returnValue = fromApp(event, 'index.html') ? harnessToken : ''; });
   // The app's IPC channels (Sentry adds its own when the DSN is set): the renderer asks for a directory or a file, the user
@@ -378,7 +386,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('save-media', (event, args) => saveMedia(args, {
     harnessBase: harnessBase(),
     dialog: { showSaveDialog: opts => dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), opts) },
-    token: harnessToken,
+    headers: () => gate.headers(),
     fetch: (url, init) => net.fetch(url, init),
     storePath: path.join(app.getPath('userData'), 'media-save.json'),
     paths: { pictures: app.getPath('pictures'), downloads: app.getPath('downloads') },
@@ -389,7 +397,7 @@ app.whenReady().then(async () => {
     if (!fromApp(event)) throw new Error('not allowed');
     const { convId, attId, kind, name } = args || {};
     return exportDesign({ convId, attId, kind, name }, {
-      harnessBase: harnessBase(), token: harnessToken,
+      harnessBase: harnessBase(), token: () => gate.token(),
       dialog: { showSaveDialog: opts => dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), opts) },
       makeWindow: makeExportWindow,
       storePath: path.join(app.getPath('userData'), 'media-save.json'),
@@ -403,7 +411,7 @@ app.whenReady().then(async () => {
   startTray();
   startKeeper();
   if (managed) {
-    require('./managed-app.cjs').startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port: managedPort, fromApp, startArrivalPolling, hidden: startsHidden(process.argv, hasTray()), token: harnessToken });
+    require('./managed-app.cjs').startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port: managedPort, fromApp, startArrivalPolling, hidden: startsHidden(process.argv, hasTray()), token: harnessToken, gate });
     return;
   }
   createWindow();

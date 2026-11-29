@@ -169,9 +169,42 @@ def log_config() -> dict:
     return cfg
 
 
-def main(argv: list[str] | None = None) -> int:
+READY_PREFIX = "openzenbot-ready "
+
+
+def ready_line(token: str, port: int) -> str:
+    """Printed on stdout once the server is listening: the app that started this harness sends its token only after
+    it has read this line from the child it spawned (a stray holding the port would have made our bind fail). The
+    proof needs the token, so nothing this harness starts (an MCP server writing to the inherited stderr, a probe) can
+    print it; it reveals nothing of the token."""
+    return READY_PREFIX + api_auth.ready_proof(token, port)
+
+
+def make_server(config, on_started):
+    """A uvicorn server that calls on_started once its socket is bound (startup ran to the end): uvicorn runs the
+    lifespan first and binds after it, and exits when the bind fails."""
     import uvicorn
 
+    class ReadyServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                on_started()
+
+    return ReadyServer(config)
+
+
+def serve(app, host: str, port: int, on_started) -> None:
+    """uvicorn.run, with on_started called once the server is listening."""
+    import uvicorn
+
+    server = make_server(uvicorn.Config(app, host=host, port=port, log_level="info", log_config=log_config()), on_started)
+    server.run()
+    if not server.started:
+        raise SystemExit(3)  # uvicorn.run's own exit code for a server that did not start
+
+
+def main(argv: list[str] | None = None) -> int:
     token, made_here = choose_token(sys.argv[1:] if argv is None else argv, sys.stdin)
 
     from .telemetry import DSN_ENV, init_tracing
@@ -206,7 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     if made_here:
         print(sign_in_line(token), file=sys.stderr)
     try:
-        uvicorn.run(create_app(h), host=h.config.host, port=h.config.port, log_level="info", log_config=log_config())
+        port = h.config.port
+        serve(create_app(h), h.config.host, port, lambda: print(ready_line(token, port), flush=True))
     finally:
         llm_tracing.shutdown()  # send what is buffered
     return 0

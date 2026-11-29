@@ -3,6 +3,7 @@ import logging
 
 import pytest
 
+from src.harness import auth as api_auth
 from src.harness import main as harness_main
 from src.harness.main import QueryFreeAccess, choose_token, read_token, sign_in_line
 
@@ -77,7 +78,7 @@ def test_main_prints_the_sign_in_line_only_when_it_made_the_token(monkeypatch, c
         return H()
 
     monkeypatch.setattr(harness_main, "build_harness", build)
-    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    monkeypatch.setattr(harness_main, "serve", lambda *a, **k: None)
     monkeypatch.setattr(harness_main, "create_app", lambda h: None)
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     harness_main.main([])
@@ -88,3 +89,57 @@ def test_main_prints_the_sign_in_line_only_when_it_made_the_token(monkeypatch, c
     out = capsys.readouterr()
     assert seen["token"] == TOK
     assert "sign-in" not in out.err and TOK not in out.err + out.out
+
+
+def test_the_ready_line_is_the_prefix_and_the_proof_never_the_token():
+    line = harness_main.ready_line(TOK, 8765)
+    assert line == "openzenbot-ready " + api_auth.ready_proof(TOK, 8765)
+    assert TOK not in line
+
+
+def test_the_server_says_ready_only_after_it_has_bound(monkeypatch):
+    import asyncio
+
+    import uvicorn
+
+    calls = []
+
+    async def bound(self, sockets=None):
+        self.started = True
+
+    async def refused(self, sockets=None):
+        self.started = False
+
+    for fake, want in ((bound, 1), (refused, 0)):
+        calls.clear()
+        monkeypatch.setattr(uvicorn.Server, "startup", fake)
+        server = harness_main.make_server(uvicorn.Config(app=None), lambda: calls.append(1))
+        asyncio.run(server.startup())
+        assert len(calls) == want
+
+
+def test_main_prints_the_ready_line_on_stdout_once_the_server_has_started(monkeypatch, capsys):
+    class H:
+        bots = {"x": 1}
+        bound = True
+        provider = type("P", (), {"kind": "p"})()
+        scorer = None
+        catalog = type("C", (), {"skills": lambda self: []})()
+        ledger = type("L", (), {"file": "f"})()
+        config = type("Cfg", (), {"host": "127.0.0.1", "port": 8765})()
+
+    seen = []
+
+    def serve(app, host, port, on_started):
+        seen.append(capsys.readouterr().out)  # nothing ready-like before the bind
+        on_started()
+
+    monkeypatch.setattr(harness_main, "build_harness", lambda config=None: H())
+    monkeypatch.setattr(harness_main, "serve", serve)
+    monkeypatch.setattr(harness_main, "create_app", lambda h: None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOK + "\n"))
+    harness_main.main(["--token-stdin"])
+    out = capsys.readouterr()
+    assert "openzenbot-ready" not in seen[0]
+    assert out.out.splitlines()[-1] == "openzenbot-ready " + api_auth.ready_proof(TOK, 8765)
+    assert TOK not in out.out + out.err
