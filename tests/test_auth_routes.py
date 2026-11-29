@@ -143,3 +143,21 @@ async def test_each_signed_route_accepts_its_signature(client, harness, path, qu
 async def test_a_signature_for_another_route_is_refused(client, harness):
     q = harness.auth.sign("/bots", {}, time.time())
     assert (await client.get("/bots", params=q, extensions=BARE)).status_code == 401
+
+
+async def test_a_rebind_keeps_the_token_and_the_signatures(vault: Path, tmp_path: Path, example_skill_dir: Path, monkeypatch):
+    # a provider or model save rebinds the harness: the page and Electron hold the run's token, which must still open it
+    made = iter(f"run-token-{n}-" + "y" * 32 for n in range(10))
+    monkeypatch.setattr(auth, "new_token", lambda: next(made))
+    cfg = HarnessConfig(vault_root=vault, skills_dir=example_skill_dir.parent, shell_cwd=tmp_path / "work")
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+    before = h.auth
+    signed = before.sign("/uploads/x", {}, time.time())
+    h.rebind(ScriptedProvider(), None)
+    assert h.auth is before
+    app = create_app(h)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        assert (await c.get("/bots", headers={"Authorization": "Bearer run-token-0-" + "y" * 32})).status_code == 200
+        r = await c.get("/uploads/x", params=signed, extensions=BARE)
+        assert r.status_code != 401
