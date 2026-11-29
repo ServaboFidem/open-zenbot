@@ -49,6 +49,7 @@ class HarnessConfig:
     # an installed app: bots (and later skills) the user makes live beside the vault, not in the shipped folders
     user_content: bool = field(default_factory=lambda: os.environ.get("ZEN_USER_CONTENT", "").strip().lower() in ("1", "true", "yes"))
     gui_origins: list[str] = field(default_factory=lambda: [o.strip() for o in os.environ.get("ZEN_GUI_ORIGINS", "app://openzenbot").split(",") if o.strip()])
+    api_token: str | None = field(default=None, repr=False)  # the API's token, handed in by the launcher; never read from the environment
     gui_key_env: str = "ZEN_GUI_KEY"  # where a key entered in Settings lives for this process; never on disk
 
     def __post_init__(self) -> None:

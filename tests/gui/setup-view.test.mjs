@@ -81,3 +81,11 @@ test('an unexpected error says OpenZenBot could not start, with the log folder o
   assert.deepEqual(v.actions, ['open-logs']);
   assert.equal(v.detail, 'TypeError: x');
 });
+
+test('a harness of another OpenZenBot shows the sentence the harness gave, with the logs action', () => {
+  const sentence = 'Another OpenZenBot is already running on port 8765. Quit it and start again.';
+  const v = viewOf({ phase: 'failed', harness: { reason: 'foreign', detail: sentence } });
+  assert.equal(v.body, sentence);
+  assert.deepEqual(v.actions, ['open-logs']);
+  assert.notEqual(v.heading, viewOf({ phase: 'failed', harness: { reason: 'port-in-use' } }).heading);
+});

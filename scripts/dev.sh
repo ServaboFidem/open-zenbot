@@ -7,6 +7,10 @@
 #   ./scripts/dev.sh --port 9000   # harness on another port (ZEN_HARNESS_URL follows)
 #   ./scripts/dev.sh --wait 120    # seconds to wait for /health (default 330)
 #
+# The script makes the harness's sign-in token and hands it to the harness and to the app on their standard input
+# (never an environment variable or an argument). After /health answers it prints a link that signs a plain browser
+# in: serve the GUI with `npm run serve` (and ZEN_GUI_ORIGINS=app://openzenbot,http://127.0.0.1:8080 for the harness).
+#
 # A key in OPENROUTER_API_KEY binds the provider at start; without one the
 # harness starts unbound and the app's Settings page binds it.
 # ZEN_RECALL_GRAPH_TIMEOUT defaults to 60 s here (the harness's own default is 20):
@@ -23,7 +27,7 @@ while [[ $# -gt 0 ]]; do
         -b|--build) build=1; shift ;;
         -p|--port) port="$2"; shift 2 ;;
         -w|--wait) wait_seconds="$2"; shift 2 ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -49,11 +53,19 @@ export ZEN_PORT="$port"
 export ZEN_HARNESS_URL="http://127.0.0.1:$port"
 export ZEN_RECALL_GRAPH_TIMEOUT="${ZEN_RECALL_GRAPH_TIMEOUT:-60}"
 
+# 32 random bytes, URL-safe base64 without padding; printf is a shell builtin, so the token is in no argument list
+token="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
+if [[ ${#token} -ne 43 ]]; then
+    echo 'could not make a sign-in token' >&2
+    exit 1
+fi
+
 echo "== starting the harness on $ZEN_HARNESS_URL"
 # job control puts the harness in its own process group, so uv and the
 # python child it spawns can be taken down together
 set -m
-uv run python -m src.harness.main &
+# a single-process job (not a pipeline), so $! is also its process group id for stop_harness
+uv run python -m src.harness.main --token-stdin < <(printf '%s\n' "$token") &
 harness_pid=$!
 set +m
 
@@ -102,6 +114,7 @@ if [[ $ready -eq 0 ]]; then
     exit 1
 fi
 echo "== harness ready: $body"
+echo "Developer sign-in: http://127.0.0.1:8080/#token=$token"
 
 echo '== opening the app (close the window to stop everything)'
-npm start
+printf '%s\n' "$token" | npm start

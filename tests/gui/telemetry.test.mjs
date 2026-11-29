@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTelemetry } from '../../src/gui/telemetry.js';
+import { scrubBreadcrumb, scrubEvent } from '../../src/gui/telemetry-scrub.js';
 
 function fakeSentry() {
   const calls = [];
@@ -23,4 +24,7 @@ test('ipc bridge: traces go to the harness and nowhere else', () => {
   assert.equal(opts.sendDefaultPii, false);
   assert.deepEqual(opts.tracePropagationTargets, ['http://127.0.0.1:8765']);
   assert.deepEqual(opts.integrations.map(i => i.name), ['BrowserTracing']);
+  assert.equal(opts.beforeSend, scrubEvent);  // no signed URL's fields, bearer or #token= reach GlitchTip
+  assert.equal(opts.beforeSendTransaction, scrubEvent);
+  assert.equal(opts.beforeBreadcrumb, scrubBreadcrumb);
 });

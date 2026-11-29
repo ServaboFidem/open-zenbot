@@ -12,6 +12,8 @@ import { createSpeakersApi } from './speakers-api.js';
 import { createFrameParser, END_MISSING } from './speech.js';
 import { dreamApi } from './dream.js';
 import { tunerApi } from './skilltuner.js';
+import { readEvents } from './event-stream.js';
+import { setSigningKey, signUrl } from './url-sign.js';
 
 export const DEFAULT_HARNESS = 'http://127.0.0.1:8765';
 
@@ -24,16 +26,62 @@ export class HarnessError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-export function createApi({ baseUrl = harnessUrl(), fetch: fetchImpl, EventSource: SourceImpl } = {}) {
+export const TOKEN_KEY = 'openzenbot.token';
+
+// The page's sign-in token. In the desktop app the main process hands it over (win.openzenbot.harnessToken,
+// when the bridge has one); in a plain browser it arrives once as #token=... in the address, is kept for the
+// tab in sessionStorage and is taken out of the address at once. Anything unreadable falls through to the next
+// source; no token at all is the empty string.
+// The token this page load found, so a later call still has it once the address is clean and storage is blocked.
+let remembered = '';
+export function forgetToken() { remembered = ''; }  // for tests
+
+export function harnessToken(win = typeof window === 'undefined' ? {} : window) {
+  try {
+    const t = win?.openzenbot?.harnessToken?.();
+    if (typeof t === 'string' && t) return t;
+  } catch { /* fall through to the next source */ }
+  let fromHash = '';
+  let hashed = false;
+  try {
+    const h = win?.location?.hash || '';
+    hashed = h.startsWith('#token=');
+    const m = /^#token=([A-Za-z0-9_-]+)$/.exec(h);
+    if (m) fromHash = m[1];
+  } catch { /* none */ }
+  // any #token= leaves the address, accepted or not
+  if (hashed) { try { win.history.replaceState(null, '', (win.location.pathname || '/') + (win.location.search || '')); } catch { /* none */ } }
+  if (fromHash) {
+    remembered = fromHash;
+    try { win.sessionStorage.setItem(TOKEN_KEY, fromHash); } catch { /* storage may be blocked: remembered still serves this load */ }
+    return fromHash;
+  }
+  try { const t = win?.sessionStorage?.getItem(TOKEN_KEY); if (t) return t; } catch { /* none */ }
+  return remembered;
+}
+
+// The middleware's fixed 401 body. Any other 401 (a lapsed AgentMail or Telnyx key) is an ordinary error.
+export const SIGN_IN_REQUIRED = 'Sign in required.';
+
+export const STREAM_RETRY_MS = 2000;
+
+export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl, onSignedOut, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
-  const Source = SourceImpl || globalThis.EventSource;
   const base = baseUrl.replace(/\/+$/, '');
+  if (token) setSigningKey(token);
+  // A 401 means the page's token is not the harness's (it was restarted): say so once, then send nothing more,
+  // so the app's polling loops go quiet until the page is reloaded with the right token.
+  let signedOut = false;
+  const markSignedOut = () => { if (!signedOut) { signedOut = true; try { onSignedOut?.(); } catch { /* the listener must not break a call */ } } };
+  const refused = () => new HarnessError(401, 'Sign in required.');
   const qs = params => {
     const clean = Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== null && v !== '');
     return clean.length ? '?' + new URLSearchParams(clean.map(([k, v]) => [k, String(v)])).toString() : '';
   };
   async function send(method, path, body, params, accept = 'application/json', signal) {
+    if (signedOut) throw refused();
     const init = { method, headers: { Accept: accept } };
+    if (token) init.headers.Authorization = `Bearer ${token}`;
     if (signal) init.signal = signal;
     if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
     let res;
@@ -42,7 +90,22 @@ export function createApi({ baseUrl = harnessUrl(), fetch: fetchImpl, EventSourc
     if (!res.ok) {
       let detail = '';
       try { const j = await res.json(); detail = typeof j?.detail === 'string' ? j.detail : JSON.stringify(j?.detail ?? j); } catch { detail = await res.text().catch(() => ''); }
+      if (res.status === 401 && detail === SIGN_IN_REQUIRED) markSignedOut();
       throw new HarnessError(res.status, detail || `HTTP ${res.status}`);
+    }
+    return res;
+  }
+  // A fetch of a full harness URL the page already holds (a signed attachment, an export): the same bearer as `send`,
+  // sent only to the harness's own origin, and the same signed-out handling. The caller reads the answer.
+  async function fetchUrl(url, init = {}) {
+    if (signedOut) throw refused();
+    const own = typeof url === 'string' && url.startsWith(base + '/');
+    const headers = { ...(init.headers || {}), ...(own && token ? { Authorization: `Bearer ${token}` } : {}) };
+    const res = await doFetch(url, { ...init, headers });
+    if (own && res.status === 401) {
+      let detail = '';
+      try { detail = (await res.clone().json())?.detail; } catch { /* not JSON */ }
+      if (detail === SIGN_IN_REQUIRED) markSignedOut();
     }
     return res;
   }
@@ -58,25 +121,51 @@ export function createApi({ baseUrl = harnessUrl(), fetch: fetchImpl, EventSourc
   const del = path => call('DELETE', path);
   const enc = encodeURIComponent;
 
-  // One EventSource per stream; `end` closes it. readyState 2 is CLOSED: the browser gave up
-  // (a 404 after a harness restart). Anything else is a reconnect in progress.
+  // A server-sent stream read through fetch (EventSource cannot send the Authorization header). `end` closes it.
+  // A 404 or a body that ends without `end` is {kind:'end', state:'lost'} (a harness restart). A network error is
+  // {kind:'stream_error'}, then one more try after STREAM_RETRY_MS (what the browser's reconnect did); a second
+  // network error is lost. A 401 is the signed-out signal. The returned function stops it, a pending retry too.
   function stream(path, onEvent) {
-    const src = new Source(base + path);
-    src.onmessage = m => {
-      let e; try { e = JSON.parse(m.data); } catch { return; }
+    const ac = new AbortController();
+    let timer = null; let closed = false;
+    const finish = state => { if (closed) return; closed = true; onEvent({ kind: 'end', state }); };
+    const deliver = text => {
+      if (closed) return;
+      let e; try { e = JSON.parse(text); } catch { return; }
       onEvent(e);
-      if (e.kind === 'end') src.close();
+      if (e.kind === 'end') { closed = true; ac.abort(); }
     };
-    src.onerror = () => {
-      if (src.readyState === 2) { onEvent({ kind: 'end', state: 'lost' }); src.close(); return; }
-      onEvent({ kind: 'stream_error' });
-    };
-    return () => src.close();
+    async function open(retried) {
+      if (closed) return;
+      if (signedOut) { finish('lost'); return; }
+      let res;
+      try {
+        res = await doFetch(base + path, { method: 'GET', headers: { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: ac.signal });
+      } catch (e) {
+        if (closed || ac.signal.aborted) return;
+        if (retried) { finish('lost'); return; }
+        onEvent({ kind: 'stream_error' });
+        timer = setTimer(() => { timer = null; open(true); }, STREAM_RETRY_MS);
+        return;
+      }
+      if (res.status === 401) {
+        let detail = ''; try { detail = (await res.json())?.detail; } catch { /* no body */ }
+        if (detail === SIGN_IN_REQUIRED) markSignedOut();
+        finish('lost'); return;
+      }
+      if (!res.ok || !res.body) { finish('lost'); return; }
+      try { await readEvents(res, deliver, ac.signal); }
+      catch { if (closed || ac.signal.aborted) return; if (retried) { finish('lost'); return; } onEvent({ kind: 'stream_error' }); timer = setTimer(() => { timer = null; open(true); }, STREAM_RETRY_MS); return; }
+      finish('lost');
+    }
+    open(false);
+    return () => { closed = true; if (timer !== null) { clearTimer(timer); timer = null; } ac.abort(); };
   }
 
   return {
     baseUrl: base,
     call,
+    fetchUrl,
     music: createMusicApi(call),
     calendar: createCalendarApi(call),
     discover: createDiscoverApi(call),
@@ -169,7 +258,7 @@ export function createApi({ baseUrl = harnessUrl(), fetch: fetchImpl, EventSourc
     // files added to a chat message before it is sent: one request per file, the bytes as base64
     upload: (name, data) => post('/uploads', { name, data }),
     removeUpload: id => del(`/uploads/${enc(id)}`),
-    uploadUrl: id => `${base}/uploads/${enc(id)}`,
+    uploadUrl: id => signUrl(`${base}/uploads/${enc(id)}`),
     // conversations
     conversations: botId => get(`/bots/${enc(botId)}/conversations`),
     designs: () => get('/designs'),  // every design made in a studio bot's conversation, newest first
@@ -181,13 +270,14 @@ export function createApi({ baseUrl = harnessUrl(), fetch: fetchImpl, EventSourc
     designSlots: convId => get(`/conversations/${enc(convId)}/design/slots`),
     saveDesignChanges: (convId, body) => post(`/conversations/${enc(convId)}/design/changes`, body),
     restoreDesign: (convId, version, newest) => post(`/conversations/${enc(convId)}/design/restore`, { version, newest }),
-    designZipUrl: convId => `${base}/conversations/${enc(convId)}/design/export.zip`,
+    designZipUrl: convId => signUrl(`${base}/conversations/${enc(convId)}/design/export.zip`),
     selectConversation: (botId, id) => post(`/bots/${enc(botId)}/conversations/${enc(id)}/current`),
-    conversationAttachmentUrl: (convId, attId) => `${base}/conversations/${enc(convId)}/attachments/${enc(attId)}`,
+    conversationAttachmentUrl: (convId, attId) => signUrl(`${base}/conversations/${enc(convId)}/attachments/${enc(attId)}`),
     // a single-use token that opens one attachment (conversation or room) with its scripts' network reach; the viewer asks on the user's click
     openToken: async attUrl => {
       if (typeof attUrl !== 'string' || !attUrl.startsWith(base + '/')) throw new HarnessError(0, 'That file is not served by the harness.');
-      return (await post(`${attUrl.slice(base.length)}/open`))?.token || '';
+      // the page's URL for the file carries exp and sig; the POST goes to the bare route with the bearer
+      return (await post(`${attUrl.slice(base.length).split('?')[0]}/open`))?.token || '';
     },
     mediaConsent: async urls => (await post('/media/consent', { urls }))?.tokens || {},
     sessions: () => get('/sessions'),
@@ -235,7 +325,7 @@ export function createApi({ baseUrl = harnessUrl(), fetch: fetchImpl, EventSourc
     deleteRoom: roomId => del(`/rooms/${enc(roomId)}`),
     newRoomConversation: roomId => post(`/rooms/${enc(roomId)}/conversations`),
     selectRoomConversation: (roomId, id) => post(`/rooms/${enc(roomId)}/conversations/${enc(id)}/current`),
-    attachmentUrl: (roomId, attId) => `${base}/rooms/${enc(roomId)}/attachments/${enc(attId)}`,
+    attachmentUrl: (roomId, attId) => signUrl(`${base}/rooms/${enc(roomId)}/attachments/${enc(attId)}`),
     // recorder
     recorderStatus: () => get('/recorder/status'),
     startRecording: name => post('/recorder/start', { name }),

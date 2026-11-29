@@ -317,3 +317,19 @@ test('a hidden start shows the window when the harness cannot start, stops, or a
   await boom.m.run();
   assert.equal(boom.calls.reveals, 1);
 });
+
+test('every harness the run makes is given the run token, a retry included (Review Focus 5)', async () => {
+  const given = [];
+  const harnesses = [fakeHarness({ ok: false, reason: 'exited', detail: 'x' }), fakeHarness({ ok: true, adopted: false })];
+  const m = createManaged({
+    token: 'run-token',
+    checker: fakeChecker(), needsSetup: async () => false, makeSetup: () => fakeSetup([{ ok: true }]),
+    makeHarness: async token => { given.push(token); return harnesses.shift(); },
+    show() {}, send() {}, startChecker: () => () => {},
+  });
+  await m.run();
+  m.restartHarness();
+  await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+  assert.ok(given.length >= 2, `made ${given.length}`);
+  assert.deepEqual([...new Set(given)], ['run-token']);
+});

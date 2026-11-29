@@ -5,6 +5,7 @@ Without a client every helper here is a no-op, so call sites need no guard."""
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -26,6 +27,60 @@ def traces_sampler(ctx: dict[str, Any]) -> float:
 
 
 _active = False
+
+
+SIGNATURE_FIELDS = frozenset({"exp", "sig", "open", "ok"})
+# a value ends at the next field, a fragment, whitespace or a quote, as in the JS scrubbers, so the words after a URL
+# in a message stay
+_SIGNED = re.compile(r"(?<![^?&])(" + "|".join(sorted(SIGNATURE_FIELDS)) + r")=[^&#\s\"']*")
+
+
+def _filtered(text: Any) -> Any:
+    return _SIGNED.sub(r"\1=[filtered]", text) if isinstance(text, str) else text
+
+
+# headers whose value is a credential: the run's bearer and a cookie sent with a request, a cookie set by a response
+CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization", "set-cookie"})
+
+
+def _scrub(obj: Any) -> Any:
+    """Every string anywhere in `obj`: registered secrets (the run's token, provider keys) and secret patterns
+    masked by the exclusion filter, then a signed URL's fields. Mappings and sequences are rebuilt."""
+    from src.memory.exclusion import exclusion
+
+    if isinstance(obj, str):
+        return _filtered(exclusion.redact(obj)[0])
+    if isinstance(obj, dict):
+        return {k: ("[filtered]" if isinstance(k, str) and k.lower() in CREDENTIAL_HEADERS else _scrub(v))
+                for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_scrub(v) for v in obj]
+    return obj
+
+
+def scrub_event(event: Any, hint: Any) -> Any:
+    """Sentry's before_send and before_send_transaction: no registered secret, no credential header and no
+    signed URL's fields leave the computer, wherever in the event they are (exception values, frames,
+    breadcrumbs, request, extra, contexts, spans). Never raises."""
+    try:
+        request = event.get("request")
+        if isinstance(request, dict):
+            for key in ("url", "query_string"):
+                if key in request:
+                    request[key] = _filtered(request[key])
+        for key in list(event):
+            event[key] = _scrub(event[key])
+    except Exception:  # noqa: BLE001 - an odd event is sent as it is
+        pass
+    return event
+
+
+def scrub_breadcrumb(crumb: Any, hint: Any) -> Any:
+    """Sentry's before_breadcrumb: the same masking as an event's, as each breadcrumb is recorded."""
+    try:
+        return _scrub(crumb) if isinstance(crumb, dict) else crumb
+    except Exception:  # noqa: BLE001
+        return crumb
 
 
 def init_tracing(env: Mapping[str, str] | None = None, *, dsn: str | None = None) -> bool:
@@ -51,6 +106,12 @@ def init_tracing(env: Mapping[str, str] | None = None, *, dsn: str | None = None
         send_default_pii=False,
         # POST /settings/provider carries the provider key in its body: never send request bodies
         max_request_body_size="never",
+        # a frame's locals hold the request's headers (the bearer) and Sentry cuts long values, so a cut-off
+        # token could pass the mask below: send no local variables at all
+        include_local_variables=False,
+        before_send=scrub_event,
+        before_send_transaction=scrub_event,
+        before_breadcrumb=scrub_breadcrumb,
     )
     return True
 

@@ -2,7 +2,7 @@
 // errors carry the harness detail, the key is sent once and never kept.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApi, harnessUrl, HarnessError } from '../../src/gui/api.js';
+import { createApi, harnessUrl, harnessToken, forgetToken, HarnessError } from '../../src/gui/api.js';
 import { END_MISSING } from '../../src/gui/speech.js';
 
 function fakeFetch(responses = {}) {
@@ -210,44 +210,222 @@ test('errors carry the harness detail and status', async () => {
   await assert.rejects(api.startTask('b1', 'x'), e => e.status === 503 && /Settings/.test(e.message));
 });
 
-test('events opens one EventSource per session and closes it on end', async () => {
-  const sources = [];
-  class FakeSource { constructor(url) { this.url = url; this.closed = false; sources.push(this); } close() { this.closed = true; } }
-  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: fakeFetch().fetch, EventSource: FakeSource });
-  const got = [];
-  const stop = api.events('s1', e => got.push(e));
-  assert.equal(sources[0].url, 'http://127.0.0.1:8765/sessions/s1/events');
-  sources[0].onmessage({ data: JSON.stringify({ kind: 'turn' }) });
-  sources[0].onmessage({ data: JSON.stringify({ kind: 'end', state: 'done' }) });
-  assert.deepEqual(got.map(e => e.kind), ['turn', 'end']);
-  assert.equal(sources[0].closed, true);
-  stop();
+const enc = new TextEncoder();
+function sse(chunks) {
+  let i = 0;
+  return new ReadableStream({ pull(c) { if (i < chunks.length) c.enqueue(enc.encode(chunks[i++])); else c.close(); } });
+}
+function streamFetch(...answers) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    const a = answers.shift();
+    if (a instanceof Error) throw a;
+    return { ok: a.status < 400, status: a.status, body: a.body, json: async () => a.json ?? {}, text: async () => '' };
+  };
+  return { fetch, calls };
+}
+const ev = o => `data: ${JSON.stringify(o)}\n\n`;
+const waitFor = async (cond, ms = 1000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 2)); } };
+
+test('every route call carries the bearer token, and none without a token', async () => {
+  const withTok = fakeFetch();
+  const a = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch: withTok.fetch });
+  await a.bots(); await a.startTask('b1', 'x'); await a.removeAllowedFolder('D:\\x'); await a.calendar.status();
+  for (const c of withTok.calls) assert.equal(c.headers.Authorization, 'Bearer tok', c.url);
+  const noTok = fakeFetch();
+  await createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: noTok.fetch }).bots();
+  assert.equal('Authorization' in noTok.calls[0].headers, false);
 });
 
-test('events ends the live view when the stream closes for good', async () => {
-  const sources = [];
-  class FakeSource { constructor(url) { this.url = url; this.readyState = 1; this.closed = false; sources.push(this); } close() { this.closed = true; this.readyState = 2; } }
-  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: fakeFetch().fetch, EventSource: FakeSource });
+test('speak carries the token too', async () => {
+  const calls = [];
+  const fetch = async (url, init) => { calls.push(init); return { ok: true, status: 200, body: { getReader: () => ({ read: async () => ({ done: true }), cancel: async () => {} }) } }; };
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch });
+  await assert.rejects(async () => { for await (const _ of api.speak('hi')) { /* none */ } }, /./);
+  assert.equal(calls[0].headers.Authorization, 'Bearer tok');
+});
+
+test('a 401 is the signed-out signal: onSignedOut fires once and later calls do not reach the harness', async () => {
+  const { fetch, calls } = fakeFetch({ 'GET /bots': { status: 401, body: { detail: 'Sign in required.' } } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'old', fetch, onSignedOut: () => { signedOut++; } });
+  await assert.rejects(api.bots(), e => e instanceof HarnessError && e.status === 401);
+  await assert.rejects(api.profile(), e => e instanceof HarnessError && e.status === 401);
+  assert.equal(signedOut, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('events reads parsed events through fetch with the header and closes after end', async () => {
+  const { fetch, calls } = streamFetch({ status: 200, body: sse([ev({ kind: 'turn' }).slice(0, 7), ev({ kind: 'turn' }).slice(7) + ev({ kind: 'end', state: 'done' }) + ev({ kind: 'after' })]) });
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch });
   const got = [];
   api.events('s1', e => got.push(e));
-  sources[0].readyState = 0; sources[0].onerror({});           // reconnecting: not the end
-  sources[0].readyState = 2; sources[0].onerror({});           // closed for good (404 after a harness restart)
-  assert.deepEqual(got.map(e => e.kind), ['stream_error', 'end']);
-  assert.equal(got[1].state, 'lost');
-  assert.equal(sources[0].closed, true);
+  await waitFor(() => got.some(e => e.kind === 'end'));
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(got.map(e => e.kind), ['turn', 'end']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'http://127.0.0.1:8765/sessions/s1/events');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
+  assert.equal(calls[0].init.headers.Accept, 'text/event-stream');
 });
 
-test('importEvents opens the import stream and closes it on end', () => {
-  const sources = [];
-  class FakeSource { constructor(url) { this.url = url; this.closed = false; sources.push(this); } close() { this.closed = true; } }
-  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: fakeFetch().fetch, EventSource: FakeSource });
+test('events says lost on a 404', async () => {
+  const { fetch } = streamFetch({ status: 404 });
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length);
+  assert.deepEqual(got, [{ kind: 'end', state: 'lost' }]);
+});
+
+test('events says lost when the body ends without an end event', async () => {
+  const { fetch } = streamFetch({ status: 200, body: sse([ev({ kind: 'turn' })]) });
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length >= 2);
+  assert.deepEqual(got, [{ kind: 'turn' }, { kind: 'end', state: 'lost' }]);
+});
+
+test('events retries once after 2 s on a network error, then gives up as lost', async () => {
+  const { fetch, calls } = streamFetch(new TypeError('x'), new TypeError('y'));
+  const waits = [];
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch, setTimer: (fn, ms) => { waits.push(ms); return setTimeout(fn, 0); }, clearTimer: clearTimeout });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length >= 2);
+  assert.deepEqual(got, [{ kind: 'stream_error' }, { kind: 'end', state: 'lost' }]);
+  assert.deepEqual(waits, [2000]);
+  assert.equal(calls.length, 2);
+});
+
+test('events recovers when the one retry works', async () => {
+  const { fetch } = streamFetch(new TypeError('x'), { status: 200, body: sse([ev({ kind: 'end', state: 'done' })]) });
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch, setTimer: fn => setTimeout(fn, 0), clearTimer: clearTimeout });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length >= 2);
+  assert.deepEqual(got.map(e => e.kind), ['stream_error', 'end']);
+  assert.equal(got[1].state, 'done');
+});
+
+test('a 401 with another detail is an ordinary error and signs nobody out', async () => {
+  const { fetch, calls } = fakeFetch({ 'GET /agentmail/messages': { status: 401, body: { detail: 'The saved key was refused.' } } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 't', fetch, onSignedOut: () => { signedOut++; } });
+  await assert.rejects(api.call('GET', '/agentmail/messages'), e => e.status === 401 && /refused/.test(e.message));
+  await api.bots();
+  assert.equal(signedOut, 0);
+  assert.equal(calls.length, 2);
+});
+
+test('a stream 401 with another detail ends as lost without signing out', async () => {
+  const { fetch } = streamFetch({ status: 401, json: { detail: 'other' } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 't', fetch, onSignedOut: () => { signedOut++; } });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length);
+  assert.equal(signedOut, 0);
+});
+
+test('harnessToken remembers the token when storage is blocked, and a token-less createApi keeps the signing key', async () => {
+  const { signUrl } = await import('../../src/gui/url-sign.js');
+  const { win } = fakeWin({ hash: '#token=keepme', throwing: true });
+  const tok = harnessToken(win);
+  assert.equal(tok, 'keepme');
+  assert.equal(harnessToken(fakeWin({ throwing: true }).win), 'keepme');
+  createApi({ baseUrl: 'http://127.0.0.1:8765', token: tok, fetch: async () => {} });
+  createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: async () => {} });
+  assert.match(signUrl('http://127.0.0.1:8765/uploads/abc', 1_000_000_000_000), /[?&]sig=/);
+});
+
+test('a malformed #token= is removed from the address too', () => {
+  const { win, replaced } = fakeWin({ hash: '#token=bad token!' });
+  harnessToken(win);
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0][2], '/app/?x=1');
+});
+
+test('events on a 401 raises the signed-out signal and does not retry', async () => {
+  const { fetch, calls } = streamFetch({ status: 401, json: { detail: 'Sign in required.' } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'old', fetch, onSignedOut: () => { signedOut++; } });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length);
+  assert.equal(signedOut, 1);
+  assert.deepEqual(got, [{ kind: 'end', state: 'lost' }]);
+  assert.equal(calls.length, 1);
+});
+
+test('the function events returns aborts the request and a pending retry', async () => {
+  let signal;
+  const fetch = async (url, init) => { signal = init.signal; throw new TypeError('x'); };
+  let cleared = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch, setTimer: () => 7, clearTimer: id => { if (id === 7) cleared++; } });
+  const got = [];
+  const stop = api.events('s1', e => got.push(e));
+  await waitFor(() => got.length);
+  stop();
+  assert.equal(cleared, 1);
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(got, [{ kind: 'stream_error' }]);
+});
+
+test('importEvents and probeEvents use the same fetch stream', async () => {
+  const { fetch, calls } = streamFetch({ status: 200, body: sse([ev({ kind: 'end' })]) }, { status: 200, body: sse([ev({ kind: 'end' })]) });
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 't', fetch });
   const got = [];
   api.importEvents('j1', e => got.push(e));
-  assert.equal(sources[0].url, 'http://127.0.0.1:8765/vault/import/j1/events');
-  sources[0].onmessage({ data: JSON.stringify({ kind: 'file', status: 'new' }) });
-  sources[0].onmessage({ data: JSON.stringify({ kind: 'end', imported: 1 }) });
-  assert.deepEqual(got.map(e => e.kind), ['file', 'end']);
-  assert.equal(sources[0].closed, true);
+  api.probeEvents('p', 'q', e => got.push(e));
+  await waitFor(() => got.length >= 2);
+  assert.deepEqual(calls.map(c => c.url), ['http://127.0.0.1:8765/vault/import/j1/events', 'http://127.0.0.1:8765/settings/providers/p/models/probe/q/events']);
+});
+
+function fakeWin({ bridge, hash = '', stored = null, throwing = false } = {}) {
+  const store = new Map(stored === null ? [] : [['openzenbot.token', stored]]);
+  const replaced = [];
+  const win = {
+    location: { hash, pathname: '/app/', search: '?x=1' },
+    history: { replaceState: (...a) => replaced.push(a) },
+    sessionStorage: throwing ? { getItem() { throw new Error('no'); }, setItem() { throw new Error('no'); } } : { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+  };
+  if (bridge) win.openzenbot = bridge;
+  return { win, store, replaced };
+}
+
+test('harnessToken prefers the Electron bridge', () => {
+  const { win } = fakeWin({ bridge: { harnessToken: () => 'from-bridge' }, hash: '#token=hash', stored: 'stored' });
+  assert.equal(harnessToken(win), 'from-bridge');
+});
+
+test('harnessToken falls through when the bridge lacks it or throws', () => {
+  assert.equal(harnessToken(fakeWin({ bridge: {}, stored: 's' }).win), 's');
+  assert.equal(harnessToken(fakeWin({ bridge: { harnessToken() { throw new Error('x'); } }, stored: 's' }).win), 's');
+});
+
+test('harnessToken reads #token=, stores it and removes it from the address', () => {
+  const { win, store, replaced } = fakeWin({ hash: '#token=abc_-123' });
+  assert.equal(harnessToken(win), 'abc_-123');
+  assert.equal(store.get('openzenbot.token'), 'abc_-123');
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0][2], '/app/?x=1');
+});
+
+test('harnessToken reads sessionStorage, and gives empty when nothing is there or storage throws', () => {
+  forgetToken();
+  assert.equal(harnessToken(fakeWin({ stored: 'kept' }).win), 'kept');
+  assert.equal(harnessToken(fakeWin().win), '');
+  assert.equal(harnessToken(fakeWin({ throwing: true }).win), '');
+  assert.equal(harnessToken(fakeWin({ hash: '#token=zz', throwing: true }).win), 'zz');
+});
+
+test('createApi gives the token to the URL signer', async () => {
+  const { signUrl } = await import('../../src/gui/url-sign.js');
+  createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch: async () => {} });
+  assert.match(signUrl('http://127.0.0.1:8765/uploads/abc', 1_000_000_000_000), /[?&]sig=/);
 });
 
 test('conversation attachment urls are built like room ones', () => {

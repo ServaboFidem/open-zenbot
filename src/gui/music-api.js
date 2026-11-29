@@ -1,6 +1,7 @@
 // The /music routes, one function per route. Built on createApi's `call(method, path, body, params)`.
 // The Discogs token passes through connect/saveToken once; nothing here keeps it, and the harness
 // never sends it back (status carries only whether one is saved and its last four characters).
+import { signUrl } from './url-sign.js';
 const enc = encodeURIComponent;
 
 export function createMusicApi(call) {
@@ -30,7 +31,7 @@ export function createMusicApi(call) {
 }
 
 // <img src> for a card's cover: the harness serves it, so the page's origin is the harness base.
-export const coverSrc = (base, coverUrl) => (coverUrl ? String(base).replace(/\/+$/, '') + coverUrl : null);
+export const coverSrc = (base, coverUrl) => (coverUrl ? signUrl(String(base).replace(/\/+$/, '') + coverUrl) : null);
 
 // Words for a failed wantlist add (the error kind the harness returns).
 const WANT_NOTES = {

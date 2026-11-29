@@ -5,7 +5,7 @@ name each top-level system and run the harness and the tests.
 
 | Path | What |
 | --- | --- |
-| `src/harness/` | Bot, task loop, approvals, pause, tools, HTTP API (`api.py`), entry point (`main.py`), MCP client (`mcp_client.py`), MCP keys (`mcp_keys.py`) and host dependencies (`host_deps.py`, `tool_paths.py`); conversations, routines (`scheduler.py`), the onboarding interview, model roles; the guards (`allowed_folders.py`, `write_guard.py`, `magick_guard.py`, `ocr_guard.py`); the design studio (`design_studio.py`: numbered copies, comment block, preview bridge `design_bridge.js`; `design_systems.py`: loading and checking design systems; `design_html.py`: the HTML scan; `design_images.py`: pictures as files; `design_parts.py`: slots, worksheet, apply; `studio_helpers.py`: a helper's turn, apply and restore; `studio_help.py`: routing a revision; `studio_edits.py`: the user's own changes, restore, catch-up and the ZIP; `design_tweaks.py`: the tweak knobs a design declares); files attached in chat: `chat_files.py` (checks, WebP conversion, link-safe reads), `upload_routes.py` (the `/uploads` routes), `chat_turn.py` (what a message's files add to the turn); coding agents: `agent_clis.py` (find, sign-in, switches), `delegation.py` (the `delegate` tool, runner, folder rules), `dream_routes.py` (the `/dream` routes); the summary model's context: `summary_context.py` (`SummaryContext`; see `### The summary model's context`) |
+| `src/harness/` | Bot, task loop, approvals, pause, tools, HTTP API (`api.py`), the API's sign-in (`auth.py`: the token, signed URLs and the check every request passes; see `### Signing in to the harness API`), entry point (`main.py`), MCP client (`mcp_client.py`), MCP keys (`mcp_keys.py`) and host dependencies (`host_deps.py`, `tool_paths.py`); conversations, routines (`scheduler.py`), the onboarding interview, model roles; the guards (`allowed_folders.py`, `write_guard.py`, `magick_guard.py`, `ocr_guard.py`); the design studio (`design_studio.py`: numbered copies, comment block, preview bridge `design_bridge.js`; `design_systems.py`: loading and checking design systems; `design_html.py`: the HTML scan; `design_images.py`: pictures as files; `design_parts.py`: slots, worksheet, apply; `studio_helpers.py`: a helper's turn, apply and restore; `studio_help.py`: routing a revision; `studio_edits.py`: the user's own changes, restore, catch-up and the ZIP; `design_tweaks.py`: the tweak knobs a design declares); files attached in chat: `chat_files.py` (checks, WebP conversion, link-safe reads), `upload_routes.py` (the `/uploads` routes), `chat_turn.py` (what a message's files add to the turn); coding agents: `agent_clis.py` (find, sign-in, switches), `delegation.py` (the `delegate` tool, runner, folder rules), `dream_routes.py` (the `/dream` routes); the summary model's context: `summary_context.py` (`SummaryContext`; see `### The summary model's context`) |
 | `src/providers/` | Provider interface, registry, provider store (`providers.json`) and secrets, OpenRouter and OpenAI-compatible adapters, model listing and probing, the image provider, the speech provider (`speech.py`), Langfuse tracing, LM Studio's model list (`lmstudio.py`: the only code that reads its `/api/v1/models` and `/api/v0/models`) |
 | `src/decider/` | Decider interface, scorer registry (each scorer names the provider kinds its model may be on, `registry.provider_kinds`), skill and MCP routing (band and floor), skill-to-bot fit, supervisor, `answers.py` (typed answers from a probability per option), `adapters/`: `decision_model.py` (`openrouter-decision-1`, OpenRouter's Decisions API), `letter_model.py` (`letter-logprobs`, a local decision model asked through chat) and `systemone.py` (`systemone`, a local server's own decision route); see `### Local decision models` |
 | `src/context/` | Compaction, the protected (pinned) task, transcript rendering, the fitting rules for a summary model's context (`fit.py`) |
@@ -23,13 +23,13 @@ name each top-level system and run the harness and the tests.
 | `src/briefing/` | The spoken morning briefing on the Sonos speakers: the three files (`settings.py`: `Briefing`, `BriefingStore`, `BriefingState`, `ToldJokes`), the words (`content.py`), the runner (`service.py`: `BriefingService`) and the `/briefings` routes (`routes.py`); the clip listener is `src/sonos/clip_server.py` and the announcement `SonosTools.announce`; see `### Spoken briefings` |
 | `src/kokoro/` | Speech made on this computer by Kokoro on onnxruntime, for Read aloud: the pinned model files, their download and removal (`model.py`: `KokoroModel`), and the engine with the 28 English voices (`engine.py`: `KokoroEngine`, the only importer of `kokoro_onnx` and `onnxruntime`); see `### Reading replies aloud`. The splitting into pieces and the reading itself are in `src/generation/speech.py`, the routes in `src/harness/speech_routes.py` |
 | `src/vault_settings.py` | `settings_dir` (the settings folder beside the vault) and `migrate` |
-| `src/gui/` + `src/electron/` | OpenZenBot workspace GUI (built into `dist/`, assets in `src/assets/`; the design pane is `DesignPane.jsx` + `design.js`, with the editor `DesignEditor.jsx`, `TweaksPanel.jsx`, `DesignPendingBar.jsx`, `DesignCompare.jsx` and `ExportMenu.jsx`, and its unsaved changes decided in `design-edits.js`, the question forms `QuestionForm.jsx` + `question-form.js`, the design system picker `DesignSystemPicker.jsx`, the Design page (in `app.jsx`: a card per design from `GET /designs`, and New design, which opens the studio bot in a fresh conversation), the chat composer's files `chat-files.js` (chips, limits, the blind-model note; wired in `app.jsx`, checked by `tests/gui/chat-files.test.mjs`), the Settings home screen `SettingsHome.jsx` + `settings-index.js` (icon tiles and a search over a hand-kept index: a new settings section adds an entry to `SECTIONS` and puts `id={anchorId(panel, title)}` on its element; provider and tool cards carry `providerAnchor(id)` and `toolAnchor(id)` (both on the Models page) and reach the search through `liveSections`; a search hit or link opens the tab its section is on (`tabOf`); checked by `tests/gui/settings-index.test.mjs`), the Models page `ModelsPage.jsx` (tabs Jobs and Providers, the tab held in `app.jsx` `modelsTab` and picked by `tabOf`: Jobs holds `ModelSettings.jsx` `JobModels` and the image and speech cards `ToolCard.jsx`, Providers `ModelProvidersTab`), the Notifications page `NotificationsPage.jsx` (tabs Spoken briefing, Morning digest and Text reminders, the tab held in `app.jsx` `notificationsTab` and picked by `tabOf`: the briefing `BriefingsSection.jsx`, the Weather and Daily email sections `MorningSettings.jsx`, and `TextReminders.jsx`; checked by `tests/gui/notifications.test.mjs`), the Programs page `AgentSettings.jsx` `ProgramsPage` (the coding agents, with `agents.js`, then ImageMagick's path), the approval dialog `ApprovalDialog.jsx` + `approval-dialog.js` (any pending approval opens it over whatever page is open, oldest first; `app.jsx` reads `GET /approvals` every 5 s while online and on a live `approval_request` event; closing it or Decide later decides nothing and puts that request off until a reload; it does not open on the Approvals page; never seen on screen with a real approval), program paths `program-paths.js`, the Events page `events/` (`EventsArea.jsx`, `CalendarView.jsx`, `CalendarGrid.jsx`, `EventDialog.jsx`, the date rules `dates.js`, the status line `page-state.js`) and the Calendar settings panel `CalendarSettings.jsx` + `calendar-settings.js`, both through `calendar-api.js`) and Electron shell (`frame-nav.cjs` limits where a framed page may go; `export-design.cjs` renders a design as PDF or PNG in an offscreen window (`makeExportWindow` and `exportSession` in `main.cjs`); `open-vault.cjs` opens the vault's root in the OS file manager for the home page's Browse your vault button, shown in the desktop app only: the page sends no path, the folder is `ZEN_VAULT` as the main process reads it, checked by `tests/gui/open-vault.test.mjs`; the installed app's side is in `## Installed app`: `main.cjs`, `managed*.cjs`, `setup.cjs`, `runtime-paths.cjs`, `harness-process.cjs`, `update-check.cjs`, `download.cjs`, `pins.json`, and the setup page `setup-view.js`) (the Your Recommendations tab (once Discover) `events/DiscoverView.jsx`, `EventCard.jsx`, `SignupDialog.jsx` with its decisions in `events/discover.js`, and the All Events tab `events/AllEventsView.jsx` with its event panel `EventPanel.jsx` and its decisions in `events/all-events.js`, both through `discover-api.js`; the Event discovery section of Settings > Calendar `DiscoverySettings.jsx` + `discovery-settings.js`) (AgentMail: the section at the top of Settings > Connected apps `MailSettings.jsx`, the AgentMail page `MailPage.jsx` (shown in the navigation below Conversations once a key is saved and an inbox chosen), their decisions in `mail.js` and styles in `mail.css`, through `mail-api.js`) (Telnyx: the account section of Settings > Connected apps `TelnyxSettings.jsx` (the key and the sending number) and the Text reminders section of Settings > Notifications `TextReminders.jsx` (the phone, when to text, the test text, the status), their decisions in `telnyx.js`, through `telnyx-api.js`; the desktop app saves the owner's phone through `src/electron/telnyx-texts.cjs`) (Sonos: the Sonos section of Settings > Speakers `SonosSettings.jsx`, its decisions in `sonos.js`, and the Music > Sonos page `SonosPage.jsx` with its decisions in `sonos-panel.js` and styles in `sonos.css`, both through `sonos-api.js`) (Wi-Fi speakers: the Wi-Fi speakers section of Settings > Speakers, below Sonos, `WifiSpeakers.jsx`, its decisions in `wifi-speakers.js`, through `speakers-api.js`) (Read aloud: the card on Settings > Models > Jobs (`ToolCard.jsx`), its voice on this computer in `ReadAloudLocal.jsx`, its decisions in `speech-settings.js`, and the player and reader in `speech.js`) (the Dreaming section of Settings > Memory `DreamSection.jsx` + `dream.js`; the Electron main process reports idle time through `idle-report.cjs`) (SkillTuner: the SkillTuner tab of Settings > Skills (`SkillsPage.jsx`, tabs Main and SkillTuner), holding its switch `SkillTunerSection.jsx`, its sources `SkillDiscovery.jsx` (agentskills.finance and the GitHub repositories) and its suggestion cards `TunerSuggestions.jsx`; the waiting count on Settings, the Skills tile, the tab and the Overview; their decisions in `skilltuner.js`, through `api.tuner`; checked by `tests/gui/skilltuner.test.mjs`; seen once in a browser, see `### SkillTuner`) (Spoken briefings: the Spoken briefing tab of Settings > Notifications `BriefingsSection.jsx` and its form `BriefingDialog.jsx`, their decisions in `briefings.js`, through `briefings-api.js`; the Electron side keeps ZenBot ready for a briefing in `briefing-keeper.cjs`, `autostart.cjs` and `tray.cjs`) (the tray: closing the window hides it to the system tray and ZenBot keeps running, since the harness, reminders and briefings need it up (`tray.cjs`: `openTray`, `createTray`, `closeToTray`, `allClosed`, `startsHidden`); the tray's right-click menu is Open ZenBot and Quit ZenBot, a click on the icon opens the window, and the first hide shows one notice, once ever, remembered in `<userData>/tray.json`; only Quit ZenBot, or the operating system ending the session, stops the app; when no tray can be made (`openTray` logs the error's message only), the app starts without one, closing the window quits it and a `--hidden` start shows the window, so it never runs invisibly; developer mode takes the single-instance lock too, so a second launch hands over to the first and quits; tested in `tests/gui/tray.test.mjs`) (the summary model's context: `summary-context.js` (the chat notice, the card line and the dialog's facts and advice) and `SummaryContextDialog.jsx`, wired in `app.jsx` and `ModelSettings.jsx` `JobModels`; see `### The summary model's context`) |
+| `src/gui/` + `src/electron/` | OpenZenBot workspace GUI (built into `dist/`, assets in `src/assets/`; the harness's sign-in on the page side: the token and the bearer in `api.js` (`harnessToken`, `createApi`, `fetchUrl`), the URL signer `url-sign.js` and the fetch-based reader of the server-sent streams `event-stream.js`, see `### Signing in to the harness API`; the design pane is `DesignPane.jsx` + `design.js`, with the editor `DesignEditor.jsx`, `TweaksPanel.jsx`, `DesignPendingBar.jsx`, `DesignCompare.jsx` and `ExportMenu.jsx`, and its unsaved changes decided in `design-edits.js`, the question forms `QuestionForm.jsx` + `question-form.js`, the design system picker `DesignSystemPicker.jsx`, the Design page (in `app.jsx`: a card per design from `GET /designs`, and New design, which opens the studio bot in a fresh conversation), the chat composer's files `chat-files.js` (chips, limits, the blind-model note; wired in `app.jsx`, checked by `tests/gui/chat-files.test.mjs`), the Settings home screen `SettingsHome.jsx` + `settings-index.js` (icon tiles and a search over a hand-kept index: a new settings section adds an entry to `SECTIONS` and puts `id={anchorId(panel, title)}` on its element; provider and tool cards carry `providerAnchor(id)` and `toolAnchor(id)` (both on the Models page) and reach the search through `liveSections`; a search hit or link opens the tab its section is on (`tabOf`); checked by `tests/gui/settings-index.test.mjs`), the Models page `ModelsPage.jsx` (tabs Jobs and Providers, the tab held in `app.jsx` `modelsTab` and picked by `tabOf`: Jobs holds `ModelSettings.jsx` `JobModels` and the image and speech cards `ToolCard.jsx`, Providers `ModelProvidersTab`), the Notifications page `NotificationsPage.jsx` (tabs Spoken briefing, Morning digest and Text reminders, the tab held in `app.jsx` `notificationsTab` and picked by `tabOf`: the briefing `BriefingsSection.jsx`, the Weather and Daily email sections `MorningSettings.jsx`, and `TextReminders.jsx`; checked by `tests/gui/notifications.test.mjs`), the Programs page `AgentSettings.jsx` `ProgramsPage` (the coding agents, with `agents.js`, then ImageMagick's path), the approval dialog `ApprovalDialog.jsx` + `approval-dialog.js` (any pending approval opens it over whatever page is open, oldest first; `app.jsx` reads `GET /approvals` every 5 s while online and on a live `approval_request` event; closing it or Decide later decides nothing and puts that request off until a reload; it does not open on the Approvals page; never seen on screen with a real approval), program paths `program-paths.js`, the Events page `events/` (`EventsArea.jsx`, `CalendarView.jsx`, `CalendarGrid.jsx`, `EventDialog.jsx`, the date rules `dates.js`, the status line `page-state.js`) and the Calendar settings panel `CalendarSettings.jsx` + `calendar-settings.js`, both through `calendar-api.js`) and Electron shell (`harness-auth.cjs` makes the run's sign-in token, signs URLs, holds the one gate every main-process call to the harness asks (`createGate`), checks the harness's ready line (`readyProof`), and reads developer mode's token from stdin or a one-time file; `frame-nav.cjs` limits where a framed page may go; `export-design.cjs` renders a design as PDF or PNG in an offscreen window (`makeExportWindow` and `exportSession` in `main.cjs`); `open-vault.cjs` opens the vault's root in the OS file manager for the home page's Browse your vault button, shown in the desktop app only: the page sends no path, the folder is `ZEN_VAULT` as the main process reads it, checked by `tests/gui/open-vault.test.mjs`; the installed app's side is in `## Installed app`: `main.cjs`, `managed*.cjs`, `setup.cjs`, `runtime-paths.cjs`, `harness-process.cjs`, `update-check.cjs`, `download.cjs`, `pins.json`, and the setup page `setup-view.js`) (the Your Recommendations tab (once Discover) `events/DiscoverView.jsx`, `EventCard.jsx`, `SignupDialog.jsx` with its decisions in `events/discover.js`, and the All Events tab `events/AllEventsView.jsx` with its event panel `EventPanel.jsx` and its decisions in `events/all-events.js`, both through `discover-api.js`; the Event discovery section of Settings > Calendar `DiscoverySettings.jsx` + `discovery-settings.js`) (AgentMail: the section at the top of Settings > Connected apps `MailSettings.jsx`, the AgentMail page `MailPage.jsx` (shown in the navigation below Conversations once a key is saved and an inbox chosen), their decisions in `mail.js` and styles in `mail.css`, through `mail-api.js`) (Telnyx: the account section of Settings > Connected apps `TelnyxSettings.jsx` (the key and the sending number) and the Text reminders section of Settings > Notifications `TextReminders.jsx` (the phone, when to text, the test text, the status), their decisions in `telnyx.js`, through `telnyx-api.js`; the desktop app saves the owner's phone through `src/electron/telnyx-texts.cjs`) (Sonos: the Sonos section of Settings > Speakers `SonosSettings.jsx`, its decisions in `sonos.js`, and the Music > Sonos page `SonosPage.jsx` with its decisions in `sonos-panel.js` and styles in `sonos.css`, both through `sonos-api.js`) (Wi-Fi speakers: the Wi-Fi speakers section of Settings > Speakers, below Sonos, `WifiSpeakers.jsx`, its decisions in `wifi-speakers.js`, through `speakers-api.js`) (Read aloud: the card on Settings > Models > Jobs (`ToolCard.jsx`), its voice on this computer in `ReadAloudLocal.jsx`, its decisions in `speech-settings.js`, and the player and reader in `speech.js`) (the Dreaming section of Settings > Memory `DreamSection.jsx` + `dream.js`; the Electron main process reports idle time through `idle-report.cjs`) (SkillTuner: the SkillTuner tab of Settings > Skills (`SkillsPage.jsx`, tabs Main and SkillTuner), holding its switch `SkillTunerSection.jsx`, its sources `SkillDiscovery.jsx` (agentskills.finance and the GitHub repositories) and its suggestion cards `TunerSuggestions.jsx`; the waiting count on Settings, the Skills tile, the tab and the Overview; their decisions in `skilltuner.js`, through `api.tuner`; checked by `tests/gui/skilltuner.test.mjs`; seen once in a browser, see `### SkillTuner`) (Spoken briefings: the Spoken briefing tab of Settings > Notifications `BriefingsSection.jsx` and its form `BriefingDialog.jsx`, their decisions in `briefings.js`, through `briefings-api.js`; the Electron side keeps ZenBot ready for a briefing in `briefing-keeper.cjs`, `autostart.cjs` and `tray.cjs`) (the tray: closing the window hides it to the system tray and ZenBot keeps running, since the harness, reminders and briefings need it up (`tray.cjs`: `openTray`, `createTray`, `closeToTray`, `allClosed`, `startsHidden`); the tray's right-click menu is Open ZenBot and Quit ZenBot, a click on the icon opens the window, and the first hide shows one notice, once ever, remembered in `<userData>/tray.json`; only Quit ZenBot, or the operating system ending the session, stops the app; when no tray can be made (`openTray` logs the error's message only), the app starts without one, closing the window quits it and a `--hidden` start shows the window, so it never runs invisibly; developer mode takes the single-instance lock too, so a second launch hands over to the first and quits; tested in `tests/gui/tray.test.mjs`) (the summary model's context: `summary-context.js` (the chat notice, the card line and the dialog's facts and advice) and `SummaryContextDialog.jsx`, wired in `app.jsx` and `ModelSettings.jsx` `JobModels`; see `### The summary model's context`) |
 | `bot-prompts/` | One markdown file per bot identity; the file stem is the bot id (`designer.md` is the studio bot: `studio: true`); a prompt can also set `closed: true` (only the tool groups in its `mcps`, no built-in tool, never in a room: `event-scout.md`), or `narrates: true` (the Narrator, `narrator.md`: asked directly to rewrite replies for speech, never given a task), or `tunes_skills: true` (SkillTuner, `skill-tuner.md`: asked directly while ZenBot dreams, never given a task, skills or tools) |
 | `design-systems/` | Shipped design systems, one folder each (`DESIGN.md`, optional `tokens.css`); `ZEN_DESIGN_SYSTEMS` moves it. The user's own live in `<vault>/design-systems/` |
 | `scripts/` | Start scripts (`dev.sh`, `dev.ps1`), the GUI build, the host-dependency installers `install-deps.sh` / `install-deps.ps1`, `ubuntu-apparmor-profile.sh` (the AppArmor profile Electron needs on Ubuntu 23.10+), and `fetch-uv.mjs` (downloads the pinned uv into `build/bin/` for the installers). Packaging itself is `electron-builder.yml`, `build/` (icon, the .deb's AppArmor profile `apparmor-profile`, the NSIS include `installer.nsh`) and `packaging/harness/` (the CPU-only `pyproject.toml` and `uv.lock` the installed app uses) |
 | `skills/` | Shipped skills, including vendored Anthropic skills under `skills/anthropic/`, `skills/design-studio/` and `skills/delegation/` (when a bot should use `delegate`); `skills/events-digest/` (the scout's weekly run); `skills/sonos-morning/` (ZenBot's morning music routine); read-only at run time: skills the owner records go to `<vault>-skills/`, skills SkillTuner finds to `<vault>-skills/discovered/` |
 | `mcp.json` | MCP servers to connect at start; each tool registers as `<server>.<tool>` |
-| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs` |
+| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py`, `tests/test_telemetry.py` and `tests/test_signed_routes.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json`, the signed routes in `tests/fixtures/signed_routes.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs` |
 | `docs/` | Screenshots, OpenGraph images, and the GitHub wiki as a git submodule (`docs/open-zenbot.wiki`) |
 | `.github/` | Workflows: `stale.yml`, and `release.yml` (a `v*` tag builds the .deb and the Windows installer and opens a draft release; a manual run only builds them; see `## Installed app`) |
 | `.env.example` | Every environment variable with its default; copy to `.env` (git-ignored) |
@@ -170,6 +170,253 @@ write that file could grant itself any folder. The harness moves an older `<vaul
 `vault-settings/` at start (`vault_settings.migrate`; a copy already in `vault-settings/` wins, and a
 different old copy is left in place and reported). The desktop app reads `tracing.json` from
 `vault-settings/` first, then the old place.
+
+### Signing in to the harness API
+
+Every request to the harness API needs a credential: the run's token as `Authorization: Bearer <token>`, or, on the few
+routes a browser fetches by address (pictures, frames, downloads), a signed URL. Three routes need neither. The harness's
+side is `src/harness/auth.py` (`ApiAuth`, `AuthMiddleware`), the page's `src/gui/api.js`, `url-sign.js` and
+`event-stream.js`, Electron's `src/electron/harness-auth.cjs`. Design:
+`docs/superpowers/specs/2026-11-29-harness-api-auth-design.md` (git-ignored, on the computer the work was done on).
+A bot's `shell` (curl), the `browser` server and a delegated agent get no credential, so, as the code behaves (not yet
+seen against a real bot: see Unverified below), they can no longer drive the API by calling `127.0.0.1`; what that does
+and does not close is in each feature's residual-risk paragraph below.
+
+- **The token.** 32 random bytes as URL-safe base64 (`auth.new_token`, `harness-auth.cjs` `makeToken`), one per harness
+  run. Nothing stores it: it lives in memory (`HarnessConfig.api_token`, never read from the environment, kept out of
+  reprs; `Harness.auth`, an `ApiAuth` made once in `__post_init__` and kept across a rebind, whose repr hides it) and is
+  registered with the exclusion filter, so a ledger write that carries it is masked. It is in no environment variable
+  and no command line, so `scrubbed_env()`, stdio MCP servers, `shell` and `delegate` never see it. Who makes it:
+  - *The installed app:* Electron's main process makes one at app start (`main.cjs`) and hands it to every harness it
+    starts, Try again included, on the child's stdin (`--token-stdin`: one line, then stdin is closed; a broken pipe
+    from a child that died at once is swallowed).
+  - *Developer mode:* the dev scripts (below).
+  - *A harness started by hand* without `--token-stdin`: it makes its own and prints
+    `Developer sign-in: http://127.0.0.1:8080/#token=<token>` to stderr (`main.sign_in_line`), a link to the GUI as
+    `npm run serve` shows it, not to the harness's port.
+- **`--token-stdin`** (`main.read_token`): one line from stdin, a leading U+FEFF dropped, trimmed, at most 200
+  characters of `A-Z a-z 0-9 _ -`. No stdin, input that cannot be read as text, an empty line or a malformed one stops
+  the start with a sentence that never echoes what was read. On Windows Python may read stdin as cp1252, where a UTF-8
+  byte-order mark arrives as `ï»¿` and is refused: anything that writes the token to a harness writes plain ASCII and
+  `\n`, no BOM.
+- **The ready line** (`main.ready_line`, `make_server`, `serve`). Once uvicorn has bound its socket (it runs the
+  lifespan first and binds after it, and exits when the bind fails), the harness prints one line on stdout:
+  `openzenbot-ready <proof>`, the proof being `HMAC-SHA256(token, "openzenbot-ready-v1\n<port>")` as base64url
+  (`auth.ready_proof`, `harness-auth.cjs` `readyProof`; one shared vector in `tests/test_auth.py` and
+  `tests/gui/harness-process.test.mjs`). It reveals nothing of the token, and making it for a port needs the token, so
+  nothing the harness starts (an MCP server writing to the stderr it inherits, a probe) can work it out. It is the same
+  for every harness of one app run (one token, one port, across Restart and Try again), and once printed it is a known
+  string: see Known limits. Every harness prints it, a hand-started or developer one too.
+- **The check** (`AuthMiddleware`, pure ASGI, on the whole app, so a new route is covered with no change; added before
+  CORS, so CORS wraps it and a 401 or a preflight carries the CORS headers). A request passes with the bearer (compared
+  in constant time, `ApiAuth.bearer_ok`), as a `GET` or `HEAD` of a signed route with a good signature, or when it is one
+  of the three exempt routes (`EXEMPT`): `GET /health`; `GET /calendar/google/callback` (the system browser is sent there
+  by Google; guarded by its single-use `state`); `POST /intake/facebook` (the Facebook helper extension, which has no
+  credential, so this route is as open as it was). Anything else is 401 with exactly `{"detail":"Sign in required."}`
+  (`UNAUTHORIZED`) and `Cache-Control: no-store`, nothing reflected, and no log line of the check's own. Only a
+  `lifespan` scope passes unchecked; a `websocket` (none exists today) is closed with code 1008 before accept unless it
+  carries the bearer, and any other scope type is not served.
+- **`/health`** answers a bare request `{"ok": true}` only; with the bearer, the full body (provider, scorer, bots,
+  sessions, warm-up and the rest). Electron and the dev scripts wait on it bare.
+- **Signed URLs** (`ApiAuth.sign`, `signature_ok`; the page's `url-sign.js` `signUrl`; Electron's `harness-auth.cjs`
+  `signUrl`). The three must agree byte for byte; `tests/fixtures/url_sign_vectors.json` holds the shared cases. The key
+  is `HMAC-SHA256(token, "openzenbot-url-v1")`, so a signature reveals nothing of the token. The message is
+  `GET\n<path>\n<resource>\n<exp>`, `<resource>` being `url=<url>&ok=<ok>` on `/media` (the picture's address and its
+  consent token) and empty on every other route; the URL gains `exp` (unix seconds) and `sig` (base64url). Nothing else
+  in the query is signed: `w`, `preview`, `studio` and `open` are added after signing and change nothing about what the
+  signature opens. `exp` is the end of the 6-hour window after the current one (`WINDOW_S`, 21,600 s), so a picture's
+  URL stays the same for up to 6 hours and lasts 6 to 12; the harness refuses an `exp` that has passed or lies more than
+  `MAX_AHEAD_S` (12 hours and a minute) ahead, and refuses a signature on any query that holds a key twice (a `/media`
+  signature for one `url` must not let the handler read another). The signed routes (`SIGNED_ROUTES`): `/media`,
+  `/conversations/{c}/attachments/{a}`, `/rooms/{r}/attachments/{a}`, `/uploads/{id}`, `/discover/images/{card}`,
+  `/discover/events/{id}/image`, `/music/covers/{id}` and `/conversations/{c}/design/export.zip`; a signature on any
+  other route is ignored. The list is kept three times, in `auth.py`, `url-sign.js` and `harness-auth.cjs`;
+  `tests/fixtures/signed_routes.json` (one sample path per route and look-alikes that must not be signed) is checked
+  against all three (`tests/test_signed_routes.py`, `tests/gui/signed-routes.test.mjs`), so a route added to one list
+  only fails a test. Every signature dies with the run's token. The viewer's `?open=` token and the media consent
+  `ok` keep their meaning on top. A framed bot-made page that navigates itself to a bare harness URL now gets a 401.
+- **No query in a log or an error report.** uvicorn's access log keeps method, path and status and drops the query
+  (`main.QueryFreeAccess`, set in the `log_config` handed to uvicorn's `Config` in `main.serve`, since a filter added
+  after start is dropped), so `<userData>/logs/harness.log`, which a bot's `shell` can read, holds no live signed URL.
+- **Error reports (GlitchTip).** The harness's Sentry sends no local variables (`include_local_variables=False`: every
+  ASGI frame holds the request's headers, the bearer among them, and Sentry cuts long values, so a cut-off token could
+  pass a mask). `telemetry.scrub_event` (`before_send`, `before_send_transaction`) and `scrub_breadcrumb`
+  (`before_breadcrumb`) walk the whole event, every string anywhere in it (exception values, frames, breadcrumbs, the
+  request, extra, contexts, spans): each secret registered with the exclusion filter (the run's token, provider keys) and
+  each secret pattern it knows is masked (`exclusion.redact`), an `Authorization`, `Proxy-Authorization`, `Cookie` or
+  `Set-Cookie` header's value becomes `[filtered]`, and so do the values of `exp`, `sig`, `open` and `ok` after a `?`
+  or `&`, each value ending at the next `&` or `#`, whitespace or a quote, so the words after a URL in a message stay. The
+  renderer (`src/gui/telemetry.js`) and the Electron main process (`main.cjs`) pass `beforeSend`,
+  `beforeSendTransaction` and `beforeBreadcrumb` through a scrubber of their own (`src/gui/telemetry-scrub.js`,
+  `src/electron/telemetry-scrub.cjs`, one set of rules): every string in an event, a transaction's spans or a
+  breadcrumb (fetch breadcrumbs, fetch and picture-load spans) loses the values of `exp`, `sig`, `open` and `ok`, any
+  `#token=` fragment and any `Bearer` value, and the credential headers lose theirs. Tested with a request that raises
+  under the bearer through the real middleware stack and a capturing transport (`tests/test_telemetry.py`), and with
+  breadcrumbs, a transaction and an event through both page-side scrubbers (`tests/gui/telemetry-scrub.test.mjs`); no
+  real GlitchTip has received one.
+- **The page** (`api.js`). `harnessToken(win)` takes the token from the Electron bridge (`window.openzenbot.harnessToken`)
+  first; else, in a plain browser, from `#token=` in the address, kept in `sessionStorage` (`openzenbot.token`) for that
+  tab, any `#token=` being taken out of the address at once, valid or not; else from `sessionStorage`; else a value
+  remembered for the page's life. In Electron the page stores nothing. `createApi` sends the bearer on every call and
+  sets the signing key (`setSigningKey`) only when it has a token. `fetchUrl(url, init)`, for a full harness URL the page
+  holds (an export, a PDF, a picture's status read), sends the bearer only to the harness's own origin; `loadPdf` reads
+  through it rather than handing pdf.js the URL. Every builder of a harness URL the browser fetches by itself signs it
+  (`api.js` `uploadUrl`, `conversationAttachmentUrl`, `attachmentUrl`, `designZipUrl`; `media.js` `viaHarness`;
+  `discover-api.js` `pictureSrc`; `music-api.js` `coverSrc`); `signUrl` never throws and answers a URL it cannot parse
+  as it came. The three server-sent streams (a session's events, an import's, a model probe's) are read through fetch
+  (`api.js` `stream`, parsed by `event-stream.js` `readEvents`), since `EventSource` cannot send a header: a network
+  error is tried once more after 2 s (`STREAM_RETRY_MS`), and an error mid-body opens the stream again from its start,
+  as `EventSource` did. The harness's stream routes did not change.
+- **Signed out.** Only a 401 whose detail is exactly `Sign in required.` (`SIGN_IN_REQUIRED`) signs the page out: the
+  AgentMail and Telnyx routes answer 401 for a key their service refused, and those stay ordinary errors. Signed out,
+  that api instance refuses every later call itself, so the polling loops go quiet, and a banner says "ZenBot was
+  restarted. Close this window and open it again." in Electron, "Open the sign-in link the harness printed in its
+  terminal in this tab, then reload the page." in a browser (`app.jsx` `SIGNED_OUT`): a link that changes only the
+  address's fragment does not reload the page, and the reload is what reads the new `#token=`.
+- **Electron.** The main process holds the token. The page asks for it once, synchronously, over IPC `harness:token`
+  (`ipcMain.on`, `returnValue`; the preload's `harnessToken`), answered only to the app's own `index.html` (`fromApp`);
+  `setup.html` and anything else get `''`. The main process's own calls carry the bearer: the arrival poll
+  (`/music/status`, `/music/digests`), the idle report (`/dream/idle`), the briefing keeper (`/briefings`), Save…
+  (`save-media.cjs`, after its own `allowedUrl` check) and the launch poll. The export window loads a signed page URL
+  (`export-design.cjs` `pageUrl`), since a window's load carries no header; it is signed only once the Save dialog
+  has closed, so a dialog left open cannot outlive the signature, and a failed export is logged with every address's
+  query taken out.
+- **The gate** (`harness-auth.cjs` `createGate`, one in `main.cjs`). Every main-process call above but the launch poll
+  asks it first, just before it sends (`headers()`, null when shut; the export's `token()`, `''` when shut), and sends
+  nothing while it is shut: the arrival poll before each of its two reads, the idle report before each post, the
+  briefing keeper before each status read (a shut gate counts as no answer, so a hold lapses at its deadline), Save…
+  and the export before their dialog and again after it. Each fails closed when given no gate. In the installed app
+  `harness-process.cjs` opens it for our child once that child is established (it printed its ready line and answered
+  our token) and closes it when that child exits or as `stop()` begins (Restart, Try again, quit); it is opened for a
+  holder, and an old child's late exit cannot close a newer child's gate. So the keeper, which starts before the
+  harness, sends nothing until our child is up. In developer mode it opens once the dev script's token is read (that
+  script started the harness with it) and stays shut without one. The page's own requests are not behind it: in the
+  installed app `index.html` is loaded only once the harness is up, and the window goes back to `setup.html` when it
+  stops. Tested with fakes (`harness-process.test.mjs`, the callers' tests, and a check of `main.cjs`'s wiring in
+  `shell.test.mjs`), not in a real Electron.
+- **Developer mode** (`harness-auth.cjs` `devToken`). Electron reads one line from its stdin, waiting at most 2 s; with
+  none, `--zen-token-file=<path>`: a file named `dev-token-<32 hex>` directly in `<vault>-settings/` (the real parent
+  folder compared), a regular file and not a link, read and then deleted. Anything else gives no token and leaves the
+  file alone, and the window then says "Start ZenBot with scripts/dev.sh or scripts/dev.ps1: the app needs the harness's
+  sign-in token." (`NO_TOKEN`); the arrival poll and the idle report do not start. The briefing keeper still starts,
+  but with the gate shut it reads nothing and holds nothing.
+  - `scripts/dev.ps1` gives the harness the token on stdin (`System.Diagnostics.Process`, ASCII with no BOM: Windows
+    PowerShell 5.1 has no `StandardInputEncoding`, so `[Console]::InputEncoding` is set to ASCII only around
+    `Process.Start` and put back in a `finally`). Electron's main process receives nothing on `process.stdin` on Windows
+    (checked 2026-11-29 from bash and PowerShell), so once `/health` answers the script makes the one-time file in the
+    settings folder, closes it to this account (`icacls /inheritance:r /grant:r *<SID>:(R,W,D)`), writes the token and
+    runs `npm start -- --zen-token-file=<path>`; a file the app has not deleted is removed in a `finally`. That file is
+    the only place the token touches disk. The settings folder is found by the app's own code, run through `node`
+    (`Get-SettingsDir`: `env-file.cjs`, Node's `parseEnv`, then `tracing-settings.cjs` `settingsDir`; node writes the
+    folder percent-encoded, so a non-ASCII path such as `C:\Users\José` survives the console's code page), since the app
+    is what checks the file is directly in it; checked by hand against scratch `.env` files (a double-quoted path with
+    a space and a comment, single quotes, an unquoted value with a comment, `export`, a relative path, a commented-out
+    line, the shell's `ZEN_VAULT` winning). The harness reads `.env` with python-dotenv, which decodes escapes inside
+    double quotes (`"C:\Zen Data\vault"` gives a vertical tab for `\v`) and expands `${VAR}`, where Node's reader does
+    neither: write a Windows path in `.env` unquoted or in single quotes so the two agree.
+  - `scripts/dev.sh` uses stdin for both: the harness as `< <(printf '%s\n' "$token") &` (a single-process job, so `$!`
+    is its process group), the app as `printf '%s\n' "$token" | npm start`. Never `<<<`: bash before 5.1 writes a
+    here-string to a temporary file. It has no file fallback.
+  - Both print `Developer sign-in: http://127.0.0.1:8080/#token=<token>` once `/health` answers, for a plain browser or
+    Playwright against the GUI served by `npm run serve`; the harness must then list that origin
+    (`ZEN_GUI_ORIGINS=app://openzenbot,http://127.0.0.1:8080`). The scripts' line and the hand-started harness's are the
+    only places the token is printed; in managed mode nothing prints it.
+- **A harness already on the port** (managed mode, `harness-process.cjs` `doStart`). The run's token is known only to a
+  harness this run spawned, so it is sent to nothing else. Our own child, alive and answering `/health`, is adopted.
+  Anything else answering a bare `/health` is a leftover (a harness that outlived a crashed app, a quit and relaunch
+  inside the up to 45 s a harness takes to stop, or a `--hidden` start racing either): the app waits up to 60 s,
+  polling `/health` once a second, for it to go. If it stays, and `<userData>/harness.json` records this app's port and
+  a pid that is alive with the recorded start time (`leftoverIsOurs`), the app stops that pid as it stops its own
+  child (`terminate`: TERM to the group, KILL after 45 s; `killTree` on Windows), waits for the port and starts its own. The record is `{pid, started, port}` (never the token), written tmp-then-rename after each spawn
+  and removed when that child exits (`managed-host.cjs` `harnessRecord`); `started` is the process's start time as the
+  system reports it (`managed-host.cjs` `processStartTime`: field 22 of `/proc/<pid>/stat` on Linux; on Windows
+  `Get-Process` `StartTime` in UTC, through `powershell.exe` run by `execFile` with no shell), so a reused pid does not
+  match. The app does not tie that pid to whatever answers on the port: it trusts that a live recorded leftover is the
+  one answering. A harness the record does not name (a `dev.ps1` or `dev.sh` harness, anything else) is never stopped: the
+  setup page says "Another OpenZenBot is already running on port <port>. Quit it and start again." (`reason:
+  'foreign'`, plain text) and waits for the owner. With nothing answering, the port-in-use check runs, then the launch.
+  The launch poll sends nothing with the bearer until our child has printed its ready line on its own stdout (whole on
+  its line; stderr, which what the harness starts shares, does not count, and the line is kept out of the setup page's
+  tail). A stray that holds `127.0.0.1:<port>` before our child's bind makes that bind fail, so no line comes; one that
+  holds the wildcard `0.0.0.0:<port>` can sit beside ours on Windows, but a connection to `127.0.0.1:<port>` reaches
+  the more specific socket, ours. Either way, once the line is read, what the app reaches at `127.0.0.1:<port>` is our
+  child. Then it counts only an authorized `GET /bots` answering 200, sent only while our child's exit has not
+  been seen (checked again just before the request), and only then opens the gate.
+- **Tests** never switch the check off. `tests/conftest.py` makes every harness the suite builds take `TEST_TOKEN` (it
+  patches `auth.new_token`) and adds the bearer to every request sent through `httpx.ASGITransport`, unless the request
+  carries the extension `zen_bare` (`tests/test_auth_routes.py` walks every route bare). Only that transport is
+  covered: a Starlette `TestClient` would get 401s.
+- **Known limits.**
+  - The page holds the token: a script that ran in the GUI page could read it and use it. The GUI renders bot-written
+    Markdown; the page's CSP and the Markdown renderer are the wall there.
+  - A program running as the owner that can read another process's memory (a debugger, `/proc/<pid>/mem` where the
+    kernel allows it) can read the token. On Linux with Yama `ptrace_scope` 1 (Ubuntu's default) a child cannot attach
+    to its parent; on Windows it takes deliberate API calls. Not walled.
+  - A bot's `shell` command still runs as the owner's account. It cannot read the token from an environment, a command
+    line or a file of the installed app, but in developer mode the token is in the dev terminal (the sign-in line) and
+    in anything that terminal's output is saved to, and, until the app deletes it, in `dev.ps1`'s one-time file, which
+    that account may read. In managed mode nothing prints or writes it.
+  - `POST /intake/facebook` stays open: anything on this computer can still post listings into the Facebook pool.
+  - `curl` against the installed app no longer works, for the owner either: nothing tells anyone its token.
+  - A signed URL leaks for up to its window (6 to 12 hours) through browser history or a Referer header, for that one
+    resource, with any `w`, `preview`, `studio` or `open`. Not through the harness's own log.
+  - The ready line proves our child bound the port, not that it keeps it. A child that dies after its ready line frees
+    the port; until the app has seen its exit (the launch poll checks just before its request, the gate closes on the
+    exit event), a process that took the freed port in that moment could receive one request with the bearer.
+  - Sharing the port, checked once by hand outside the app (2026-11-29, Windows 11 26200, Python 3.13): asyncio sets
+    `SO_REUSEADDR` only on POSIX; a second bind of `127.0.0.1:<port>` by the same account, with or without
+    `SO_REUSEADDR`, was refused (WSAEACCES 13 / WSAEADDRINUSE 10048); a wildcard `0.0.0.0:<port>` bind succeeds beside
+    ours, but connections to `127.0.0.1:<port>` reach our specific socket. Linux and macOS were not checked.
+  - The ready line is the same for a whole app run, and it is in `<userData>/logs/harness.log` (and the dev terminal),
+    which a bot's `shell` can read, so the line a restarted child will print is known in advance to that reader.
+    Faking it needs a process of the owner's account writing into the new child's stdout pipe while it starts, with a
+    stray holding the port; no worse than the same-account memory read above.
+  - The leftover check reads the record, not the port: if a different process holds the port while our recorded
+    leftover is alive (with its start time), the app stops its own leftover and then reports the port in use.
+  - The sign-in closes the harness's routes and nothing else: the vault is still writable by bots, and the Sonos and
+    Wi-Fi speakers' own control ports are still open to anything on the home network.
+- **Unverified.**
+  - No real Electron window has been looked at with this branch: chats, pictures, the design preview, the live task
+    stream, the signed-out banner, the no-token page.
+  - The installed app end to end has not run: first-launch setup, adopting our child, replacing a leftover, `foreign`.
+  - `scripts/dev.sh` has never run (a syntax check only); whether Electron's main process gets stdin on Linux is
+    unchecked, and `dev.sh` has no file fallback.
+  - The printed sign-in link loading the GUI against a harness with `ZEN_GUI_ORIGINS=app://openzenbot,http://127.0.0.1:8080`
+    has not been tried.
+  - No bot's real `shell` or `browser` has been seen refused: the residual-risk paragraphs below say what the code
+    refuses, from the tests and the check by hand below.
+  - The ready line and the gate have run only in tests (fake children and fake fetches, and `ReadyServer` with
+    uvicorn's `startup` replaced): no real harness has printed the line to a real app, and no real Electron has opened
+    or closed the gate.
+  - Checked by hand once (2026-11-29, Windows, a throwaway vault on a spare port): a harness started with
+    `--token-stdin` printed no token, answered 401 bare and 200 with the bearer, and its access lines had no query;
+    `dev.ps1`'s harness got the token; an Electron with a separate `--user-data-dir` read and deleted the token file,
+    and its calls (`/dream/idle`, `/music/status`, `/briefings`) answered 200.
+
+Rules for contributors: no route without the check, and no app or router mounted outside `AuthMiddleware`; the exempt
+list is three routes and `tests/test_auth_routes.py` pins it. The token never goes in a URL, a log line, a ledger entry,
+an error message, a trace, a file or an environment variable: only in the `Authorization` header, in memory, on a
+harness's stdin, and in the developer sign-in line (and `dev.ps1`'s one-time file, deleted on read). Anything that
+writes it to a harness's stdin writes plain ASCII and `\n`, no BOM, and never through a bash here-string. A signature
+opens one allow-listed `GET` (or `HEAD`) route for one path (on `/media`, one `url` and `ok`) until it expires; keep
+`auth.py`, `url-sign.js` and `harness-auth.cjs` in step, and the vectors with them. No switch, variable or config value
+that turns the check off; tests supply the credential centrally (`tests/conftest.py`). Only the middleware's exact
+`Sign in required.` 401 signs the page out. The managed app sends its token only to its own live child, and only after
+that child has printed its ready line; it stops only a leftover whose pid `harness.json` records, alive with the
+recorded start time, for this app's port. Every main-process call to the harness (bearer or signed URL) asks the one
+gate just before it sends and fails closed without it; never capture headers or the token up front. The ready line
+carries the proof, never the token; keep `auth.ready_proof` and `readyProof` in step with their shared vector. Never put the query
+back into the access log. Keep error reports scrubbed on all three sides: the harness sends no local variables and
+masks registered secrets, credential headers and `exp`, `sig`, `open` and `ok` everywhere in an event; the renderer
+and the main process mask the same fields, `#token=` and bearers. Only `lifespan` passes the middleware unchecked; a
+websocket needs the bearer. Keep the three signed-route lists equal to `tests/fixtures/signed_routes.json`. Tests:
+`tests/test_auth.py`, `tests/test_auth_routes.py`, `tests/test_main_token.py`, `tests/test_telemetry.py`,
+`tests/test_signed_routes.py`, `tests/fixtures/url_sign_vectors.json`, `tests/fixtures/signed_routes.json`; GUI
+`tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`,
+`telemetry.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs`, `api.test.mjs`, `harness-process.test.mjs` (the
+ready line and the gate), `managed-host.test.mjs`, `setup-view.test.mjs`, the gate's wiring in `shell.test.mjs`, and the
+main-process callers in `arrival.test.mjs`, `idle-report.test.mjs`, `briefing-keeper.test.mjs`, `save-media.test.mjs`
+and `export-design.test.mjs`.
 
 ### Music tools and the gate
 
@@ -316,13 +563,13 @@ done on).
   dreaming model's call holds the user's messages and the facts it answered (as every model call's trace does), and
   Hindsight's retain sends each fact to Hindsight's own model.
 - **Known limits.**
-  - The harness API has no authentication: a bot with `shell` or `browser` can post an idle report or call
-    `POST /dream/run`, which starts dreaming early.
-  - For the same reason "only the user's words" is told and checked, not walled: such a bot can call
-    `POST /bots/{id}/tasks` or `POST /orchestrate` with any text, which is stored as `Exchange.user` and would be dreamt
-    into shared facts with no bot id on them. It can already write shared memory directly (`POST /memory`), so dreaming
-    adds no new reach, but do not describe dreamt facts as certainly the user's. Closing it needs authentication on the
-    harness API.
+  - Until the harness API took a sign-in, a bot with `shell` or `browser` could post an idle report, call
+    `POST /dream/run`, or post a task (`POST /bots/{id}/tasks`, `POST /orchestrate`) whose text is stored as
+    `Exchange.user` and dreamt. The API now refuses a call without the run's token or a signed URL (see
+    `### Signing in to the harness API`), so such a bot gets a 401 on each, as the code behaves (not yet seen against a
+    real bot: see that section's Unverified list). "Only the user's words" still holds only as far as the token does: a
+    script in the GUI page, or a program that reads the token from memory or, in developer mode, from the dev terminal,
+    can still post as the owner. Do not describe dreamt facts as certainly the user's.
   - A bot cannot write a conversation record on disk (the ledger folder is private). Text the user pasted from
     elsewhere is the user's message and is read.
   - Dreamt facts go into memory with no review step; the list with Forget is the control. Cost is nearly zero, not
@@ -631,19 +878,18 @@ task, session, tools, conversation, skills or MCPs. Design: `docs/superpowers/sp
   scan or a sweep, by class name), and the store's `error` (reason `sweep`, class name). Source slugs and skill names are
   public catalog data and may be logged; never a need's topic or words, a message, or skill text. The decider's own
   `decider_score` entry carries the question keys `r:<n>` (the position in the request; `fit` names the source ids). Errors log the exception's class name only.
-- **Bots and SkillTuner (a known residual risk).** The harness API has no authentication, so a bot with `shell` (curl) or
-  the `browser` server can call the `/skilltuner` routes: switch it on, read the suggestions, and approve one, which puts
-  a downloaded skill in the catalog without the owner, and attach it through `/fits` and `/bots`. It cannot write a
-  suggestion (the folder is private), so it can only approve what SkillTuner itself fetched: from agentskills.finance,
-  or from a GitHub repository, which the same bot can add (below). A bot
-  can also post a task whose text SkillTuner would read as the owner's (the limit dreaming has). Anything that writes
+- **Bots and SkillTuner (a known residual risk).** Until the harness API took a sign-in, a bot with `shell` (curl) or
+  the `browser` server could call the `/skilltuner` routes: switch it on, read the suggestions, add a GitHub repository
+  of its choosing (`POST /skilltuner/repos`) so SkillTuner would suggest an attacker's skills, approve one, which puts a
+  downloaded skill in the catalog without the owner, and attach it through `/fits` and `/bots`; and post a task whose
+  text SkillTuner would read as the owner's. The API now refuses each of those calls without the run's token (see
+  `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so an Approve has to come
+  from something holding the token: the app, or what that section's Known limits name (a script in the GUI page, a
+  program reading the token from memory, the dev terminal in developer mode). What still holds: anything that writes
   `<vault>-skills/` as the owner's account (a `shell` command the owner approves, another program) can put a skill in
   `discovered/`, and the watcher loads it with no review; a `shell` command that names the folder already opens an
-  approval. Do not describe skill suggestions as out of bots' reach. The same bot can add a GitHub repository of its
-  choosing (`POST /skilltuner/repos`), making SkillTuner read, search and suggest an attacker's skills, and then approve
-  one itself: a suggestion still has to be approved before anything is installed, but the API does not establish who
-  approved it. A suggestion's card names the repository it came from. Separately, the bot cannot write a stored list or
-  a suggestion (the ledger and suggestion folders are private).
+  approval. Do not describe skill suggestions as out of bots' reach. A suggestion's card names the repository it came
+  from. Separately, the bot cannot write a stored list or a suggestion (the ledger and suggestion folders are private).
 - **Known limits.**
   - A repository entry in `skilltuner.json` that cannot be read is dropped on load and so from the file at the next save.
   - Repository ids are random, so removing and adding the same repository reads it again from scratch.
@@ -852,13 +1098,14 @@ before a release:
   a kind `error` entry with the exception's class name.
 - **Bots and the calendar (a known residual risk).** There is no calendar tool for bots: nothing in the calendar
   is registered with the tool runner, and `vault-calendar/` is a private folder: the `files` server and `magick`
-  cannot reach it, and a `shell` command that names it opens an approval. But the harness API has no authentication, so a bot with `shell` (curl)
-  or the `browser` server (a real Chrome) can call the `/calendar` routes on `127.0.0.1`: read events
-  (`GET /calendar/events`), or create one (`POST /calendar/events` with a JSON body), which push then sends to
-  Google with no review. The same holds for every other route of the harness; the calendar is the first feature
-  whose safety argument ("only the user makes events here") leans on it. Closing it needs authentication across
-  the whole harness API (for example a per-launch token the GUI holds), which is not built. Until then, do not
-  describe the calendar as out of bots' reach.
+  cannot reach it, and a `shell` command that names it opens an approval. Until the harness API took a sign-in, a
+  bot with `shell` (curl) or the `browser` server (a real Chrome) could call the `/calendar` routes on `127.0.0.1`:
+  read events (`GET /calendar/events`), or create one (`POST /calendar/events`), which push then sends to Google with
+  no review. The API now refuses every `/calendar` route without the run's token, except the Google callback, which
+  stays exempt and guarded by its `state` (see `### Signing in to the harness API`; as the code behaves, not yet seen
+  against a real bot). "Only the user makes events here" now holds as far as the token does: a script in the GUI page
+  or a program that reads the token (that section's Known limits) can still make one. Don't add a calendar tool for
+  bots on the strength of the sign-in.
 - **Not built.** Anything beyond this and event discovery (finding local events, under `### Event discovery`, which
   makes a calendar event only through its two add routes). Don't count other pieces of the design as there.
 
@@ -1147,13 +1394,16 @@ Unverified, and open:
   (the Electron shell was not run).
 - **The All Events tab, the event panel and the renamed tab have not been seen on screen by anyone**: only `npm test` and
   the build have run them. The grid has not been tried with a real pool's size.
-- The harness API still has no authentication, so a bot with `shell` (curl) or the `browser` server can call the `/discover`
-  routes as it can call `/calendar`: read the digests and the whole pool (`GET /discover/events`, `/events/{id}`), dismiss
-  a card, add any card or pool event to the calendar (`POST /discover/cards/{id}/add`, `/events/{id}/add`), which push
-  then sends to Google, start a refresh (`POST /discover/refresh`), and make the harness fetch any Eventbrite pool row's
-  picture from `img.evbuc.com` (`GET /discover/events/{id}/image`). A caller walking every id makes the harness keep up
-  to 1,500,000 bytes for each Eventbrite pool row with a picture: bounded by the pool, and deleted by the sweep after the
-  next refresh once the row has left it. Do not describe discovery as out of bots' reach.
+- Until the harness API took a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/discover`
+  routes as it could call `/calendar`: read the digests and the whole pool, dismiss a card, add any card or pool event to
+  the calendar (which push then sends to Google), start a refresh, and make the harness fetch any Eventbrite pool row's
+  picture by walking the ids of `GET /discover/events/{id}/image`, which makes the harness keep up to 1,500,000 bytes
+  for each Eventbrite pool row with a picture (bounded by the pool, and deleted by the sweep after the next refresh once
+  the row has left it). The API now refuses each without the run's token
+  (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). The two picture
+  routes (`/discover/images/{card}`, `/discover/events/{id}/image`) also open with a signed URL, which names one picture
+  and lasts 6 to 12 hours; the page makes those, and the harness's access log does not keep them. Anything holding the
+  token (that section's Known limits) can still do all of the above. Do not describe discovery as out of bots' reach.
 
 Rules for contributors. No card is saved except through `events_save_digest` (`Discovery.save`). No fetch to a host other than
 `www.eventbrite.com` (the pages), `img.evbuc.com` (pictures) and `findlocal.community/api/events` (FindLocal), none to a
@@ -1231,13 +1481,15 @@ sender uses this inbox when a recipient is set in desktop Settings > Notificatio
   (`mail.js` `canUseInbox`), so a keyboard user does not choose every inbox on the way to one.
 - **Packaging.** `src/mail` is listed in `electron-builder.yml` `extraResources` like every other harness package.
 - **Bots and AgentMail (a known residual risk, the owner's accepted call on 2026-11-21).** There is no mail tool,
-  no catalog entry and no memory ingest. But the harness API has no authentication, so a bot with `shell` (curl) or
-  the `browser` server can call the `/agentmail` routes on `127.0.0.1`: list and read ZenBot's mail, list the
-  account's inboxes, create an inbox in the owner's AgentMail account (up to the plan's limit), switch ZenBot's inbox
-  or forget the key. It cannot read the key: no route returns it, and `agentmail_keys.json` is in the private
-  settings folder, where a `shell` command that names it opens an approval. Mail read this way is stranger-written
-  text reaching the bot as tool output. Closing it needs authentication across the whole harness API, which is not
-  built. Until then, do not describe the mail as out of bots' reach.
+  no catalog entry and no memory ingest. Until the harness API took a sign-in, a bot with `shell` (curl) or the
+  `browser` server could call the `/agentmail` routes on `127.0.0.1`: list and read ZenBot's mail, list the account's
+  inboxes, create an inbox in the owner's AgentMail account, switch ZenBot's inbox or forget the key, and mail read
+  that way was stranger-written text reaching the bot as tool output. The API now refuses each without the run's
+  token (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). It still
+  cannot read the key: no route returns it, and `agentmail_keys.json` is in the private settings folder, where a
+  `shell` command that names it opens an approval. Anything holding the token (that section's Known limits) can still
+  do all of the above, so do not describe the mail as out of bots' reach. The routes' own 401 for a key AgentMail
+  refused is not the sign-in's: only `Sign in required.` signs the page out.
 - **Unverified.** Nothing here has reached AgentMail: the tests use `FakeAgentMail`, and the first real key save is
   the first live check. How AgentMail answers a create whose name is taken (409, or 400/422 with which code) is
   assumed. Whether an inbox-scoped key can list inboxes is unknown (the settings ask for an organization key when it
@@ -1340,7 +1592,9 @@ Calls and webhooks (replies, delivery reports) are not built.
   Electron main process (`src/electron/telnyx-texts.cjs`, channels `telnyx-texts:get` and `telnyx-texts:save`,
   answering the workspace's main frame only, tmp-then-rename, mode `0o600`), through the preload's `telnyxTexts`. A
   phone is saved in E.164 after spaces, brackets, dashes and dots are removed. The harness has no route that writes
-  it: its API has no sign-in, so such a route would let a bot point ZenBot's texts at any number. In a plain browser
+  it, and that stays so: the API's sign-in (`### Signing in to the harness API`) proves a caller holds the run's
+  token, and the token can be read by a script in the GUI page, a program reading memory, or the dev terminal in
+  developer mode, any of which could then point ZenBot's texts at any number through such a route. In a plain browser
   the section says "Set your phone number in the desktop app."
 - **The settings sections** (decisions in `telnyx.js`, through `telnyx-api.js`; each an entry in `settings-index.js`
   `SECTIONS`). Connected apps > Telnyx (`TelnyxSettings.jsx`): the key and the sending number; it says US carriers block
@@ -1353,11 +1607,14 @@ Calls and webhooks (replies, delivery reports) are not built.
   `type: interrupted` with a `count` at start) and `capped` (`skipped`). `type` is the text's kind (`before`,
   `rundown`, `test`). Never a text, a title, a location, the key or a full phone number.
 - **Packaging.** `src/telnyx` is listed in `electron-builder.yml` `extraResources`. No new package: `httpx` only.
-- **Bots and Telnyx (a known residual risk).** There is no Telnyx tool and no catalog entry. But the harness API has no
-  authentication, so a bot with `shell` (curl) or the `browser` server can call the `/telnyx` routes: send the fixed
-  test text to the owner (within the minute gap and the daily cap), read the status, forget the key or change the
-  sending number. It cannot set the recipient or any text. It can add events to the calendar (see the calendar's
-  residual risk), which then get reminders within the cap. Do not describe Telnyx as out of bots' reach.
+- **Bots and Telnyx (a known residual risk).** There is no Telnyx tool and no catalog entry. Until the harness API took
+  a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/telnyx` routes (send the fixed test
+  text, read the status, forget the key, change the sending number) and add calendar events that then get reminders.
+  The API now refuses each without the run's token (see `### Signing in to the harness API`; as the code behaves, not
+  yet seen against a real bot). Anything holding the token (that section's Known limits) still can, within the minute
+  gap and the daily cap, and it still cannot set the recipient or any text. Events from anyone who invites the owner
+  still get reminders within the cap. Do not describe Telnyx as out of bots' reach. The routes' own 401 for a key
+  Telnyx refused is not the sign-in's: only `Sign in required.` signs the page out.
 - **Partly verified (2026-11-24), by hand, against Telnyx itself** (one account, one US long code on a messaging
   profile). A key save (which lists the messaging profiles and their numbers), choosing the number, and the test text
   all worked through the settings section. Before that, every send answered 403 code 10039 "Feature limited: Only
@@ -1509,10 +1766,11 @@ Settings > Speakers has a Sonos section (`SonosSettings.jsx`), above Wi-Fi speak
   exception's class name only. The loop's own `tool_call` entries hold the tools' answers, as for every tool.
 - **Packaging.** `src/sonos` is listed in `electron-builder.yml` `extraResources`; `soco` is in both
   `pyproject.toml` files and both locks.
-- **Bots and Sonos (a known residual risk).** The harness API has no authentication, and neither has the speakers'
-  own control port (UPnP on 1400): a bot with `shell` (curl) or the `browser` server can call the `/sonos` routes or
-  drive the speakers directly, at any volume, in a bot room too. Anything on the home network can already do the
-  latter. Do not describe Sonos as out of bots' reach.
+- **Bots and Sonos (a known residual risk).** The harness API now refuses the `/sonos` routes without the run's token
+  (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so a bot's `shell`
+  (curl) or the `browser` server can no longer drive the speakers through them. The speakers' own control port (UPnP
+  on 1400) has no sign-in: such a bot can still drive the speakers directly, at any volume and past the ceiling, in a
+  bot room too, as anything on the home network can. Do not describe Sonos as out of bots' reach.
 - **Partly verified (2026-11-21), by hand, on the owner's network** (Windows, three IKEA SYMFONISK speakers grouped
   under one coordinator). Reading: `SocoSpeakers.discover` (multicast, no firewall prompt seen), `favorites`
   (8 items: favorites of item class `object.container`, `musicAlbum`, `audioBook`, `audioBroadcast` and
@@ -1606,11 +1864,12 @@ Reading announcements and digests through the default speaker comes later. Desig
   exception's class name only.
 - **Packaging.** `src/speakers` is in `electron-builder.yml` `extraResources`; `pyatv==0.18.0`, `pychromecast==14.1.1`
   and `async-upnp-client==0.49.0` (bringing zeroconf) are in both `pyproject.toml` files and both locks.
-- **Bots and Wi-Fi speakers (a known residual risk).** There is no speaker tool. But the harness API has no
-  authentication, so a bot with `shell` (curl) or the `browser` server can call the `/speakers` routes: read the
-  names, switch a type on or off, change the default and start a look. It cannot read an address from them. The
-  speakers' own control ports are open to anything on the home network already. Do not describe the speakers as out
-  of bots' reach.
+- **Bots and Wi-Fi speakers (a known residual risk).** There is no speaker tool. Until the harness API took a sign-in,
+  a bot with `shell` (curl) or the `browser` server could call the `/speakers` routes: read the names, switch a type
+  on or off, change the default and start a look. The API now refuses each without the run's token (see
+  `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), and no route answers an
+  address either way. The speakers' own control ports are open to anything on the home network, such a bot's `shell`
+  included. Do not describe the speakers as out of bots' reach.
 - **Unverified.** No real device has been found: the tests use stand-ins and fakes. Whether Windows asks about the
   firewall when a type is switched on, how Bonjour on the machine shares the mDNS port, and a Linux install of the
   three libraries are unchecked. The panel has not been seen on screen: only `npm test` and the build have run it.
@@ -1812,11 +2071,14 @@ kokoro-onnx and phonemizer with their licences is planned and not built.
   shipping), `espeakng-loader` (espeak-ng bundled in its wheel, nothing installed on the host) and `dlinfo`. `src/kokoro`
   is listed in `electron-builder.yml` `extraResources`. The model is fetched by the harness at the owner's request, not
   by setup, so `pins.json` is not involved.
-- **Bots and local speech (a known residual risk).** The harness API has no authentication, so a bot with `shell` (curl)
-  or the `browser` server can start the 354 MB download, remove the model, change the voice or the provider, and call
-  `POST /speech` or the sample route, which uses the CPU for as long as the text lasts (bounded by the 4,000-character
-  narration, one synthesis at a time). It cannot make the harness fetch anything but the two pinned files, and the
-  sample route speaks only its fixed sentence. Do not describe local speech as out of bots' reach.
+- **Bots and local speech (a known residual risk).** Until the harness API took a sign-in, a bot with `shell` (curl)
+  or the `browser` server could start the 354 MB download, remove the model, change the voice or the provider, and
+  call `POST /speech` or the sample route. The API now refuses each without the run's token (see
+  `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). Anything holding the
+  token (that section's Known limits) still can, using the CPU for as long as the text lasts (bounded by the
+  4,000-character narration, one synthesis at a time); it still cannot make the harness fetch anything but the two
+  pinned files, and the sample route speaks only its fixed sentence. Do not describe local speech as out of bots'
+  reach.
 - **Known limits.**
   - A synthesis in a thread is not cancelled: after a stop, one piece (at most 400 characters) is still finished and
     thrown away, and the engine is busy until then, so a new reading or sample started at once waits for it.
@@ -2008,14 +2270,16 @@ was done on).
   and `images_sent`, and its `task` holds the `Attached:` lines (names and vault-relative paths), as it holds any task
   text; the upload code's own entries never carry a name, a path or bytes. The loop's `tool_call` and `turn` entries
   are as for any task: a bot's own read of the file with its tools is in them.
-- **Bots and uploads (a known residual risk).** The harness API has no authentication, and the vault is writable by
-  bots. So a bot with `shell` (curl) or the `browser` server can upload files, read any unsent upload (`GET /uploads/{id}`
-  once it knows an id, which is 128 random bits, or by listing `<vault>/uploads/chat/`) and delete one not yet sent.
-  `GET /sessions/{id}` answers the session's messages, which after redaction still hold a document's text and the
-  `Attached:` lines. A bot can also swap or replace an uploaded file in the vault between the upload and the send;
-  the send's checks refuse what is no longer a regular single-link WebP or document, but a different valid file passes,
-  so the bytes sent are the user's only as far as the vault is. Closing it needs authentication across the whole
-  harness API. Do not describe uploads as out of bots' reach.
+- **Bots and uploads (a known residual risk).** Until the harness API took a sign-in, a bot with `shell` (curl) or the
+  `browser` server could upload files, read an unsent upload through `GET /uploads/{id}`, delete one not yet sent, and
+  read `GET /sessions/{id}`, whose messages after redaction still hold a document's text and the `Attached:` lines. The
+  API now refuses each without the run's token (see `### Signing in to the harness API`; as the code behaves, not yet
+  seen against a real bot); `GET /uploads/{id}` also opens with a signed URL, which names that one file and lasts 6 to
+  12 hours. What still holds: the vault is writable by bots, so a bot can read every upload by listing
+  `<vault>/uploads/chat/` (by design: bots must read what the user sent), and can swap or replace an uploaded file
+  between the upload and the send; the send's checks refuse what is no longer a regular single-link WebP or document,
+  but a different valid file passes, so the bytes sent are the user's only as far as the vault is. Do not describe
+  uploads as out of bots' reach.
 - **Unverified.** The GUI (chips, paperclip, drop, paste, thumbnails, the blind-model line) has not been seen on screen.
   No task with files has been sent to a real model, and image parts have not reached a real provider: how a model
   answers a refused picture (the status codes in `IMAGES_REFUSED`) is assumed. The upload routes and `chat_files` have
@@ -2203,15 +2467,16 @@ on; the plan is beside it in `docs/superpowers/plans/`).
   and a reason code) and `settings` (enabled, the number of lines). Never the text, a joke, a speaker's name, a title or
   an address. A failed background pass logs the exception's class name only. The `speech` (`briefing: true`) and `sonos`
   (`announce`) entries are written by their own code, also counts only.
-- **Bots and spoken briefings (a known residual risk).** There is no tool for it and no catalog entry. But the harness
-  API has no authentication, so a bot with `shell` (curl) or the `browser` server can call the `/briefings` routes:
-  read the schedule, change the days, times, speakers and volume (never above the Sonos ceiling), switch it on or off,
-  delete it, or press Play now, which speaks on the house speakers. It can also make the speakers read words it chose:
-  it can add an event to the calendar (`POST /calendar/events`, see the calendar's residual risk) and then press Play
-  now, and the briefing reads that event's title aloud (cut to 120 characters, web addresses spoken as "a link"). The
-  clip listener answers
-  only the lead speaker, at an unguessable address, for one announcement. Do not describe the briefing as out of bots'
-  reach.
+- **Bots and spoken briefings (a known residual risk).** There is no tool for it and no catalog entry. Until the
+  harness API took a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/briefings` routes
+  (read the schedule, change the days, times, speakers and volume, switch it on or off, delete it, press Play now) and
+  make the speakers read words it chose, by adding a calendar event (`POST /calendar/events`) and pressing Play now.
+  The API now refuses each without the run's token (see `### Signing in to the harness API`; as the code behaves, not
+  yet seen against a real bot). Anything holding the token (that section's Known limits) still can, never above the
+  Sonos ceiling. A calendar title still reaches the speakers from anyone who invites the owner (cut to 120 characters,
+  web addresses spoken as "a link"). The clip listener answers only the lead speaker, at an unguessable address, for
+  one announcement, and the speakers' own control port is open to the home network (see `### Sonos`). Do not describe
+  the briefing as out of bots' reach.
 - **Unverified** (the spec's "To check by hand once built", plus what the build never ran for real). Nothing has played
   on a real speaker: the tests use `FakeSpeakers` and a fake clip server, so no briefing has been heard, and nothing
   here has been seen on screen (the Spoken briefing tab, the form, the tray, the warnings). To check by hand: an album or
@@ -2437,8 +2702,9 @@ design, shown live in the docked pane beside the chat (`src/gui/DesignPane.jsx`)
     are now Version N."). A working file that is gone, a link or not a file, or a copy that cannot be taken, answers
     409 "Ask the Designer to show the design again." So the two GET routes (`slots` and `export.zip`) can write: a
     numbered copy and an exchange. That departs from the rule that a change of state needs a POST with a JSON body;
-    a page on another site that knew a conversation id could start a catch-up, whose only effect is a version of
-    what is already in the working file. The pane learns of a catch-up made by the slots read at once
+    since the API's sign-in, a page on another site can start a catch-up only with a signed `export.zip` URL (a link
+    or an `<img>` on it cannot send the bearer, and it does not hold the token), and its only effect is a version of what is already in the working
+    file. The pane learns of a catch-up made by the slots read at once
     (`slotsBehind`), but of one made by the ZIP only when it next reads the conversation.
   - *The routes.* `GET /conversations/{id}/design/slots` answers `{version, texts: [{id, text}], images: [{id, name,
     alt}], tweaks: [{var, label, type, min, max, step, unit, value}]}` (texts as the helpers' worksheet shows them, a
@@ -2578,9 +2844,10 @@ design, shown live in the docked pane beside the chat (`src/gui/DesignPane.jsx`)
     ledgered, nor are the picture count and size checks and the 422 "That picture could not be read.", which run
     before the design is read (`_pictures`), nor is a PDF or PNG export (the main process writes no ledger).
   - *Known limits.*
-    - The harness API has no authentication, so a bot with `shell` or `browser` can call these routes. It can
-      already write the design file through `files`, so this adds no reach, but a version saved this way is not
-      certainly the user's.
+    - The harness API now refuses these routes without the run's token (`export.zip` also opens with a signed URL;
+      see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so a bot's
+      `shell` or `browser` can no longer call them. A bot can still write the design file through `files`, which a
+      catch-up then makes a version, so a version is still not certainly the user's.
     - After a 409 "The design has changed. Reload and try again." the pane reloads the conversation and the slots;
       the new newest version clears the pending changes, so unsaved edits are dropped.
     - A tweak declared on the same line as `:root {` (`:root { --a: 1px; }`) is no knob, and a tweak variable
@@ -3078,14 +3345,21 @@ for v0.1.0, then installed and run by hand on Windows.
   (`setup.html`, state read by `src/gui/setup-view.js`), first-launch setup, its own harness and the update check, in
   the order of `managed.cjs` (wired in `managed-app.cjs`; real side effects in `managed-host.cjs`). Developer mode
   (`app.isPackaged` false and `ZEN_MANAGED` unset) is unchanged: no setup screen, no harness spawn, no update check;
-  `scripts/dev.sh`, `npm start`, `uv run pytest` and `npm test` work as before.
+  `uv run pytest` and `npm test` work as before, and `scripts/dev.sh` is updated for the sign-in (unverified: it has
+  never run, see Unverified under `### Signing in to the harness API`), but a bare `npm start` now shows only a page
+  asking for the dev scripts, since the app needs the harness's sign-in token (see `### Signing in to the harness API`).
 - **Where things are.** `<resources>` holds `bin/` (uv, uvx from `scripts/fetch-uv.mjs`) and `harness/` (the Python
   packages from `src/`, `bot-prompts/`, `skills/`, `design-systems/`, `mcp.json`, and `packaging/harness/`'s
   `pyproject.toml` and `uv.lock`). `<userData>/runtime` (`runtime-paths.cjs`; `~/.config/OpenZenBot` on Linux,
   `%APPDATA%\OpenZenBot` on Windows) holds Python, the venv, uv's cache and tools, Node.js, `downloads/` and the stamp
   `setup.json`; `<userData>/.env` is the installed app's `.env` (`ZEN_ENV_FILE`, read by `src/harness/main.py`
   `env_file` and by `env-file.cjs`); `<userData>/logs` has the logs. The harness runs on port 8765 with
-  `ZEN_USER_CONTENT=1`, and a harness already answering `/health` there is adopted, never stopped.
+  `ZEN_USER_CONTENT=1`. The app makes one sign-in token per run and hands it to its harness on stdin; it adopts only
+  its own live child. A leftover answering on the port is waited out for up to 60 s, then stopped and replaced only
+  when `<userData>/harness.json` records a pid still alive with its recorded start time, for this app's port (the app
+  does not tie that pid to what answers on the port); any other harness there is never stopped, and
+  the setup page says another OpenZenBot is running (see `### Signing in to the harness API`). `curl` against the
+  installed app's harness gets 401: nothing prints its token.
 - **Setup** (`setup.cjs`): checks free space, `uv python install --no-bin --no-registry` 3.12 (nothing in
   `~/.local/bin` or the Windows registry), `uv sync --frozen --no-dev` against the packaged
   lock, then Node.js only when no node 24 or newer is there (the one an earlier setup installed, else one on PATH), then writes the stamp. It refuses to start with less than about 5 GB free

@@ -9,7 +9,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import { ArrowDownload20Regular, Copy20Regular, Dismiss24Regular, DocumentPdf24Regular, DocumentText24Regular, Eye20Regular, Flowchart24Regular, Image24Regular, Open20Regular, Video24Regular } from '@fluentui/react-icons';
 import { CARD_WIDTH, VIEWER_WIDTH, failureFor, previewFrameUrl, previewUrl, saveUrl, settleFailure, sized, viewerFrameUrl } from './media.js';
 import { loadPdf, renderPage, usingPdf } from './pdf.js';
-import { createApi, harnessUrl } from './api';
+import { createApi, harnessUrl, harnessToken } from './api';
 
 // Until the harness's list (GET /settings media_trusted_hosts) arrives; equal to media.py DEFAULT_TRUSTED (tests/test_media.py).
 const DEFAULT_TRUSTED = ['images.pexels.com', 'videos.pexels.com', 'images.metmuseum.org', 'upload.wikimedia.org', 'www.artic.edu',
@@ -28,7 +28,7 @@ export function MediaProvider({ base, trusted, notify, scope, children }) {
     const wanted = urls.filter(Boolean);
     if (!wanted.length) return;
     try {
-      const tokens = await createApi({ baseUrl: base }).mediaConsent(wanted);
+      const tokens = await createApi({ baseUrl: base, token: harnessToken() }).mediaConsent(wanted);
       setUnlocked(prev => {
         const next = new Map(prev);
         wanted.forEach(u => { if (tokens[u]) next.set(u, tokens[u]); });
@@ -42,6 +42,8 @@ export function MediaProvider({ base, trusted, notify, scope, children }) {
 
 const FALLBACK = { base: harnessUrl(), trusted: DEFAULT_TRUSTED, unlocked: new Map(), unlock: () => {}, notify: () => {} };
 const useMedia = () => useContext(MediaContext) || FALLBACK;
+// A fetch of a full harness URL that carries the page's bearer (api.fetchUrl), for the pictures and PDFs the page reads itself.
+const harnessFetch = base => createApi({ baseUrl: base, token: harnessToken() }).fetchUrl;
 
 // `width` asks the harness for a picture's copy (a card, the viewer); Save… always fetches the original (saveUrl).
 const srcOf = (url, item, ctx, width = 0) => (!url ? null : item.local ? sized(url, width) : previewUrl(url, ctx, width));
@@ -53,7 +55,7 @@ async function saveItem(item, ctx) {
   let token = '';
   if (!item.local) {  // Save… is the user's click: ask for this URL's consent token unless a click already got it
     token = ctx.unlocked.get(item.src) || '';
-    if (!token) try { token = (await createApi({ baseUrl: ctx.base }).mediaConsent([item.src]))[item.src] || ''; } catch { /* a trusted host still saves without one */ }
+    if (!token) try { token = (await createApi({ baseUrl: ctx.base, token: harnessToken() }).mediaConsent([item.src]))[item.src] || ''; } catch { /* a trusted host still saves without one */ }
   }
   const url = saveUrl(item, ctx.base, token);
   const bridge = typeof window !== 'undefined' ? window.openzenbot?.saveMedia : null;
@@ -65,7 +67,7 @@ async function saveItem(item, ctx) {
   }
   // no desktop bridge (the GUI in a plain browser): an ordinary download
   try {
-    const res = await fetch(url);
+    const res = await harnessFetch(ctx.base)(url);
     if (!res.ok) throw new Error(`The file could not be fetched (${res.status}).`);
     const href = URL.createObjectURL(await res.blob());
     const a = Object.assign(document.createElement('a'), { href, download: item.name });
@@ -94,14 +96,15 @@ function Locked({ kind, item, label, onLoad }) {
 // A picture that did not load: why, for the words shown. The browser does not say, so a failed picture's address is
 // asked once more for its status (a refusal is a few bytes); a 413 is one too large to preview.
 function useFailure(src, kind) {
+  const { base } = useMedia();
   const [failure, setFailure] = useState(null);  // null, or { src, status } once that picture failed
   useEffect(() => setFailure(null), [src]);
   const onError = useCallback(() => {
     const probed = src;
     setFailure({ src: probed, status: 0 });
     if (kind !== 'image' || !probed) return;
-    fetch(probed).then(r => { setFailure(f => settleFailure(f, probed, r.status)); r.body?.cancel?.().catch(() => {}); }, () => {});
-  }, [src, kind]);
+    harnessFetch(base)(probed).then(r => { setFailure(f => settleFailure(f, probed, r.status)); r.body?.cancel?.().catch(() => {}); }, () => {});
+  }, [src, kind, base]);
   return [failureFor(failure, src, kind), onError];
 }
 
@@ -127,13 +130,14 @@ function VisualCard({ item, onView }) {
 }
 
 function PdfThumb({ url, onPages }) {
+  const { base } = useMedia();
   const canvas = useRef(null);
   const [state, setState] = useState('loading');
   useEffect(() => {
     let alive = true;
     setState('loading');
     // the drawn page stays on the canvas; the document (and its worker) goes once it is drawn
-    usingPdf(() => loadPdf(url), async d => {
+    usingPdf(() => loadPdf(url, harnessFetch(base)), async d => {
       onPages(d.numPages);
       await renderPage(d, 1, canvas.current, 120);
       if (alive) setState('ready');
@@ -168,11 +172,12 @@ function DocCard({ item, onView }) {
 }
 
 function PdfPages({ url }) {
+  const { base } = useMedia();
   const box = useRef(null);
   const [state, setState] = useState({ pages: 0, error: '' });
   useEffect(() => {
     let alive = true;
-    usingPdf(() => loadPdf(url), async d => {
+    usingPdf(() => loadPdf(url, harnessFetch(base)), async d => {
       const count = Math.min(d.numPages, MAX_VIEWER_PAGES);
       setState({ pages: count, error: '' });
       const width = Math.max(240, Math.min(900, (box.current?.clientWidth || 800) - 8));
@@ -192,7 +197,7 @@ function useOpenToken(src, wanted, base) {
     setToken({ src: null, value: '' });  // a token is spent once used: each opening asks afresh
     if (!wanted || !src) return undefined;
     let alive = true;
-    createApi({ baseUrl: base }).openToken(src).then(value => { if (alive) setToken({ src, value }); }, () => {});
+    createApi({ baseUrl: base, token: harnessToken() }).openToken(src).then(value => { if (alive) setToken({ src, value }); }, () => {});
     return () => { alive = false; };
   }, [src, wanted, base]);
   return token.src === src ? token.value : '';

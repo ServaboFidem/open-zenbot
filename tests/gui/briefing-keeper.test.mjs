@@ -12,7 +12,7 @@ function rig({ platform = 'win32', st = status([{ days: [0, 2], time: '06:45' }]
   const calls = [], xmls = [], removed = [], blocker = { started: 0, stopped: [], id: 0 };
   const box = { st, now: Date.parse('2026-11-24T01:00:00'), login: false, loginArgs: null };
   const keeper = createBriefingKeeper({
-    platform, managed,
+    platform, managed, headers: () => ({}),
     fetchStatus: async () => { if (box.fail) throw new Error('down'); return box.st; },
     runSchtasks: async args => {
       calls.push(args);
@@ -194,7 +194,7 @@ test('the timer callback never leaves an unhandled rejection', async () => {
   process.on('unhandledRejection', onRej);
   let stopCalls = 0;
   const k = createBriefingKeeper({
-    platform: 'win32', managed: true,
+    platform: 'win32', managed: true, headers: () => ({}),
     fetchStatus: async () => { if (fail) throw new Error('down'); return status([{ days: [1], time: '06:45' }], { next_run: new Date(5 * MIN).toISOString() }); },
     runSchtasks: async () => {}, writeTaskXml: async () => ({ path: 'x', remove() {} }),
     powerSaveBlocker: { start: () => 1, stop: () => { stopCalls += 1; throw new Error('stop failed'); } },
@@ -208,4 +208,61 @@ test('the timer callback never leaves an unhandled rejection', async () => {
   process.off('unhandledRejection', onRej);
   assert.ok(stopCalls >= 1, 'the release was attempted');
   assert.deepEqual(rejections, []);
+});
+
+test('the status read carries the bearer headers it was given', async () => {
+  const seen = [];
+  const keeper = createBriefingKeeper({
+    platform: 'win32', managed: true, headers: () => ({ Authorization: 'Bearer t' }),
+    fetchStatus: async h => { seen.push(h); return { briefings: [] }; },
+    runSchtasks: async () => {}, writeTaskXml: async () => ({ path: 'x', remove() {} }),
+    powerSaveBlocker: { start: () => 1, stop() {} }, setLoginItem() {}, getLoginItem: () => false,
+    now: () => Date.now(), setTimer: () => 0,
+  });
+  await keeper.sync();
+  assert.deepEqual(seen[0], { Authorization: 'Bearer t' });
+});
+
+test('with the gate shut (no established harness, or ours exited) the keeper reads nothing, and a hold lapses at its deadline', async () => {
+  const seen = [];
+  let open = false;
+  let t = Date.parse('2026-11-24T06:40:00');
+  const blocker = { started: 0, stopped: 0 };
+  let cb = null;
+  const keeper = createBriefingKeeper({
+    platform: 'win32', managed: true,
+    headers: () => (open ? { Authorization: 'Bearer t' } : null),
+    fetchStatus: async h => { seen.push(h); return status([{ days: [0], time: '06:45' }], { next_run: '2026-11-24T06:45:00' }); },
+    runSchtasks: async () => {}, writeTaskXml: async () => ({ path: 'x', remove() {} }),
+    powerSaveBlocker: { start: () => { blocker.started += 1; return 1; }, stop: () => { blocker.stopped += 1; } },
+    setLoginItem() {}, getLoginItem: () => false, now: () => t, setTimer: fn => { cb = fn; return 1; },
+  });
+  keeper.start();  // the first tick runs at once, before any child of ours is established
+  await keeper.tick(); await keeper.sync();
+  assert.deepEqual(seen, []);
+  open = true;
+  await keeper.tick();
+  assert.ok(seen.length >= 1 && seen.every(h => h.Authorization === 'Bearer t'));
+  assert.equal(blocker.started, 1);
+  open = false;  // our child exited
+  seen.length = 0;
+  t += 60 * MIN;
+  await keeper.tick();
+  assert.deepEqual(seen, []);
+  assert.equal(blocker.stopped, 1);
+  keeper.stop();
+  assert.ok(cb);
+});
+
+test('a keeper given no gate fails closed', async () => {
+  const seen = [];
+  const keeper = createBriefingKeeper({
+    platform: 'win32', managed: true,
+    fetchStatus: async h => { seen.push(h); return { briefings: [] }; },
+    runSchtasks: async () => {}, writeTaskXml: async () => ({ path: 'x', remove() {} }),
+    powerSaveBlocker: { start: () => 1, stop() {} }, setLoginItem() {}, getLoginItem: () => false,
+    now: () => Date.now(), setTimer: () => 0,
+  });
+  await keeper.tick(); await keeper.sync();
+  assert.deepEqual(seen, []);
 });

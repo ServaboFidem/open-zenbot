@@ -57,6 +57,8 @@ from src.memory.recall import MemoryRecall, RecallConfig
 from src.memory.warmup import Warmup
 import os
 
+from src.harness import auth as api_auth  # the module, so a test can swap new_token
+
 import src.decider.adapters.decision_model  # noqa: F401 - registers the built-in scorer kind
 import src.decider.adapters.letter_model  # noqa: F401 - registers the local scorer kind
 import src.decider.adapters.systemone  # noqa: F401 - registers the typed local scorer kind
@@ -266,11 +268,16 @@ class Harness:
     uploads_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     part_turns: dict[str, PartTurn] = field(default_factory=dict)  # session id -> a helper's turn on a design: its worksheet and changes
     summary_context: SummaryContext | None = None  # the summary model's window; made once, kept across a rebind
+    auth: api_auth.ApiAuth | None = field(default=None, repr=False)  # the API's token and URL signatures; made once, kept across a rebind
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
     def __post_init__(self) -> None:
         c = self.config
+        if self.auth is None:
+            token = c.api_token or api_auth.new_token()
+            exclusion.register_secret_value(token)  # before anything can log it
+            self.auth = api_auth.ApiAuth(token)
         self.provider = self.provider or UnboundProvider()
         if self.provider_store is None:
             self.provider_store = ProviderStore(c.vault_root).load()
@@ -2060,6 +2067,8 @@ def create_app(h: Harness) -> FastAPI:
     attachment_thumbs = thumbnails.ThumbCache()  # copies of attached pictures, by (path, mtime, size, width)
     for router in app_routers:
         app.include_router(router)
+    # added first so CORS (added next) wraps it: a 401 and a preflight still carry the CORS headers
+    app.add_middleware(api_auth.AuthMiddleware, auth=lambda: h.auth)
     app.add_middleware(CORSMiddleware, allow_origins=list(h.config.gui_origins), allow_methods=["*"], allow_headers=["*"])
     # a page that rebinds DNS to 127.0.0.1 is same-origin to the browser, so CORS never applies; the Host header still names the attacker
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[h.config.host, "127.0.0.1", "localhost"])
@@ -2574,7 +2583,9 @@ def create_app(h: Harness) -> FastAPI:
     app.state.harness = h
 
     @app.get("/health")
-    async def health() -> dict[str, Any]:
+    async def health(request: Request) -> dict[str, Any]:
+        if not h.auth.bearer_ok(request.headers.get("authorization")):
+            return {"ok": True}  # a probe without the token learns only that something answers
         return {
             "ok": True, "provider": h.provider.kind, "scorer": h.scorer.kind if h.scorer else None,
             "selector": h.loop.selector.kind, "supervisor": h.supervisor.kind if h.supervisor else None,

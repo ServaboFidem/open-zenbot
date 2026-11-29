@@ -1,0 +1,55 @@
+[
+  {
+    "token": "vector-token-not-real-0123456789abcdefghij",
+    "path": "/uploads/0123456789abcdef0123456789abcdef",
+    "query": {},
+    "now": 1800000000,
+    "exp": "1800036000",
+    "sig": "09wrgRZso5GTYLnSd-gQEHPNFNb64k6kJGjzWM-cchs"
+  },
+  {
+    "token": "vector-token-not-real-0123456789abcdefghij",
+    "path": "/uploads/my file+1.webp",
+    "query": {},
+    "now": 1800000000,
+    "exp": "1800036000",
+    "sig": "t2qAatYRMWLQui7tsFYayXis6RndpJZu9Wwr2QIMPPY"
+  },
+  {
+    "token": "vector-token-not-real-0123456789abcdefghij",
+    "path": "/uploads/50%-off#1?.png",
+    "query": {},
+    "now": 1800000000,
+    "exp": "1800036000",
+    "sig": "wzJgcEfEGHd53Aqf66PPNJfhHeqZKa2mNm3Te_hStvw"
+  },
+  {
+    "token": "vector-token-not-real-0123456789abcdefghij",
+    "path": "/uploads/café-日本.png",
+    "query": {},
+    "now": 1800000000,
+    "exp": "1800036000",
+    "sig": "u_04n0wEzfJ2on4e5sU8RhTbQv9F6sm4zZ1BEcyK42A"
+  },
+  {
+    "token": "vector-token-not-real-0123456789abcdefghij",
+    "path": "/media",
+    "query": {
+      "url": "https://upload.example.org/a.png?x=1&y=2%203",
+      "ok": "k1"
+    },
+    "now": 1800000000,
+    "exp": "1800036000",
+    "sig": "3Lglr9CjIMbJDgndjWXOk_XC45b0v1GfZJZIe6lN5pA"
+  },
+  {
+    "token": "vector-token-not-real-0123456789abcdefghij",
+    "path": "/media",
+    "query": {
+      "url": "https://example.org/b.jpg"
+    },
+    "now": 1800000000,
+    "exp": "1800036000",
+    "sig": "eo8UqifKDw5id-cTZAE2hNFpmtgkzzHGzOysyPVEsmU"
+  }
+]

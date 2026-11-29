@@ -57,7 +57,7 @@ import { arrivalText, scheduleLabel, weeklyArrival } from './music/helpers.js';
 import { choiceKey, defaultModelLabel, enabledByKind, modelName, modelLabel, parseChoice } from './models.js';
 import { POLL_MS as SPEECH_POLL_MS, shouldPoll, withLocal } from './speech-settings.js';
 import { createPlayer, createReader, readSpeakOn, toSpeak, writeSpeakOn } from './speech.js';
-import { createApi, HarnessError, harnessUrl } from './api';
+import { createApi, HarnessError, harnessUrl, harnessToken } from './api';
 import { startTelemetry } from './telemetry';
 import { recallAdapter } from './knowledge-adapter';
 import { latestWins, emptyReplyNote, rememberPayload, showOnboarding, showNewTopicsOffer, extractionNote, extractionEstimate, rebuildSummary, pollExtraction, scanSummary, warming, bootProgress, activityFeed, directSessions, sortRooms, afterRoomDeleted, conversationTitle, recentConversationMeta, designMeta, ONBOARDING_DISMISSED, NEW_TOPICS_DISMISSED, ASSISTANT_ID, WAIT_FOR_SWITCH, waitsForSwitch } from './actions';
@@ -67,7 +67,11 @@ import zenbotLogo from '../assets/zenbot-logo.png';
 // The renderer talks to the harness; nothing here simulates a bot. What
 // stays local: bot colours and the workspace activity strip. The provider key passes through Settings to
 // the harness once and is never written anywhere in this app.
-const api = createApi();
+// A 401 means this page's token is not the harness's (it was restarted): the api sends nothing more, and the
+// component shows SIGNED_OUT in place of the offline banner until the page is loaded again.
+let signedOutNow = false; let signedOutListener = null;
+const api = createApi({ token: harnessToken(), onSignedOut: () => { signedOutNow = true; signedOutListener?.(); } });
+const SIGNED_OUT = typeof window !== 'undefined' && window.openzenbot ? 'ZenBot was restarted. Close this window and open it again.' : 'Open the sign-in link the harness printed in its terminal in this tab, then reload the page.';
 const knowledge = recallAdapter(api);
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const STORAGE = 'openzenbot-workspace-v1';
@@ -144,6 +148,8 @@ function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [storageError, setStorageError] = useState(!storageAvailable);
   const [harness, setHarness] = useState({ status: 'connecting', settings: null, health: null });
+  const [signedOut, setSignedOut] = useState(signedOutNow);
+  useEffect(() => { signedOutListener = () => setSignedOut(true); if (signedOutNow) setSignedOut(true); return () => { signedOutListener = null; }; }, []);
   const [bots, setBots] = useState([]);
   const [skills, setSkills] = useState([]);
   const [approvals, setApprovals] = useState([]);
@@ -1045,7 +1051,8 @@ function App() {
         {arrival && page !== 'Music' && <div className="storage-warning od-row" role="status"><span className="od-fill">{arrivalText(arrival.count)}.</span><Button appearance="outline" onClick={() => navigate('Music')}>Open digest</Button><Button appearance="subtle" onClick={markArrivalRead}>Mark as read</Button></div>}
         <UpdateNotice/>
         {storageError && <div className="storage-warning" role="status">Local storage is unavailable. Activity will last for this session only.</div>}
-        {harness.status === 'offline' && <div className="storage-warning" role="status">The harness at {api.baseUrl} is not answering. Start it with <code>uv run python -m src.harness.main</code>; this page retries every few seconds.</div>}
+        {signedOut && <div className="storage-warning" role="alert">{SIGNED_OUT}</div>}
+        {!signedOut && harness.status === 'offline' && <div className="storage-warning" role="status">The harness at {api.baseUrl} is not answering. Start it with <code>uv run python -m src.harness.main</code>; this page retries every few seconds.</div>}
         {online && !bound && page !== 'Settings' && <div className="storage-warning" role="status">No provider is bound. <button className="text-link" onClick={() => { navigate('Settings'); openProviders(); }}>Add a provider key and choose models in Settings</button> before sending tasks.</div>}
         <main className={page === 'Conversation' ? 'conversation-main' : 'content'} id="main-content"><MediaProvider base={api.baseUrl} trusted={harness.settings?.media_trusted_hosts} notify={setNotice} scope={mode === 'room' ? `room:${roomId}:${room?.conversation_id || ''}` : `bot:${bot?.id || ''}:${conv?.current || ''}`}>
           <div hidden={page !== 'Knowledge'}><KnowledgePanel adapter={knowledge} botId={bot?.id || ''} bots={bots} refreshKey={memoryKey + (page === 'Knowledge' ? 1000 : 0)}/></div>

@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createRequire } from 'node:module';
 
-const { createRun, createExtract, killTreeWith, findNodeWith, nodeMajor, fileSha256, readStamp, isFile } =
+const { processStartTime, harnessRecord, createRun, createExtract, killTreeWith, findNodeWith, nodeMajor, fileSha256, readStamp, isFile } =
   createRequire(import.meta.url)('../../src/electron/managed-host.cjs');
 
 function fakeChild(pid = 4242) {
@@ -121,4 +121,56 @@ test('isFile is true only for an existing file, following a link, and never thro
   assert.equal(isFile(fs, 'python'), true);
   assert.equal(isFile(fs, 'venv'), false);
   assert.equal(isFile(fs, 'dangling'), false);
+});
+
+test('processStartTime on Linux reads field 22 after the last ")" of /proc/<pid>/stat', async () => {
+  const stat = '123 (a (b) c) S 1 123 123 0 -1 4194560 1 0 0 0 1 2 0 0 20 0 1 0 987654 1000 100 18446744073709551615';
+  const seen = [];
+  const f = processStartTime({ platform: 'linux', readFile: async p => { seen.push(p); return stat; } });
+  assert.equal(await f(123), '987654');
+  assert.deepEqual(seen, ['/proc/123/stat']);
+});
+
+test('processStartTime is null for a gone process and any error, and a bad pid never reaches a read', async () => {
+  const f = processStartTime({ platform: 'linux', readFile: async () => { throw new Error('ENOENT'); } });
+  assert.equal(await f(5), null);
+  let touched = false;
+  const g = processStartTime({ platform: 'linux', readFile: async () => { touched = true; return ''; } });
+  for (const bad of [0, -1, 1.5, '12; rm', NaN, undefined]) assert.equal(await g(bad), null);
+  assert.equal(touched, false);
+});
+
+test('processStartTime on Windows runs PowerShell with no shell and an argument array', async () => {
+  const calls = [];
+  const execFile = (cmd, args, opts, cb) => { calls.push([cmd, args, opts]); cb(null, '2026-11-29T10:00:00.0000000Z\r\n'); };
+  const f = processStartTime({ platform: 'win32', execFile, env: { SystemRoot: 'C:\\Windows' } });
+  assert.equal(await f(4321), '2026-11-29T10:00:00.0000000Z');
+  const [cmd, args, opts] = calls[0];
+  assert.match(cmd, /powershell\.exe$/i);
+  assert.deepEqual(args, ['-NoProfile', '-Command', "(Get-Process -Id 4321).StartTime.ToUniversalTime().ToString('o')"]);
+  assert.ok(opts.timeout > 0 && !opts.shell);
+  const bad = processStartTime({ platform: 'win32', execFile: (c, a, o, cb) => cb(new Error('no process')) });
+  assert.equal(await bad(4321), null);
+});
+
+test('the harness record is written tmp-then-rename, and an unreadable or odd file is none', () => {
+  const files = new Map();
+  const ops = [];
+  const fs = {
+    mkdirSync: () => {}, writeFileSync: (f, d) => { ops.push(['write', f]); files.set(f, d); },
+    renameSync: (a, b) => { ops.push(['rename', a, b]); files.set(b, files.get(a)); files.delete(a); },
+    readFileSync: f => { if (!files.has(f)) throw new Error('ENOENT'); return files.get(f); },
+    rmSync: f => { files.delete(f); },
+  };
+  const rec = harnessRecord(fs, '/ud/harness.json');
+  assert.equal(rec.read(), null);
+  rec.write({ pid: 7, started: 'S', port: 8765 });
+  assert.deepEqual(ops, [['write', '/ud/harness.json.tmp'], ['rename', '/ud/harness.json.tmp', '/ud/harness.json']]);
+  assert.deepEqual(rec.read(), { pid: 7, started: 'S', port: 8765 });
+  files.set('/ud/harness.json', '{not json');
+  assert.equal(rec.read(), null);
+  files.set('/ud/harness.json', JSON.stringify({ pid: '7', started: 'S', port: 8765 }));
+  assert.equal(rec.read(), null);
+  rec.remove();
+  assert.equal(files.has('/ud/harness.json'), false);
 });

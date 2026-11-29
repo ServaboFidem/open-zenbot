@@ -3,10 +3,14 @@ bot under bot-prompts/ and every skill under the skills directory."""
 
 from __future__ import annotations
 
+import copy
+import logging
 import os
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TextIO
 
 from dotenv import dotenv_values
 
@@ -17,6 +21,7 @@ from src.providers.store import ProviderStoreError
 from src.skills.catalog import Catalog
 from src.skills.loader import load_dir
 
+from . import auth as api_auth
 from .api import Harness, create_app
 from .bot import Bot
 from .bot_prompts import load_dir as load_bot_prompts
@@ -114,8 +119,96 @@ def skill_config(config: HarnessConfig):
     return SkillConfig(config.max_skill_bytes, config.max_skills_per_bot)
 
 
-def main() -> int:
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def read_token(stream: TextIO, limit: int = 200) -> str:
+    """One line from the stream, stripped. The refusal never echoes the line: it may be a secret."""
+    try:
+        token = stream.readline().lstrip("\ufeff").strip()  # some Windows pipes start with a BOM
+    except (AttributeError, ValueError, OSError):  # no stdin, a closed one, or bytes that are not text
+        raise SystemExit("--token-stdin: standard input could not be read as text.") from None
+    if not token:
+        raise SystemExit("--token-stdin: no token on standard input.")
+    if len(token) > limit or not TOKEN_RE.fullmatch(token):
+        raise SystemExit(f"--token-stdin: the token must be at most {limit} URL-safe characters (A-Z a-z 0-9 _ -).")
+    return token
+
+
+def choose_token(argv: list[str], stdin: TextIO) -> tuple[str, bool]:
+    """(token, made_here): the one handed over on stdin, else a fresh one."""
+    if "--token-stdin" in argv:
+        return read_token(stdin), False
+    return api_auth.new_token(), True
+
+
+GUI_ADDRESS = "http://127.0.0.1:8080"  # where `npm run serve` shows the workspace
+
+
+def sign_in_line(token: str) -> str:
+    return f"Developer sign-in: {GUI_ADDRESS}/#token={token}"
+
+
+class QueryFreeAccess(logging.Filter):
+    """Keeps a request's query (a signature) out of uvicorn's access log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        return True
+
+
+def log_config() -> dict:
+    """uvicorn's own logging config with the access logger's filter added (one added after start is dropped)."""
+    from uvicorn.config import LOGGING_CONFIG
+
+    cfg = copy.deepcopy(LOGGING_CONFIG)
+    cfg.setdefault("filters", {})["query_free"] = {"()": QueryFreeAccess}
+    cfg["loggers"]["uvicorn.access"]["filters"] = ["query_free"]
+    return cfg
+
+
+READY_PREFIX = "openzenbot-ready "
+
+
+def ready_line(token: str, port: int) -> str:
+    """Printed on stdout once the server is listening: the app that started this harness sends its token only after
+    it has read this line from the child it spawned (a stray holding the port would have made our bind fail). The
+    proof needs the token, so nothing this harness starts (an MCP server writing to the inherited stderr, a probe) can
+    print it; it reveals nothing of the token."""
+    return READY_PREFIX + api_auth.ready_proof(token, port)
+
+
+def make_server(config, on_started):
+    """A uvicorn server that calls on_started once its socket is bound (startup ran to the end): uvicorn runs the
+    lifespan first and binds after it, and exits when the bind fails."""
     import uvicorn
+
+    class ReadyServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                on_started()
+
+    return ReadyServer(config)
+
+
+def serve(app, host: str, port: int, on_started) -> None:
+    """uvicorn.run, with on_started called once the server is listening."""
+    import uvicorn
+
+    server = make_server(uvicorn.Config(app, host=host, port=port, log_level="info", log_config=log_config()), on_started)
+    try:
+        server.run()
+    except KeyboardInterrupt:  # uvicorn re-raises a captured Ctrl+C after shutting down; uvicorn.run swallows it too
+        pass
+    if not server.started:
+        raise SystemExit(3)  # uvicorn.run's own exit code for a server that did not start
+
+
+def main(argv: list[str] | None = None) -> int:
+    token, made_here = choose_token(sys.argv[1:] if argv is None else argv, sys.stdin)
 
     from .telemetry import DSN_ENV, init_tracing
 
@@ -139,15 +232,18 @@ def main() -> int:
         print(f"sentry tracing on ({DSN_ENV if eff['sentry']['source'] == '.env' else settings_dir(vault_root).name + '/tracing.json'})", file=sys.stderr)
     if llm_tracing.init_langfuse(tracing_settings.langfuse_env(eff["langfuse"])):
         print(f"langfuse tracing on ({eff['langfuse']['base_url'] or 'cloud'}, from {eff['langfuse']['source']})", file=sys.stderr)
-    h = build_harness()
+    h = build_harness(HarnessConfig(api_token=token))
     if not h.bots:
         print(f"no bots: add a file under {h.config.bot_prompts_dir}/ (name, role in frontmatter; instructions in the body) or create one in the app", file=sys.stderr)
     if not h.bound:
         print("no usable key in the environment or on a saved provider: the harness is unbound until Settings binds a provider (or set OPENROUTER_API_KEY / ZEN_KEY_REF)", file=sys.stderr)
     print(f"zen-agents harness on http://{h.config.host}:{h.config.port}  provider={h.provider.kind}  scorer={h.scorer.kind if h.scorer else None}  "
           f"bots={len(h.bots)}  skills={len(h.catalog.skills())}  ledger={h.ledger.file}")
+    if made_here:
+        print(sign_in_line(token), file=sys.stderr)
     try:
-        uvicorn.run(create_app(h), host=h.config.host, port=h.config.port, log_level="info")
+        port = h.config.port
+        serve(create_app(h), h.config.host, port, lambda: print(ready_line(token, port), flush=True))
     finally:
         llm_tracing.shutdown()  # send what is buffered
     return 0

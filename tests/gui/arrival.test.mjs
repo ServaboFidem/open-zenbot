@@ -10,6 +10,7 @@ const weekly = (id, { n = 4, read_at = null, created_at = '2026-11-13T09:00:00Z'
 function setup({ status = { unread: 1, notify: true }, digest, stored = null } = {}) {
   const state = { status, digest, fail: false, shown: [], stored, gets: [] };
   const make = () => createArrival({
+    headers: () => ({}),
     get: async path => { state.gets.push(path); if (state.fail) throw new Error('down'); return path.startsWith('/music/status') ? state.status : [state.digest]; },
     show: n => state.shown.push(n),
     load: () => state.stored,
@@ -85,4 +86,34 @@ test('one album reads as one', async () => {
   await arrival.poll();
   assert.equal(state.shown[0].body, "This week's album is in");
   assert.equal(arrivalText(3), "This week's 3 albums are in");
+});
+
+test('every read carries the bearer headers it was given', async () => {
+  const seen = [];
+  const a = createArrival({ headers: () => ({ Authorization: 'Bearer t' }), get: async (p, h) => { seen.push(h); return p.startsWith('/music/status') ? { unread: 1, notify: true } : [weekly('d9')]; }, show() {}, load: () => null, save() {}, now: () => NOW });
+  await a.poll();
+  assert.ok(seen.length >= 2);
+  for (const h of seen) assert.deepEqual(h, { Authorization: 'Bearer t' });
+});
+
+test('with the gate shut (no established harness) nothing is read at all', async () => {
+  const gets = [];
+  const a = createArrival({ headers: () => null, get: async p => { gets.push(p); return { unread: 1, notify: true }; }, show() {}, load: () => null, save() {}, now: () => NOW });
+  await a.poll();
+  assert.deepEqual(gets, []);
+  const b = createArrival({ get: async p => { gets.push(p); return {}; }, show() {} });  // no gate given: fail closed
+  await b.poll();
+  assert.deepEqual(gets, []);
+});
+
+test('a gate that shuts between the two reads stops the second', async () => {
+  const seen = [];
+  let open = true;
+  const a = createArrival({
+    headers: () => (open ? { Authorization: 'Bearer t' } : null),
+    get: async (p, h) => { seen.push([p, h]); open = false; return { unread: 1, notify: true }; },
+    show() {}, load: () => null, save() {}, now: () => NOW,
+  });
+  await a.poll();
+  assert.deepEqual(seen.map(x => x[0]), ['/music/status']);
 });

@@ -14,6 +14,7 @@ const { createUpdateChecker } = require('./update-check.cjs');
 const { runtimePaths } = require('./runtime-paths.cjs');
 const { openTray, closeToTray, allClosed, startsHidden } = require('./tray.cjs');
 const { createBriefingKeeper } = require('./briefing-keeper.cjs');
+const { makeToken, devToken, createGate } = require('./harness-auth.cjs');
 
 // The installed app (or ZEN_MANAGED=1 from the repo) sets itself up, runs its own harness and checks for updates
 // (managed-app.cjs); a developer run does none of that. Its bundled uv and harness are in <resources>: from the repo
@@ -46,6 +47,17 @@ const managedPort = managed ? (require('./harness-process.cjs').ownPort(process.
 if (managed) process.env.ZEN_HARNESS_URL = `http://127.0.0.1:${managedPort}`;
 
 // The harness this app talks to: frame navigation, arrival polling and Save… all name the same base.
+// The harness's sign-in token, for this whole run: the installed app makes it here and hands it to every harness it
+// starts; developer mode takes the one scripts/dev.* wrote to stdin (devToken, in whenReady). Only the page's own
+// index.html may ask for it (harness:token); it is never in an environment, a command line, a URL or a log.
+let harnessToken = managed ? makeToken() : '';
+// Every call this process makes to the harness asks this one gate first (the bearer, a signed URL): in the installed
+// app it is open only while our own harness child is established, from when it said on its stdout that it is listening
+// and answered our token until it exits or is being stopped (harness-process.cjs opens and closes it), so nothing that
+// happens to hold the port meanwhile (a leftover, a stray) is sent the token; in developer mode it opens once the token
+// the dev script gave this run is read, since that script started the harness with it.
+const gate = createGate(() => harnessToken);
+const NO_TOKEN = "Start ZenBot with scripts/dev.sh or scripts/dev.ps1: the app needs the harness's sign-in token.";
 const harnessBase = () => (process.env.ZEN_HARNESS_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
 
 // ZEN_GLITCHTIP_DSN set: errors and crashes from the shell, errors and traces from the renderer, go to GlitchTip.
@@ -54,7 +66,14 @@ const glitchtipDsn = (process.env.ZEN_GLITCHTIP_DSN || '').trim();
 if (glitchtipDsn) {
   const Sentry = require('@sentry/electron/main');
   // errors and crashes only: the main process's own requests are the app's files; the renderer traces
-  Sentry.init({ dsn: glitchtipDsn, sendDefaultPii: false, dataCollection: { userInfo: false }, ipcMode: Sentry.IPCMode.Classic });
+  const { scrubEvent, scrubBreadcrumb } = require('./telemetry-scrub.cjs');
+  Sentry.init({
+    dsn: glitchtipDsn, sendDefaultPii: false, dataCollection: { userInfo: false }, ipcMode: Sentry.IPCMode.Classic,
+    // the main process's own calls carry the bearer and sign URLs: no exp, sig, open, ok, bearer or #token= leaves
+    beforeSend: scrubEvent,
+    beforeSendTransaction: scrubEvent,
+    beforeBreadcrumb: scrubBreadcrumb,
+  });
 }
 
 // The renderer is served from its own origin, app://openzenbot, so the harness
@@ -105,7 +124,12 @@ function createWindow(page = 'index.html') {
     if (!event.isMainFrame && !allowFrameNavigation(event.url, harnessBase())) event.preventDefault();
   });
   closeToTray(win, { isQuitting: () => quitting, hasTray, onHidden: () => trayParts && trayParts.onHidden() });
-  win.loadURL(`app://openzenbot/${page}`);
+  if (!managed && !harnessToken) {
+    // developer mode, started without the harness's token: say so instead of showing a workspace that can only fail
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>OpenZenBot</title><body style="font:16px system-ui;padding:2rem"><p>${NO_TOKEN}</p>`));
+  } else {
+    win.loadURL(`app://openzenbot/${page}`);
+  }
   return win;
 }
 // Export as PDF or PNG: an offscreen window for one bot-made page (export-design.cjs builds its URL, never the renderer).
@@ -218,9 +242,10 @@ function startArrivalPolling() {
   const store = path.join(app.getPath('userData'), 'arrival-notified.json');
   const fs = require('node:fs');
   const arrival = createArrival({
+    headers: () => gate.headers(),
     load: () => { try { const v = JSON.parse(fs.readFileSync(store, 'utf8')); return Array.isArray(v) ? v : null; } catch { return null; } },
     save: ids => fs.writeFileSync(store, JSON.stringify(ids)),
-    get: async p => { const r = await net.fetch(base + p); if (!r.ok) throw new Error(String(r.status)); return r.json(); },
+    get: async (p, headers) => { const r = await net.fetch(base + p, { headers }); if (!r.ok) throw new Error(String(r.status)); return r.json(); },
     show: ({ title, body }) => {
       if (!Notification.isSupported()) return;
       const n = new Notification({ title, body });
@@ -247,8 +272,9 @@ function startIdleReport() {
   const base = harnessBase();
   idleReport = createIdleReport({
     idleSeconds: () => powerMonitor.getSystemIdleTime(),
-    post: async (p, body) => {
-      await net.fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    headers: () => gate.headers(),
+    post: async (p, body, headers) => {
+      await net.fetch(base + p, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     },
   });
   idleReport.start();
@@ -300,9 +326,9 @@ function startKeeper() {
   const fs = require('node:fs');
   const { execFile } = require('node:child_process');
   keeper = createBriefingKeeper({
-    platform: process.platform, managed,
-    fetchStatus: async () => {
-      const r = await net.fetch(`${harnessBase()}/briefings`, { signal: AbortSignal.timeout(10_000) });
+    platform: process.platform, managed, headers: () => gate.headers(),
+    fetchStatus: async headers => {
+      const r = await net.fetch(`${harnessBase()}/briefings`, { headers, signal: AbortSignal.timeout(10_000) });
       if (!r.ok) throw new Error(String(r.status));
       return r.json();
     },
@@ -332,8 +358,14 @@ function startKeeper() {
   handle('briefing-keeper:refresh', async () => { await keeper.sync(); return keeper.loginState(); });
   keeper.start();
 }
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   protocol.handle('app', serveApp);
+  if (!managed) {
+    harnessToken = await devToken({ stdin: process.stdin, argv: process.argv, fs: require('node:fs'), settingsDir: settingsDir(process.env, vaultBase) });
+    if (harnessToken) gate.open('dev');  // the harness the dev script started with this token
+  }
+  // the workspace page asks for the token once, synchronously, before its first request; setup.html never gets it
+  ipcMain.on('harness:token', event => { event.returnValue = fromApp(event, 'index.html') ? harnessToken : ''; });
   // The app's IPC channels (Sentry adds its own when the DSN is set): the renderer asks for a directory or a file, the user
   // picks one in the OS dialog; or it asks to save a preview, and the user picks where in the OS save dialog. Then the
   // update check's updates:* (handleUpdates) and, in the installed app, the setup page's setup:* (managed-app.cjs).
@@ -354,7 +386,8 @@ app.whenReady().then(() => {
   ipcMain.handle('save-media', (event, args) => saveMedia(args, {
     harnessBase: harnessBase(),
     dialog: { showSaveDialog: opts => dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), opts) },
-    fetch: url => net.fetch(url),
+    headers: () => gate.headers(),
+    fetch: (url, init) => net.fetch(url, init),
     storePath: path.join(app.getPath('userData'), 'media-save.json'),
     paths: { pictures: app.getPath('pictures'), downloads: app.getPath('downloads') },
     fs: require('node:fs'),
@@ -364,7 +397,7 @@ app.whenReady().then(() => {
     if (!fromApp(event)) throw new Error('not allowed');
     const { convId, attId, kind, name } = args || {};
     return exportDesign({ convId, attId, kind, name }, {
-      harnessBase: harnessBase(),
+      harnessBase: harnessBase(), token: () => gate.token(),
       dialog: { showSaveDialog: opts => dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), opts) },
       makeWindow: makeExportWindow,
       storePath: path.join(app.getPath('userData'), 'media-save.json'),
@@ -378,11 +411,11 @@ app.whenReady().then(() => {
   startTray();
   startKeeper();
   if (managed) {
-    require('./managed-app.cjs').startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port: managedPort, fromApp, startArrivalPolling, hidden: startsHidden(process.argv, hasTray()) });
+    require('./managed-app.cjs').startManaged({ app, ipcMain, shell, net, createWindow, checker, paths, port: managedPort, fromApp, startArrivalPolling, hidden: startsHidden(process.argv, hasTray()), token: harnessToken, gate });
     return;
   }
   createWindow();
-  startArrivalPolling();
+  if (harnessToken) startArrivalPolling();
   app.on('second-instance', showWindow);
   app.on('activate', showWindow);  // macOS Dock: a window hidden to the tray is shown, none is made again
 });

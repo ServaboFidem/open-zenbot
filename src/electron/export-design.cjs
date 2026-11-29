@@ -6,6 +6,7 @@
 // untrusted: only a number or a numeric string counts.
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { signUrl } = require('./harness-auth.cjs');
 const { safeName, defaultFolder, lastDir, rememberDir } = require('./save-media.cjs');
 
 const WIDTH = 1440;
@@ -18,11 +19,13 @@ const PX_PER_INCH = 96;  // CSS pixels; printToPDF's pageSize is in inches (Elec
 
 class TimedOut extends Error {}
 
-/** The numbered copy, served closed and without the bridge: `<base>/conversations/<id>/attachments/<id>`, no query. */
-function pageUrl(harnessBase, convId, attId) {
+/** The numbered copy, served closed and without the bridge: `<base>/conversations/<id>/attachments/<id>`, signed when there is a token. */
+function pageUrl(harnessBase, convId, attId, token = '') {
   for (const id of [convId, attId]) if (typeof id !== 'string' || !ID.test(id)) throw new Error('not an id');
   const base = String(harnessBase).replace(/\/+$/, '');
-  return `${base}/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(attId)}`;
+  const url = `${base}/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(attId)}`;
+  // the offscreen window fetches this itself, so the address carries a signature (it holds no bearer)
+  return token ? signUrl(token, url, Date.now()) : url;
 }
 
 /** What the page said its height is, as a whole number from 1 to MAX_HEIGHT; anything else is 1. */
@@ -96,25 +99,39 @@ async function render(url, kind, makeWindow, ms) {
   }
 }
 
-/** Ask where to save, render the design, write it there. Answers {saved}, {canceled: true} or {error}. */
+const NOT_RUNNING = 'The design could not be exported (ZenBot is not running).';
+
+// A message (a failed load names the URL it loaded) with the query and fragment of every address in it taken out:
+// the page URL carries its signature there.
+const withoutQueries = text => String(text).replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s'"?#]*)[?#][^\s'"]*/gi, '$1');
+
+/**
+ * Ask where to save, render the design, write it there. Answers {saved}, {canceled: true} or {error}. deps.token() is
+ * the run's token, or '' while the harness gate is shut (harness-auth.cjs createGate): asked before the dialog, and
+ * again once it closes, when the page URL is signed, so a dialog left open for hours cannot outlive its signature.
+ */
 async function exportDesign({ convId, attId, kind, name } = {}, deps) {
-  const { harnessBase, dialog, makeWindow, fs, storePath, paths, timeoutMs = TIMEOUT_MS, warn = console.warn } = deps;
-  let url;
-  try { url = pageUrl(harnessBase, convId, attId); } catch { return { error: 'That design cannot be exported.' }; }
+  const { harnessBase, dialog, makeWindow, fs, storePath, paths, token = () => '', timeoutMs = TIMEOUT_MS, warn = console.warn } = deps;
+  try { pageUrl(harnessBase, convId, attId); } catch { return { error: 'That design cannot be exported.' }; }
   if (!KINDS.has(kind)) return { error: 'That design cannot be exported.' };
+  if (!token()) return { error: NOT_RUNNING };
   const file = suggestedName(name, kind);
   const dir = lastDir(fs, storePath) || defaultFolder(file, paths);
   const choice = await dialog.showSaveDialog({ defaultPath: path.join(dir, file) });
   if (choice.canceled || !choice.filePath) return { canceled: true };
   const chosen = choice.filePath;
+  const live = token();
+  if (!live) return { error: NOT_RUNNING };
+  const url = pageUrl(harnessBase, convId, attId, live);
   let bytes;
   try {
     bytes = await render(url, kind, makeWindow, timeoutMs);
   } catch (e) {
     // makeWindow's own load limit names its error TimeoutError
     const late = e instanceof TimedOut || e?.name === 'TimeoutError';
-    // for whoever reads the main process's log: the cause (the URL in it holds only the two ids)
-    warn(`export-design: ${kind} failed: ${late ? 'TimeoutError: the time limit passed' : `${e?.name || 'Error'}: ${e?.message || e}`}`);
+    // for whoever reads the main process's log: the cause, with any address's query taken out (a failed load names
+    // the signed page URL, whose query holds exp and sig)
+    warn(`export-design: ${kind} failed: ${late ? 'TimeoutError: the time limit passed' : `${e?.name || 'Error'}: ${withoutQueries(e?.message || e)}`}`);
     return { error: late ? 'The design took too long to export.' : 'The design could not be exported.' };
   }
   // Written whole to a new file beside the chosen one, then renamed over it: a failed save leaves a file the user

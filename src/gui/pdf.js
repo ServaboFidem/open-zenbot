@@ -6,9 +6,9 @@ import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 
 GlobalWorkerOptions.workerSrc = './pdf.worker.mjs';  // copied beside app.js by scripts/build-gui.mjs
 
-/** The PDF at `url` (a harness URL), loaded. Throws when the harness does not hand it over. */
-export async function loadPdf(url) {
-  const res = await fetch(url);
+/** The PDF at `url` (a harness URL), loaded through `fetchUrl` (api.fetchUrl, which sends the bearer). Throws when the harness does not hand it over. */
+export async function loadPdf(url, fetchUrl) {
+  const res = await fetchUrl(url);
   if (!res.ok) throw new Error(`The PDF could not be loaded (${res.status}).`);
   const data = new Uint8Array(await res.arrayBuffer());
   return getDocument({ data, isEvalSupported: false }).promise;

@@ -45,17 +45,26 @@ function rememberDir(fs, storePath, saved) {
   } catch { /* the save worked; only the folder memory did not */ }
 }
 
-/** Show the save dialog, fetch `url` from the harness, write it where the user chose. */
+const NOT_RUNNING = 'The file could not be fetched (ZenBot is not running).';
+
+/**
+ * Show the save dialog, fetch `url` from the harness, write it where the user chose. deps.headers() is the bearer
+ * headers, or null while the harness gate is shut (harness-auth.cjs createGate); it is asked before the dialog and
+ * again just before the fetch, since the harness may have stopped while the dialog was open.
+ */
 async function saveMedia({ url, name } = {}, deps) {
-  const { harnessBase, dialog, fetch, storePath, paths, fs } = deps;
+  const { harnessBase, dialog, fetch, storePath, paths, fs, headers = () => null } = deps;
   if (!allowedUrl(url, harnessBase)) return { error: 'That item cannot be saved.' };
+  if (!headers()) return { error: NOT_RUNNING };
   const file = safeName(name);
   const dir = lastDir(fs, storePath) || defaultFolder(file, paths);
   const choice = await dialog.showSaveDialog({ defaultPath: path.join(dir, file) });
   if (choice.canceled || !choice.filePath) return { canceled: true };
   const chosen = choice.filePath;
+  const h = headers();
+  if (!h) return { error: NOT_RUNNING };
   let res;
-  try { res = await fetch(url); } catch { return { error: 'The file could not be fetched (the harness did not answer).' }; }
+  try { res = await fetch(url, { headers: h }); } catch { return { error: 'The file could not be fetched (the harness did not answer).' }; }
   if (!res.ok || !res.body) return { error: `The file could not be fetched (${res.status}).` };
   try {
     await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(chosen));

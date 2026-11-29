@@ -4,7 +4,9 @@
 // app's userData folder) so a restart does not repeat a notice and a digest saved while the app was closed
 // still gets one. On-demand results never notify. First install (no store yet): a newest digest older than
 // 24 h is recorded without a notice, a fresh one notifies. A harness that does not answer is silent.
-// get(path) -> parsed JSON (throws when the harness does not answer); show({title, body, digestId});
+// get(path, headers) -> parsed JSON (throws when the harness does not answer); show({title, body, digestId});
+// headers() -> the bearer headers, or null while the harness gate is shut (harness-auth.cjs createGate): then nothing
+// is read. Asked before each read; with none given nothing is read.
 // load() -> array of ids or null when there is no store yet; save(ids); now() -> ms.
 const KEEP = 50;
 
@@ -12,14 +14,18 @@ const KEEP = 50;
 const arrivalText = n => (n === 1 ? "This week's album is in" : `This week's ${n} albums are in`);
 const STALE_MS = 24 * 3600 * 1000;
 
-function createArrival({ get, show, load = () => null, save = () => {}, now = Date.now }) {
+function createArrival({ get, headers = () => null, show, load = () => null, save = () => {}, now = Date.now }) {
   let ids;  // undefined until read
   async function poll() {
     let status;
-    try { status = await get('/music/status'); } catch { return; }
+    const statusHeaders = headers();
+    if (!statusHeaders) return;
+    try { status = await get('/music/status', statusHeaders); } catch { return; }
     if (!status?.notify || !(Number(status.unread) > 0)) return;
     let digest;
-    try { digest = (await get('/music/digests?limit=1'))?.[0]; } catch { return; }
+    const digestHeaders = headers();
+    if (!digestHeaders) return;
+    try { digest = (await get('/music/digests?limit=1', digestHeaders))?.[0]; } catch { return; }
     if (!digest || digest.kind !== 'weekly' || digest.read_at) return;
     if (ids === undefined) { try { ids = load(); } catch { ids = null; } }
     const first = !Array.isArray(ids);
