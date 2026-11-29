@@ -182,3 +182,22 @@ def test_the_scrub_masks_registered_secrets_everywhere():
     assert out["request"]["url"] == "http://127.0.0.1:8765/uploads/a?exp=[filtered]&sig=[filtered]&w=960"
     crumb = telemetry.scrub_breadcrumb({"data": {"url": "/media?sig=s", "auth": "x " + secret}}, {})
     assert secret not in repr(crumb) and "sig=s" not in repr(crumb)
+
+
+def test_a_signed_field_stops_at_whitespace_and_quotes():
+    from src.harness.telemetry import scrub_event
+
+    event = {
+        "message": "GET /media?sig=s failed: connection reset",
+        "extra": {"a": "loading '/uploads/u?exp=1&sig=abc' then \"/m?ok=x\" done"},
+    }
+    out = scrub_event(event, None)
+    assert out["message"] == "GET /media?sig=[filtered] failed: connection reset"
+    assert out["extra"]["a"] == "loading '/uploads/u?exp=[filtered]&sig=[filtered]' then \"/m?ok=[filtered]\" done"
+
+
+def test_set_cookie_is_a_credential_header():
+    from src.harness.telemetry import scrub_event
+
+    out = scrub_event({"contexts": {"response": {"headers": {"Set-Cookie": "s=1", "Content-Type": "text/plain"}}}}, None)
+    assert out["contexts"]["response"]["headers"] == {"Set-Cookie": "[filtered]", "Content-Type": "text/plain"}

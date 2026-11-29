@@ -30,15 +30,17 @@ _active = False
 
 
 SIGNATURE_FIELDS = frozenset({"exp", "sig", "open", "ok"})
-_SIGNED = re.compile(r"(?<![^?&])(" + "|".join(sorted(SIGNATURE_FIELDS)) + r")=[^&#]*")
+# a value ends at the next field, a fragment, whitespace or a quote, as in the JS scrubbers, so the words after a URL
+# in a message stay
+_SIGNED = re.compile(r"(?<![^?&])(" + "|".join(sorted(SIGNATURE_FIELDS)) + r")=[^&#\s\"']*")
 
 
 def _filtered(text: Any) -> Any:
     return _SIGNED.sub(r"\1=[filtered]", text) if isinstance(text, str) else text
 
 
-# request headers whose value is a credential: the run's bearer, a cookie
-CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+# headers whose value is a credential: the run's bearer and a cookie sent with a request, a cookie set by a response
+CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization", "set-cookie"})
 
 
 def _scrub(obj: Any) -> Any:
