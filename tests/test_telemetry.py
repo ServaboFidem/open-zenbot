@@ -77,3 +77,26 @@ async def test_background_run_is_its_own_transaction_in_the_request_trace():
     assert [s["op"] for s in run["spans"]] == ["tool.run"]
     assert request["spans"] == []
     assert run["tags"]["bot_id"] == "b1" and run["tags"]["state"] == "done"
+
+
+def test_events_lose_signature_fields():
+    event = {"request": {"url": "http://127.0.0.1:8765/uploads/a?exp=1&sig=s&w=960",
+                         "query_string": "exp=1&sig=s&open=o&ok=k&w=960"}}
+    out = telemetry.scrub_event(event, {})
+    assert out["request"]["url"] == "http://127.0.0.1:8765/uploads/a?exp=[filtered]&sig=[filtered]&w=960"
+    assert out["request"]["query_string"] == "exp=[filtered]&sig=[filtered]&open=[filtered]&ok=[filtered]&w=960"
+
+
+def test_scrub_event_passes_odd_shapes():
+    assert telemetry.scrub_event({}, {}) == {}
+    assert telemetry.scrub_event({"request": "x"}, {}) == {"request": "x"}
+    assert telemetry.scrub_event({"request": {"url": None, "query_string": [["sig", "s"]]}}, {})["request"]["url"] is None
+
+
+def test_tracing_scrubs_before_sending(monkeypatch):
+    monkeypatch.setattr(telemetry, "_active", False)
+    calls = []
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kw: calls.append(kw))
+    telemetry.init_tracing({telemetry.DSN_ENV: "https://k@glitchtip.example/1"})
+    assert calls[0]["before_send"] is telemetry.scrub_event
+    assert calls[0]["before_send_transaction"] is telemetry.scrub_event

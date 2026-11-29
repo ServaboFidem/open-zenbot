@@ -5,6 +5,7 @@ Without a client every helper here is a no-op, so call sites need no guard."""
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -26,6 +27,27 @@ def traces_sampler(ctx: dict[str, Any]) -> float:
 
 
 _active = False
+
+
+SIGNATURE_FIELDS = frozenset({"exp", "sig", "open", "ok"})
+_SIGNED = re.compile(r"(?<![^?&])(" + "|".join(sorted(SIGNATURE_FIELDS)) + r")=[^&#]*")
+
+
+def _filtered(text: Any) -> Any:
+    return _SIGNED.sub(r"\1=[filtered]", text) if isinstance(text, str) else text
+
+
+def scrub_event(event: Any, hint: Any) -> Any:
+    """Sentry's before_send: a signed URL's fields never leave the computer. Never raises."""
+    try:
+        request = event.get("request")
+        if isinstance(request, dict):
+            for key in ("url", "query_string"):
+                if key in request:
+                    request[key] = _filtered(request[key])
+    except Exception:  # noqa: BLE001 - an odd event is sent as it is
+        pass
+    return event
 
 
 def init_tracing(env: Mapping[str, str] | None = None, *, dsn: str | None = None) -> bool:
@@ -51,6 +73,8 @@ def init_tracing(env: Mapping[str, str] | None = None, *, dsn: str | None = None
         send_default_pii=False,
         # POST /settings/provider carries the provider key in its body: never send request bodies
         max_request_body_size="never",
+        before_send=scrub_event,
+        before_send_transaction=scrub_event,
     )
     return True
 
