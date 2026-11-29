@@ -9,7 +9,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import { ArrowDownload20Regular, Copy20Regular, Dismiss24Regular, DocumentPdf24Regular, DocumentText24Regular, Eye20Regular, Flowchart24Regular, Image24Regular, Open20Regular, Video24Regular } from '@fluentui/react-icons';
 import { CARD_WIDTH, VIEWER_WIDTH, failureFor, previewFrameUrl, previewUrl, saveUrl, settleFailure, sized, viewerFrameUrl } from './media.js';
 import { loadPdf, renderPage, usingPdf } from './pdf.js';
-import { createApi, harnessUrl } from './api';
+import { createApi, harnessUrl, harnessToken } from './api';
 
 // Until the harness's list (GET /settings media_trusted_hosts) arrives; equal to media.py DEFAULT_TRUSTED (tests/test_media.py).
 const DEFAULT_TRUSTED = ['images.pexels.com', 'videos.pexels.com', 'images.metmuseum.org', 'upload.wikimedia.org', 'www.artic.edu',
@@ -28,7 +28,7 @@ export function MediaProvider({ base, trusted, notify, scope, children }) {
     const wanted = urls.filter(Boolean);
     if (!wanted.length) return;
     try {
-      const tokens = await createApi({ baseUrl: base }).mediaConsent(wanted);
+      const tokens = await createApi({ baseUrl: base, token: harnessToken() }).mediaConsent(wanted);
       setUnlocked(prev => {
         const next = new Map(prev);
         wanted.forEach(u => { if (tokens[u]) next.set(u, tokens[u]); });
@@ -53,7 +53,7 @@ async function saveItem(item, ctx) {
   let token = '';
   if (!item.local) {  // Save… is the user's click: ask for this URL's consent token unless a click already got it
     token = ctx.unlocked.get(item.src) || '';
-    if (!token) try { token = (await createApi({ baseUrl: ctx.base }).mediaConsent([item.src]))[item.src] || ''; } catch { /* a trusted host still saves without one */ }
+    if (!token) try { token = (await createApi({ baseUrl: ctx.base, token: harnessToken() }).mediaConsent([item.src]))[item.src] || ''; } catch { /* a trusted host still saves without one */ }
   }
   const url = saveUrl(item, ctx.base, token);
   const bridge = typeof window !== 'undefined' ? window.openzenbot?.saveMedia : null;
@@ -192,7 +192,7 @@ function useOpenToken(src, wanted, base) {
     setToken({ src: null, value: '' });  // a token is spent once used: each opening asks afresh
     if (!wanted || !src) return undefined;
     let alive = true;
-    createApi({ baseUrl: base }).openToken(src).then(value => { if (alive) setToken({ src, value }); }, () => {});
+    createApi({ baseUrl: base, token: harnessToken() }).openToken(src).then(value => { if (alive) setToken({ src, value }); }, () => {});
     return () => { alive = false; };
   }, [src, wanted, base]);
   return token.src === src ? token.value : '';
