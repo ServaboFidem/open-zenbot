@@ -27,6 +27,7 @@ EXEMPT: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+# Also in src/gui/url-sign.js and src/electron/harness-auth.cjs: tests/fixtures/signed_routes.json checks all three.
 SIGNED_ROUTES: tuple[re.Pattern[str], ...] = tuple(
     re.compile(p)
     for p in (

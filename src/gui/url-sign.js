@@ -5,7 +5,8 @@ import { sha256 } from '@noble/hashes/sha256';
 
 export const WINDOW_S = 21600;
 
-const SIGNED_ROUTES = [
+// Also in src/harness/auth.py and src/electron/harness-auth.cjs: tests/fixtures/signed_routes.json checks all three.
+export const SIGNED_ROUTES = [
   /^\/media$/,
   /^\/conversations\/[^/]+\/attachments\/[^/]+$/,
   /^\/rooms\/[^/]+\/attachments\/[^/]+$/,

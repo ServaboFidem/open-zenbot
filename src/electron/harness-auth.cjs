@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const WINDOW_S = 21600;
 const STDIN_WAIT_MS = 2000;
 
+// Also in src/harness/auth.py and src/gui/url-sign.js: tests/fixtures/signed_routes.json checks all three.
 const SIGNED_ROUTES = [
   /^\/media$/,
   /^\/conversations\/[^/]+\/attachments\/[^/]+$/,
@@ -18,6 +19,8 @@ const SIGNED_ROUTES = [
   /^\/conversations\/[^/]+\/design\/export\.zip$/,
 ];
 
+const isSignedRoute = path => SIGNED_ROUTES.some(re => re.test(path));
+
 const makeToken = () => crypto.randomBytes(32).toString('base64url');
 
 const authHeaders = token => ({ Authorization: `Bearer ${token}` });
@@ -26,7 +29,7 @@ const authHeaders = token => ({ Authorization: `Bearer ${token}` });
 function signUrl(token, url, nowMs = Date.now()) {
   let u, p;
   try { u = new URL(url); p = decodeURIComponent(u.pathname); } catch { return url; }
-  if (!token || !SIGNED_ROUTES.some(re => re.test(p))) return url;
+  if (!token || !isSignedRoute(p)) return url;
   const key = crypto.createHmac('sha256', Buffer.from(token, 'utf8')).update('openzenbot-url-v1').digest();
   const exp = (Math.floor(nowMs / 1000 / WINDOW_S) + 2) * WINDOW_S;
   const resource = p === '/media' ? `url=${u.searchParams.get('url') ?? ''}&ok=${u.searchParams.get('ok') ?? ''}` : '';
@@ -92,4 +95,4 @@ function stdinLine(stdin, waitMs) {
   });
 }
 
-module.exports = { makeToken, signUrl, authHeaders, devToken, WINDOW_S };
+module.exports = { makeToken, signUrl, authHeaders, devToken, isSignedRoute, SIGNED_ROUTES, WINDOW_S };
