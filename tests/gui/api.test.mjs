@@ -2,7 +2,7 @@
 // errors carry the harness detail, the key is sent once and never kept.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApi, harnessUrl, harnessToken, HarnessError } from '../../src/gui/api.js';
+import { createApi, harnessUrl, harnessToken, forgetToken, HarnessError } from '../../src/gui/api.js';
 import { END_MISSING } from '../../src/gui/speech.js';
 
 function fakeFetch(responses = {}) {
@@ -310,8 +310,46 @@ test('events recovers when the one retry works', async () => {
   assert.equal(got[1].state, 'done');
 });
 
+test('a 401 with another detail is an ordinary error and signs nobody out', async () => {
+  const { fetch, calls } = fakeFetch({ 'GET /agentmail/messages': { status: 401, body: { detail: 'The saved key was refused.' } } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 't', fetch, onSignedOut: () => { signedOut++; } });
+  await assert.rejects(api.call('GET', '/agentmail/messages'), e => e.status === 401 && /refused/.test(e.message));
+  await api.bots();
+  assert.equal(signedOut, 0);
+  assert.equal(calls.length, 2);
+});
+
+test('a stream 401 with another detail ends as lost without signing out', async () => {
+  const { fetch } = streamFetch({ status: 401, json: { detail: 'other' } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 't', fetch, onSignedOut: () => { signedOut++; } });
+  const got = [];
+  api.events('s1', e => got.push(e));
+  await waitFor(() => got.length);
+  assert.equal(signedOut, 0);
+});
+
+test('harnessToken remembers the token when storage is blocked, and a token-less createApi keeps the signing key', async () => {
+  const { signUrl } = await import('../../src/gui/url-sign.js');
+  const { win } = fakeWin({ hash: '#token=keepme', throwing: true });
+  const tok = harnessToken(win);
+  assert.equal(tok, 'keepme');
+  assert.equal(harnessToken(fakeWin({ throwing: true }).win), 'keepme');
+  createApi({ baseUrl: 'http://127.0.0.1:8765', token: tok, fetch: async () => {} });
+  createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: async () => {} });
+  assert.match(signUrl('http://127.0.0.1:8765/uploads/abc', 1_000_000_000_000), /[?&]sig=/);
+});
+
+test('a malformed #token= is removed from the address too', () => {
+  const { win, replaced } = fakeWin({ hash: '#token=bad token!' });
+  harnessToken(win);
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0][2], '/app/?x=1');
+});
+
 test('events on a 401 raises the signed-out signal and does not retry', async () => {
-  const { fetch, calls } = streamFetch({ status: 401 });
+  const { fetch, calls } = streamFetch({ status: 401, json: { detail: 'Sign in required.' } });
   let signedOut = 0;
   const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'old', fetch, onSignedOut: () => { signedOut++; } });
   const got = [];
@@ -377,6 +415,7 @@ test('harnessToken reads #token=, stores it and removes it from the address', ()
 });
 
 test('harnessToken reads sessionStorage, and gives empty when nothing is there or storage throws', () => {
+  forgetToken();
   assert.equal(harnessToken(fakeWin({ stored: 'kept' }).win), 'kept');
   assert.equal(harnessToken(fakeWin().win), '');
   assert.equal(harnessToken(fakeWin({ throwing: true }).win), '');
@@ -387,8 +426,6 @@ test('createApi gives the token to the URL signer', async () => {
   const { signUrl } = await import('../../src/gui/url-sign.js');
   createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch: async () => {} });
   assert.match(signUrl('http://127.0.0.1:8765/uploads/abc', 1_000_000_000_000), /[?&]sig=/);
-  createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: async () => {} });
-  assert.equal(signUrl('http://127.0.0.1:8765/uploads/abc', 1_000_000_000_000), 'http://127.0.0.1:8765/uploads/abc');
 });
 
 test('conversation attachment urls are built like room ones', () => {

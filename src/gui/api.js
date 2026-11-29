@@ -32,30 +32,43 @@ export const TOKEN_KEY = 'openzenbot.token';
 // when the bridge has one); in a plain browser it arrives once as #token=... in the address, is kept for the
 // tab in sessionStorage and is taken out of the address at once. Anything unreadable falls through to the next
 // source; no token at all is the empty string.
+// The token this page load found, so a later call still has it once the address is clean and storage is blocked.
+let remembered = '';
+export function forgetToken() { remembered = ''; }  // for tests
+
 export function harnessToken(win = typeof window === 'undefined' ? {} : window) {
   try {
     const t = win?.openzenbot?.harnessToken?.();
     if (typeof t === 'string' && t) return t;
   } catch { /* fall through to the next source */ }
   let fromHash = '';
+  let hashed = false;
   try {
-    const m = /^#token=([A-Za-z0-9_-]+)$/.exec(win?.location?.hash || '');
+    const h = win?.location?.hash || '';
+    hashed = h.startsWith('#token=');
+    const m = /^#token=([A-Za-z0-9_-]+)$/.exec(h);
     if (m) fromHash = m[1];
   } catch { /* none */ }
+  // any #token= leaves the address, accepted or not
+  if (hashed) { try { win.history.replaceState(null, '', (win.location.pathname || '/') + (win.location.search || '')); } catch { /* none */ } }
   if (fromHash) {
-    try { win.sessionStorage.setItem(TOKEN_KEY, fromHash); } catch { /* storage may be blocked: the token still serves this load */ }
-    try { win.history.replaceState(null, '', (win.location.pathname || '/') + (win.location.search || '')); } catch { /* none */ }
+    remembered = fromHash;
+    try { win.sessionStorage.setItem(TOKEN_KEY, fromHash); } catch { /* storage may be blocked: remembered still serves this load */ }
     return fromHash;
   }
-  try { return win?.sessionStorage?.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+  try { const t = win?.sessionStorage?.getItem(TOKEN_KEY); if (t) return t; } catch { /* none */ }
+  return remembered;
 }
+
+// The middleware's fixed 401 body. Any other 401 (a lapsed AgentMail or Telnyx key) is an ordinary error.
+export const SIGN_IN_REQUIRED = 'Sign in required.';
 
 export const STREAM_RETRY_MS = 2000;
 
 export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl, onSignedOut, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const base = baseUrl.replace(/\/+$/, '');
-  setSigningKey(token || null);
+  if (token) setSigningKey(token);
   // A 401 means the page's token is not the harness's (it was restarted): say so once, then send nothing more,
   // so the app's polling loops go quiet until the page is reloaded with the right token.
   let signedOut = false;
@@ -75,9 +88,9 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     try { res = await doFetch(base + path + qs(params), init); }
     catch (e) { if (e?.name === 'AbortError') throw e; throw new HarnessError(0, `The harness at ${base} did not answer. Start it with "uv run python -m src.harness.main".`); }
     if (!res.ok) {
-      if (res.status === 401) markSignedOut();
       let detail = '';
       try { const j = await res.json(); detail = typeof j?.detail === 'string' ? j.detail : JSON.stringify(j?.detail ?? j); } catch { detail = await res.text().catch(() => ''); }
+      if (res.status === 401 && detail === SIGN_IN_REQUIRED) markSignedOut();
       throw new HarnessError(res.status, detail || `HTTP ${res.status}`);
     }
     return res;
@@ -121,7 +134,11 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
         timer = setTimer(() => { timer = null; open(true); }, STREAM_RETRY_MS);
         return;
       }
-      if (res.status === 401) { markSignedOut(); finish('lost'); return; }
+      if (res.status === 401) {
+        let detail = ''; try { detail = (await res.json())?.detail; } catch { /* no body */ }
+        if (detail === SIGN_IN_REQUIRED) markSignedOut();
+        finish('lost'); return;
+      }
       if (!res.ok || !res.body) { finish('lost'); return; }
       try { await readEvents(res, deliver, ac.signal); }
       catch { if (closed || ac.signal.aborted) return; if (retried) { finish('lost'); return; } onEvent({ kind: 'stream_error' }); timer = setTimer(() => { timer = null; open(true); }, STREAM_RETRY_MS); return; }
