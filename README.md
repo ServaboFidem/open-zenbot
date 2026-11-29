@@ -427,7 +427,7 @@ curl -s 'localhost:8765/approvals?state=pending' -H "Authorization: Bearer $TOKE
 curl -s 'localhost:8765/ledger?n=20' -H "Authorization: Bearer $TOKEN"
 ```
 
-`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except three: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, and the Facebook helper's. The installed app's harness takes no curl: its token is never printed.
+`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except three: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, and the Facebook helper's. The installed app's harness takes no curl, for the owner either: its token is never printed.
 
 The ledger is JSONL in a directory next to the vault (default
 `~/.zen-agents/vault-ledger/`). Set `ZEN_VAULT` to move it.

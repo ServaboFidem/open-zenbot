@@ -29,7 +29,7 @@ name each top-level system and run the harness and the tests.
 | `scripts/` | Start scripts (`dev.sh`, `dev.ps1`), the GUI build, the host-dependency installers `install-deps.sh` / `install-deps.ps1`, `ubuntu-apparmor-profile.sh` (the AppArmor profile Electron needs on Ubuntu 23.10+), and `fetch-uv.mjs` (downloads the pinned uv into `build/bin/` for the installers). Packaging itself is `electron-builder.yml`, `build/` (icon, the .deb's AppArmor profile `apparmor-profile`, the NSIS include `installer.nsh`) and `packaging/harness/` (the CPU-only `pyproject.toml` and `uv.lock` the installed app uses) |
 | `skills/` | Shipped skills, including vendored Anthropic skills under `skills/anthropic/`, `skills/design-studio/` and `skills/delegation/` (when a bot should use `delegate`); `skills/events-digest/` (the scout's weekly run); `skills/sonos-morning/` (ZenBot's morning music routine); read-only at run time: skills the owner records go to `<vault>-skills/`, skills SkillTuner finds to `<vault>-skills/discovered/` |
 | `mcp.json` | MCP servers to connect at start; each tool registers as `<server>.<tool>` |
-| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py` and `tests/test_telemetry.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs` |
+| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py`, `tests/test_telemetry.py` and `tests/test_signed_routes.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json`, the signed routes in `tests/fixtures/signed_routes.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs` |
 | `docs/` | Screenshots, OpenGraph images, and the GitHub wiki as a git submodule (`docs/open-zenbot.wiki`) |
 | `.github/` | Workflows: `stale.yml`, and `release.yml` (a `v*` tag builds the .deb and the Windows installer and opens a draft release; a manual run only builds them; see `## Installed app`) |
 | `.env.example` | Every environment variable with its default; copy to `.env` (git-ignored) |
@@ -178,8 +178,9 @@ routes a browser fetches by address (pictures, frames, downloads), a signed URL.
 side is `src/harness/auth.py` (`ApiAuth`, `AuthMiddleware`), the page's `src/gui/api.js`, `url-sign.js` and
 `event-stream.js`, Electron's `src/electron/harness-auth.cjs`. Design:
 `docs/superpowers/specs/2026-11-29-harness-api-auth-design.md` (git-ignored, on the computer the work was done on).
-A bot's `shell` (curl), the `browser` server and a delegated agent get no credential, so they can no longer drive the
-API by calling `127.0.0.1`; what that does and does not close is in each feature's residual-risk paragraph below.
+A bot's `shell` (curl), the `browser` server and a delegated agent get no credential, so, as the code behaves (not yet
+seen against a real bot: see Unverified below), they can no longer drive the API by calling `127.0.0.1`; what that does
+and does not close is in each feature's residual-risk paragraph below.
 
 - **The token.** 32 random bytes as URL-safe base64 (`auth.new_token`, `harness-auth.cjs` `makeToken`), one per harness
   run. Nothing stores it: it lives in memory (`HarnessConfig.api_token`, never read from the environment, kept out of
@@ -204,7 +205,9 @@ API by calling `127.0.0.1`; what that does and does not close is in each feature
   of the three exempt routes (`EXEMPT`): `GET /health`; `GET /calendar/google/callback` (the system browser is sent there
   by Google; guarded by its single-use `state`); `POST /intake/facebook` (the Facebook helper extension, which has no
   credential, so this route is as open as it was). Anything else is 401 with exactly `{"detail":"Sign in required."}`
-  (`UNAUTHORIZED`) and `Cache-Control: no-store`, nothing reflected, and no log line of the check's own.
+  (`UNAUTHORIZED`) and `Cache-Control: no-store`, nothing reflected, and no log line of the check's own. Only a
+  `lifespan` scope passes unchecked; a `websocket` (none exists today) is closed with code 1008 before accept unless it
+  carries the bearer, and any other scope type is not served.
 - **`/health`** answers a bare request `{"ok": true}` only; with the bearer, the full body (provider, scorer, bots,
   sessions, warm-up and the rest). Electron and the dev scripts wait on it bare.
 - **Signed URLs** (`ApiAuth.sign`, `signature_ok`; the page's `url-sign.js` `signUrl`; Electron's `harness-auth.cjs`
@@ -219,13 +222,29 @@ API by calling `127.0.0.1`; what that does and does not close is in each feature
   signature for one `url` must not let the handler read another). The signed routes (`SIGNED_ROUTES`): `/media`,
   `/conversations/{c}/attachments/{a}`, `/rooms/{r}/attachments/{a}`, `/uploads/{id}`, `/discover/images/{card}`,
   `/discover/events/{id}/image`, `/music/covers/{id}` and `/conversations/{c}/design/export.zip`; a signature on any
-  other route is ignored. Every signature dies with the run's token. The viewer's `?open=` token and the media consent
+  other route is ignored. The list is kept three times, in `auth.py`, `url-sign.js` and `harness-auth.cjs`;
+  `tests/fixtures/signed_routes.json` (one sample path per route and look-alikes that must not be signed) is checked
+  against all three (`tests/test_signed_routes.py`, `tests/gui/signed-routes.test.mjs`), so a route added to one list
+  only fails a test. Every signature dies with the run's token. The viewer's `?open=` token and the media consent
   `ok` keep their meaning on top. A framed bot-made page that navigates itself to a bare harness URL now gets a 401.
 - **No query in a log or an error report.** uvicorn's access log keeps method, path and status and drops the query
   (`main.QueryFreeAccess`, set in the `log_config` handed to `uvicorn.run`, since a filter added after start is
-  dropped), so `<userData>/logs/harness.log`, which a bot's `shell` can read, holds no live signed URL. Events sent to
-  GlitchTip go through `telemetry.scrub_event` (`before_send` and `before_send_transaction`), which writes `[filtered]`
-  for `exp`, `sig`, `open` and `ok` in the request's URL and query string.
+  dropped), so `<userData>/logs/harness.log`, which a bot's `shell` can read, holds no live signed URL.
+- **Error reports (GlitchTip).** The harness's Sentry sends no local variables (`include_local_variables=False`: every
+  ASGI frame holds the request's headers, the bearer among them, and Sentry cuts long values, so a cut-off token could
+  pass a mask). `telemetry.scrub_event` (`before_send`, `before_send_transaction`) and `scrub_breadcrumb`
+  (`before_breadcrumb`) walk the whole event, every string anywhere in it (exception values, frames, breadcrumbs, the
+  request, extra, contexts, spans): each secret registered with the exclusion filter (the run's token, provider keys) and
+  each secret pattern it knows is masked (`exclusion.redact`), an `Authorization`, `Proxy-Authorization` or `Cookie`
+  header's value becomes `[filtered]`, and so do the values of `exp`, `sig`, `open` and `ok` after a `?` or `&`. The
+  renderer (`src/gui/telemetry.js`) and the Electron main process (`main.cjs`) pass `beforeSend`,
+  `beforeSendTransaction` and `beforeBreadcrumb` through a scrubber of their own (`src/gui/telemetry-scrub.js`,
+  `src/electron/telemetry-scrub.cjs`, one set of rules): every string in an event, a transaction's spans or a
+  breadcrumb (fetch breadcrumbs, fetch and picture-load spans) loses the values of `exp`, `sig`, `open` and `ok`, any
+  `#token=` fragment and any `Bearer` value, and the credential headers lose theirs. Tested with a request that raises
+  under the bearer through the real middleware stack and a capturing transport (`tests/test_telemetry.py`), and with
+  breadcrumbs, a transaction and an event through both page-side scrubbers (`tests/gui/telemetry-scrub.test.mjs`); no
+  real GlitchTip has received one.
 - **The page** (`api.js`). `harnessToken(win)` takes the token from the Electron bridge (`window.openzenbot.harnessToken`)
   first; else, in a plain browser, from `#token=` in the address, kept in `sessionStorage` (`openzenbot.token`) for that
   tab, any `#token=` being taken out of the address at once, valid or not; else from `sessionStorage`; else a value
@@ -254,7 +273,8 @@ API by calling `127.0.0.1`; what that does and does not close is in each feature
   none, `--zen-token-file=<path>`: a file named `dev-token-<32 hex>` directly in `<vault>-settings/` (the real parent
   folder compared), a regular file and not a link, read and then deleted. Anything else gives no token and leaves the
   file alone, and the window then says "Start ZenBot with scripts/dev.sh or scripts/dev.ps1: the app needs the harness's
-  sign-in token." (`NO_TOKEN`); the arrival poll and the idle report do not start.
+  sign-in token." (`NO_TOKEN`); the arrival poll and the idle report do not start. The briefing keeper still starts and
+  reads `/briefings` with no bearer, so each of its ticks gets a 401 and it holds nothing.
   - `scripts/dev.ps1` gives the harness the token on stdin (`System.Diagnostics.Process`, ASCII with no BOM: Windows
     PowerShell 5.1 has no `StandardInputEncoding`, so `[Console]::InputEncoding` is set to ASCII only around
     `Process.Start` and put back in a `finally`). Electron's main process receives nothing on `process.stdin` on Windows
@@ -273,13 +293,14 @@ API by calling `127.0.0.1`; what that does and does not close is in each feature
   harness this run spawned, so it is sent to nothing else. Our own child, alive and answering `/health`, is adopted.
   Anything else answering a bare `/health` is a leftover (a harness that outlived a crashed app, a quit and relaunch
   inside the up to 45 s a harness takes to stop, or a `--hidden` start racing either): the app waits up to 60 s,
-  polling `/health` once a second, for it to go. If it stays and `<userData>/harness.json` names it, the app stops it as
-  it stops its own child (`terminate`: TERM to the group, KILL after 45 s; `killTree` on Windows), waits for the port
-  and starts its own. The record is `{pid, started, port}` (never the token), written tmp-then-rename after each spawn
+  polling `/health` once a second, for it to go. If it stays, and `<userData>/harness.json` records this app's port and
+  a pid that is alive with the recorded start time (`leftoverIsOurs`), the app stops that pid as it stops its own
+  child (`terminate`: TERM to the group, KILL after 45 s; `killTree` on Windows), waits for the port and starts its own. The record is `{pid, started, port}` (never the token), written tmp-then-rename after each spawn
   and removed when that child exits (`managed-host.cjs` `harnessRecord`); `started` is the process's start time as the
   system reports it (`managed-host.cjs` `processStartTime`: field 22 of `/proc/<pid>/stat` on Linux; on Windows
   `Get-Process` `StartTime` in UTC, through `powershell.exe` run by `execFile` with no shell), so a reused pid does not
-  match. A harness the record does not name (a `dev.ps1` or `dev.sh` harness, anything else) is never stopped: the
+  match. The app does not tie that pid to whatever answers on the port: it trusts that a live recorded leftover is the
+  one answering. A harness the record does not name (a `dev.ps1` or `dev.sh` harness, anything else) is never stopped: the
   setup page says "Another OpenZenBot is already running on port <port>. Quit it and start again." (`reason:
   'foreign'`, plain text) and waits for the owner. With nothing answering, the port-in-use check runs, then the launch;
   the launch poll counts only an authorized `GET /bots` answering 200, sent only while our child is alive.
@@ -303,6 +324,8 @@ API by calling `127.0.0.1`; what that does and does not close is in each feature
     resource, with any `w`, `preview`, `studio` or `open`. Not through the harness's own log.
   - A stray process that binds the port between the pre-spawn check and our child's bind, or in the one await between
     the launch poll's `exited` check and its fetch, can receive the bearer.
+  - The leftover check reads the record, not the port: if a different process holds the port while our recorded
+    leftover is alive (with its start time), the app stops its own leftover and then reports the port in use.
   - The sign-in closes the harness's routes and nothing else: the vault is still writable by bots, and the Sonos and
     Wi-Fi speakers' own control ports are still open to anything on the home network.
 - **Unverified.**
@@ -329,11 +352,15 @@ opens one allow-listed `GET` (or `HEAD`) route for one path (on `/media`, one `u
 `auth.py`, `url-sign.js` and `harness-auth.cjs` in step, and the vectors with them. No switch, variable or config value
 that turns the check off; tests supply the credential centrally (`tests/conftest.py`). Only the middleware's exact
 `Sign in required.` 401 signs the page out. The managed app sends its token only to its own live child and stops only a
-harness `harness.json` names by pid, start time and port. Never put the query back into the access log, and keep
-`exp`, `sig`, `open` and `ok` out of error reports. Tests: `tests/test_auth.py`, `tests/test_auth_routes.py`,
-`tests/test_main_token.py`, `tests/test_telemetry.py`, `tests/fixtures/url_sign_vectors.json`; GUI
-`tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs`,
-`api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs`, `setup-view.test.mjs`, and the main-process callers
+leftover whose pid `harness.json` records, alive with the recorded start time, for this app's port. Never put the query
+back into the access log. Keep error reports scrubbed on all three sides: the harness sends no local variables and
+masks registered secrets, credential headers and `exp`, `sig`, `open` and `ok` everywhere in an event; the renderer
+and the main process mask the same fields, `#token=` and bearers. Only `lifespan` passes the middleware unchecked; a
+websocket needs the bearer. Keep the three signed-route lists equal to `tests/fixtures/signed_routes.json`. Tests:
+`tests/test_auth.py`, `tests/test_auth_routes.py`, `tests/test_main_token.py`, `tests/test_telemetry.py`,
+`tests/test_signed_routes.py`, `tests/fixtures/url_sign_vectors.json`, `tests/fixtures/signed_routes.json`; GUI
+`tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`,
+`telemetry.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs`, `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs`, `setup-view.test.mjs`, and the main-process callers
 in `arrival.test.mjs`, `idle-report.test.mjs`, `briefing-keeper.test.mjs`, `save-media.test.mjs` and
 `export-design.test.mjs`.
 
@@ -1316,7 +1343,9 @@ Unverified, and open:
 - Until the harness API took a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/discover`
   routes as it could call `/calendar`: read the digests and the whole pool, dismiss a card, add any card or pool event to
   the calendar (which push then sends to Google), start a refresh, and make the harness fetch any Eventbrite pool row's
-  picture by walking the ids of `GET /discover/events/{id}/image`. The API now refuses each without the run's token
+  picture by walking the ids of `GET /discover/events/{id}/image`, which makes the harness keep up to 1,500,000 bytes
+  for each Eventbrite pool row with a picture (bounded by the pool, and deleted by the sweep after the next refresh once
+  the row has left it). The API now refuses each without the run's token
   (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). The two picture
   routes (`/discover/images/{card}`, `/discover/events/{id}/image`) also open with a signed URL, which names one picture
   and lasts 6 to 12 hours; the page makes those, and the harness's access log does not keep them. Anything holding the
@@ -3262,8 +3291,9 @@ for v0.1.0, then installed and run by hand on Windows.
   (`setup.html`, state read by `src/gui/setup-view.js`), first-launch setup, its own harness and the update check, in
   the order of `managed.cjs` (wired in `managed-app.cjs`; real side effects in `managed-host.cjs`). Developer mode
   (`app.isPackaged` false and `ZEN_MANAGED` unset) is unchanged: no setup screen, no harness spawn, no update check;
-  `scripts/dev.sh`, `uv run pytest` and `npm test` work as before, but a bare `npm start` now shows only a page asking
-  for the dev scripts, since the app needs the harness's sign-in token (see `### Signing in to the harness API`).
+  `uv run pytest` and `npm test` work as before, and `scripts/dev.sh` is updated for the sign-in (unverified: it has
+  never run, see Unverified under `### Signing in to the harness API`), but a bare `npm start` now shows only a page
+  asking for the dev scripts, since the app needs the harness's sign-in token (see `### Signing in to the harness API`).
 - **Where things are.** `<resources>` holds `bin/` (uv, uvx from `scripts/fetch-uv.mjs`) and `harness/` (the Python
   packages from `src/`, `bot-prompts/`, `skills/`, `design-systems/`, `mcp.json`, and `packaging/harness/`'s
   `pyproject.toml` and `uv.lock`). `<userData>/runtime` (`runtime-paths.cjs`; `~/.config/OpenZenBot` on Linux,
@@ -3272,7 +3302,8 @@ for v0.1.0, then installed and run by hand on Windows.
   `env_file` and by `env-file.cjs`); `<userData>/logs` has the logs. The harness runs on port 8765 with
   `ZEN_USER_CONTENT=1`. The app makes one sign-in token per run and hands it to its harness on stdin; it adopts only
   its own live child. A leftover answering on the port is waited out for up to 60 s, then stopped and replaced only
-  when `<userData>/harness.json` names it by pid, start time and port; any other harness there is never stopped, and
+  when `<userData>/harness.json` records a pid still alive with its recorded start time, for this app's port (the app
+  does not tie that pid to what answers on the port); any other harness there is never stopped, and
   the setup page says another OpenZenBot is running (see `### Signing in to the harness API`). `curl` against the
   installed app's harness gets 401: nothing prints its token.
 - **Setup** (`setup.cjs`): checks free space, `uv python install --no-bin --no-registry` 3.12 (nothing in
