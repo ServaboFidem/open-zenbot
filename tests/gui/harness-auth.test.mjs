@@ -1,7 +1,9 @@
 // The main process's token helpers: the URL signer agrees with the harness's vectors; the token is random and URL-safe.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import fs, { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createRequire } from 'node:module';
 const { makeToken, signUrl, authHeaders, devToken } = createRequire(import.meta.url)('../../src/electron/harness-auth.cjs');
@@ -54,4 +56,61 @@ test('devToken answers an empty string when stdin ends or nothing comes', async 
   assert.equal(await devToken({ stdin: new PassThrough(), waitMs: 20 }), '');
   assert.equal(await devToken({ stdin: { isTTY: true, on() {} } }), '');
   assert.equal(await devToken({}), '');
+});
+
+// the one-time fallback file (developer mode, when stdin gives nothing)
+const NAME = 'dev-token-' + 'a1b2c3d4'.repeat(4);
+const fresh = () => {
+  const root = mkdtempSync(join(tmpdir(), 'zen-token-'));
+  const dir = join(root, 'vault-settings');
+  mkdirSync(dir);
+  return { root, dir };
+};
+const noStdin = () => ({ isTTY: true, on() {} });
+
+test('devToken: a line on stdin wins over a file', async () => {
+  const { root, dir } = fresh();
+  const file = join(dir, NAME);
+  writeFileSync(file, 'from-file\n');
+  const s = new PassThrough();
+  const p = devToken({ stdin: s, argv: ['--zen-token-file=' + file], fs, settingsDir: dir });
+  s.write('from-stdin\n');
+  assert.equal(await p, 'from-stdin');
+  assert.ok(existsSync(file));
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('devToken: with no stdin the file at the allowed place is read and deleted', async () => {
+  const { root, dir } = fresh();
+  const file = join(dir, NAME);
+  writeFileSync(file, '\uFEFFfile-token\r\nmore');
+  const t = await devToken({ stdin: noStdin(), argv: ['x', '--zen-token-file=' + file], fs, settingsDir: dir });
+  assert.equal(t, 'file-token');
+  assert.ok(!existsSync(file));
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('devToken: a wrong name, another folder, or a link gives nothing and leaves the file', async () => {
+  const { root, dir } = fresh();
+  const bad = join(dir, 'dev-token-short');
+  writeFileSync(bad, 'x\n');
+  const other = join(root, NAME);
+  writeFileSync(other, 'x\n');
+  const nested = join(dir, 'sub');
+  mkdirSync(nested);
+  writeFileSync(join(nested, NAME), 'x\n');
+  const target = join(root, 'target');
+  writeFileSync(target, 'x\n');
+  const link = join(dir, NAME);
+  let linked = true;
+  try { symlinkSync(target, link); } catch { linked = false; }
+  const cases = [bad, other, join(nested, NAME), join(dir, 'missing')];
+  if (linked) cases.push(link);
+  for (const f of cases) {
+    assert.equal(await devToken({ stdin: noStdin(), argv: ['--zen-token-file=' + f], fs, settingsDir: dir }), '', f);
+  }
+  for (const f of [bad, other, join(nested, NAME), target]) assert.ok(existsSync(f), f);
+  if (linked) assert.ok(existsSync(link));
+  assert.equal(await devToken({ stdin: noStdin(), argv: [], fs, settingsDir: dir }), '');
+  rmSync(root, { recursive: true, force: true });
 });

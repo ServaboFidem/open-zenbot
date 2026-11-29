@@ -5,6 +5,12 @@
 #   .\scripts\dev.ps1 -Build     # kept for compatibility; build always runs
 #   .\scripts\dev.ps1 -Port 9000 # harness on another port (ZEN_HARNESS_URL follows)
 #
+# The script makes the harness's sign-in token and gives it to the harness on its standard input (never an environment
+# variable or an argument). Electron's main process gets no standard input on Windows, so the app is given the token in
+# a one-time file in the vault's settings folder, readable by this account only, which the app deletes after reading
+# (--zen-token-file). After /health answers the script prints a link that signs a plain browser in: serve the GUI
+# with `npm run serve` (and ZEN_GUI_ORIGINS=app://openzenbot,http://127.0.0.1:8080 for the harness).
+#
 # A key in OPENROUTER_API_KEY binds the provider at start; without one the
 # harness starts unbound and the app's Settings page binds it.
 
@@ -28,12 +34,50 @@ Write-Host '== building the GUI'
 npm run build
 if ($LASTEXITCODE -ne 0) { throw "npm run build failed ($LASTEXITCODE)" }
 
+# 32 random bytes as URL-safe base64 without padding (43 characters)
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+[Array]::Clear($bytes, 0, $bytes.Length)
+
+# The settings folder beside the vault, found as the app finds it: ZEN_VAULT from the shell, else .env, else the default.
+function Get-SettingsDir {
+    $vault = $env:ZEN_VAULT
+    if (-not $vault) {
+        $envFile = Join-Path $root '.env'
+        if (Test-Path $envFile) {
+            foreach ($line in Get-Content $envFile) {
+                if ($line -match '^\s*(?:export\s+)?ZEN_VAULT\s*=\s*(.*?)\s*$') { $vault = $Matches[1].Trim('"', "'") }
+            }
+        }
+    }
+    if (-not $vault) { $vault = '~/.zen-agents/vault' }
+    if ($vault.StartsWith('~')) { $vault = Join-Path $HOME $vault.Substring(1).TrimStart('/', '\') }
+    if (-not [System.IO.Path]::IsPathRooted($vault)) { $vault = Join-Path $root $vault }
+    $vault = [System.IO.Path]::GetFullPath($vault).TrimEnd('\', '/')
+    return (Join-Path (Split-Path -Parent $vault) ((Split-Path -Leaf $vault) + '-settings'))
+}
+
 $env:ZEN_PORT = "$Port"
 $env:ZEN_HARNESS_URL = "http://127.0.0.1:$Port"
 
 Write-Host "== starting the harness on $($env:ZEN_HARNESS_URL)"
-$harness = Start-Process -FilePath 'uv' -ArgumentList 'run', 'python', '-m', 'src.harness.main' `
-    -WorkingDirectory $root -NoNewWindow -PassThru
+# The token goes in on standard input as ASCII with no byte-order mark (Windows PowerShell 5.1 has no
+# StandardInputEncoding: the process takes the console's input encoding, so that is set only while it starts).
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = (Get-Command uv).Source
+$psi.Arguments = 'run python -m src.harness.main --token-stdin'
+$psi.WorkingDirectory = $root
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $true
+$oldEncoding = [Console]::InputEncoding
+[Console]::InputEncoding = [System.Text.Encoding]::ASCII
+try { $harness = [System.Diagnostics.Process]::Start($psi) } finally { [Console]::InputEncoding = $oldEncoding }
+$harness.StandardInput.Write($token + "`n")
+$harness.StandardInput.Close()
+$tokenFile = $null
 
 try {
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
@@ -47,11 +91,22 @@ try {
     }
     if (-not $ready) { throw "the harness did not answer /health within $WaitSeconds s" }
     Write-Host "== harness ready: $($r.Content)"
+    Write-Host "Developer sign-in: http://127.0.0.1:8080/#token=$token"
+
+    # the one-time file: created empty, closed to this account only, and only then filled
+    $settings = Get-SettingsDir
+    New-Item -ItemType Directory -Force -Path $settings | Out-Null
+    $tokenFile = Join-Path $settings ('dev-token-' + (-join (1..32 | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })))
+    New-Item -ItemType File -Path $tokenFile | Out-Null
+    & icacls $tokenFile /inheritance:r /grant:r "$($env:USERNAME):(R,W,D)" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'could not restrict the sign-in file to this account' }
+    [System.IO.File]::WriteAllText($tokenFile, $token + "`n", [System.Text.Encoding]::ASCII)
 
     Write-Host '== opening the app (close the window to stop everything)'
-    npm start
+    npm start -- "--zen-token-file=$tokenFile"
 }
 finally {
+    if ($tokenFile -and (Test-Path $tokenFile)) { Remove-Item -Force $tokenFile }
     if (-not $harness.HasExited) {
         Write-Host '== stopping the harness'
         # uv spawns python as a child; take the whole tree down

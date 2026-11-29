@@ -35,11 +35,40 @@ function signUrl(token, url, nowMs = Date.now()) {
   return u.toString();
 }
 
+const TOKEN_FILE = /^dev-token-[0-9a-f]{32}$/;
+const FILE_FLAG = '--zen-token-file=';
+
+/**
+ * The one-time fallback file of developer mode: `--zen-token-file=<path>` names a file directly inside `settingsDir`
+ * called dev-token-<32 hex>, a regular file and not a link. Reads its first line and deletes it. Any failed check
+ * answers '' and leaves the file alone. Nothing about the path or the contents is logged.
+ */
+function tokenFromFile({ argv, fs, settingsDir }) {
+  try {
+    const arg = (argv || []).find(a => typeof a === 'string' && a.startsWith(FILE_FLAG));
+    if (!arg || !fs || !settingsDir) return '';
+    const path = require('node:path');
+    const file = path.resolve(arg.slice(FILE_FLAG.length));
+    if (!TOKEN_FILE.test(path.basename(file))) return '';
+    if (fs.realpathSync(path.dirname(file)) !== fs.realpathSync(settingsDir)) return '';
+    if (!fs.lstatSync(file).isFile()) return '';
+    const text = fs.readFileSync(file, 'utf8');
+    fs.unlinkSync(file);
+    return text.replace(/^\uFEFF/, '').split(/\r?\n/)[0].trim();
+  } catch { return ''; }
+}
+
 /**
  * Developer mode: scripts/dev.* start Electron with the token on stdin, one line. Answers it, or '' when none comes
- * within 2 s (a terminal, a closed stdin, nothing written). A leading BOM is dropped. Task 8 adds a file fallback.
+ * within 2 s (a terminal, a closed stdin, nothing written). A leading BOM is dropped. With nothing on stdin, the
+ * `--zen-token-file=` fallback is tried (see tokenFromFile).
  */
-function devToken({ stdin, waitMs = STDIN_WAIT_MS } = {}) {
+async function devToken({ stdin, waitMs = STDIN_WAIT_MS, argv, fs, settingsDir } = {}) {
+  const line = await stdinLine(stdin, waitMs);
+  return line || tokenFromFile({ argv, fs, settingsDir });
+}
+
+function stdinLine(stdin, waitMs) {
   return new Promise(resolve => {
     if (!stdin || stdin.isTTY || typeof stdin.on !== 'function') { resolve(''); return; }
     let buf = '';

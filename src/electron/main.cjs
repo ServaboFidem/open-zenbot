@@ -348,7 +348,7 @@ function startKeeper() {
 }
 app.whenReady().then(async () => {
   protocol.handle('app', serveApp);
-  if (!managed) harnessToken = await devToken({ stdin: process.stdin, argv: process.argv });
+  if (!managed) harnessToken = await devToken({ stdin: process.stdin, argv: process.argv, fs: require('node:fs'), settingsDir: settingsDir(process.env, vaultBase) });
   // the workspace page asks for the token once, synchronously, before its first request; setup.html never gets it
   ipcMain.on('harness:token', event => { event.returnValue = fromApp(event, 'index.html') ? harnessToken : ''; });
   // The app's IPC channels (Sentry adds its own when the DSN is set): the renderer asks for a directory or a file, the user
