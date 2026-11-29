@@ -199,7 +199,10 @@ def serve(app, host: str, port: int, on_started) -> None:
     import uvicorn
 
     server = make_server(uvicorn.Config(app, host=host, port=port, log_level="info", log_config=log_config()), on_started)
-    server.run()
+    try:
+        server.run()
+    except KeyboardInterrupt:  # uvicorn re-raises a captured Ctrl+C after shutting down; uvicorn.run swallows it too
+        pass
     if not server.started:
         raise SystemExit(3)  # uvicorn.run's own exit code for a server that did not start
 

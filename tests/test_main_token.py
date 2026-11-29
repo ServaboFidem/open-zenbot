@@ -143,3 +143,27 @@ def test_main_prints_the_ready_line_on_stdout_once_the_server_has_started(monkey
     assert "openzenbot-ready" not in seen[0]
     assert out.out.splitlines()[-1] == "openzenbot-ready " + api_auth.ready_proof(TOK, 8765)
     assert TOK not in out.out + out.err
+
+
+def test_serve_swallows_the_keyboard_interrupt_uvicorn_re_raises_after_shutdown(monkeypatch):
+    # uvicorn 0.54 re-raises a captured Ctrl+C once the server has shut down; uvicorn.run swallowed it, so serve does
+    import uvicorn
+
+    def run(self, sockets=None):
+        self.started = True
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(uvicorn.Server, "run", run)
+    harness_main.serve(object(), "127.0.0.1", 8765, lambda: None)  # returns, no traceback
+
+
+def test_serve_still_exits_3_when_interrupted_before_it_started(monkeypatch):
+    import uvicorn
+
+    def run(self, sockets=None):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(uvicorn.Server, "run", run)
+    with pytest.raises(SystemExit) as e:
+        harness_main.serve(object(), "127.0.0.1", 8765, lambda: None)
+    assert e.value.code == 3
