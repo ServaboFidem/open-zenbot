@@ -3,7 +3,7 @@ import json
 import pytest
 
 from src.harness.design_parts import PartRefused
-from src.harness.design_tweaks import Knob, apply, fmt, knobs, view
+from src.harness.design_tweaks import Knob, apply, fmt, knobs, knobs_of, view
 
 PAGE = '''<html><head><style data-zen-tweaks>
 :root {
@@ -207,3 +207,12 @@ def test_the_value_span_leaves_the_spaces_around_it():
 def test_a_huge_manifest_bound_drops_only_that_knob():
     huge = page([bad(max=10**400), ACCENT])
     assert [k.var for k in knobs(huge)] == ["--accent"]
+
+
+def test_knobs_of_reads_a_style_sheet_and_a_manifest():
+    css = ":root {\n  --accent: #2f6feb;\n  --radius: 8px;\n}\n"
+    manifest = json.dumps({"tweaks": [ACCENT, RADIUS]})
+    found = knobs_of(css, manifest)
+    assert [k.var for k in found] == ["--accent", "--radius"]
+    assert css[slice(*found[0].span)] == "#2f6feb" and css[slice(*found[1].span)] == "8px"
+    assert knobs_of(css, "not json") == [] and knobs_of("p{}", manifest) == []

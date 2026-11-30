@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import design_images, design_studio, design_tweaks
+from . import design_html, design_images, design_studio, design_tweaks
 from .design_studio import BRIDGE_MAX_BYTES, SnapshotRefused
 
 PAGE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\.html")
@@ -456,3 +456,46 @@ def is_current(vault_root: Path, slug: str, v: SiteVersion) -> bool:
     except (SiteRefused, SnapshotRefused, OSError):
         return False
     return True
+
+
+# ---- the served page and the site's tweaks --------------------------------------------------------------
+
+
+def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool) -> bytes:
+    """The page copy as it is served: a `<link rel="stylesheet" href="styles.css">` start tag (the href exactly
+    that) becomes `<style data-zen-site>` + the version's styles copy + `</style>`; pictures stay as the copy has
+    them; with `bridge`, the bridge goes in only when the result is within BRIDGE_MAX_BYTES. KeyError for a page
+    the version does not hold; SiteRefused when a copy cannot be read."""
+    copy = v.pages[page]
+    vdir = design_studio.versions_dir(_folder(vault_root, slug))
+    data = read_plain(vdir / copy)
+    if data is None:
+        raise SiteRefused("a page copy cannot be read")
+    if v.styles is not None:
+        css = read_plain(vdir / v.styles)
+        if css is None:
+            raise SiteRefused("the styles copy cannot be read")
+        html = data.decode("utf-8", "replace")
+        sheet = "<style data-zen-site>" + css.decode("utf-8", "replace") + "</style>"
+        for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
+            rel = el.attrs.get("rel", "").lower().split()
+            if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == STYLES:
+                html = html[:el.start[0]] + sheet + html[el.start[1]:]
+        data = html.encode("utf-8")
+    if bridge and len(data) <= BRIDGE_MAX_BYTES:
+        data = design_studio.with_bridge(data)
+    return data
+
+
+def live_knobs(folder: Path, pages: list[str]) -> tuple[str, list[design_tweaks.Knob]]:
+    """The tweaks of the working files: ("styles", knobs) when styles.css and tweaks.json give any, else
+    ("inline", knobs) read from the entry page's own tweaks blocks."""
+    styles, tweaks = _shared(folder)
+    if styles is not None and tweaks is not None:
+        found = design_tweaks.knobs_of(styles.decode("utf-8"), tweaks.decode("utf-8", "replace"))
+        if found:
+            return "styles", found
+    if not pages:
+        return "inline", []
+    page = read_plain(folder / entry_of(pages))
+    return "inline", design_tweaks.knobs(page.decode("utf-8", "replace")) if page is not None else []

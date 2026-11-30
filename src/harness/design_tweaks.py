@@ -176,17 +176,14 @@ def _knob(entry: object, css: str, active: str, base: int,
     return knob
 
 
-def knobs(html: str) -> list[Knob]:
+def knobs_of(css: str, manifest: str, base: int = 0) -> list[Knob]:
+    """The knobs a style text and a manifest text declare; spans are offsets in `css` plus `base`."""
     try:
-        found = _sources(html)
-        if found is None:
-            return []
-        css, base, raw = found
-        if len(raw) > MANIFEST_MAX:
+        if len(manifest) > MANIFEST_MAX:
             return []
         active = _uncommented(css)
         block = _block(active)
-        data = json.loads(raw)
+        data = json.loads(manifest)
         entries = data.get("tweaks") if isinstance(data, dict) else None
         if block is None or not isinstance(entries, list):
             return []
@@ -198,6 +195,17 @@ def knobs(html: str) -> list[Knob]:
         return out
     except Exception:
         return []
+
+
+def knobs(html: str) -> list[Knob]:
+    try:
+        found = _sources(html)
+    except Exception:
+        return []
+    if found is None:
+        return []
+    css, base, raw = found
+    return knobs_of(css, raw, base)
 
 
 def fmt(knob: Knob, value: object) -> str:

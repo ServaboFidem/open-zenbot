@@ -430,3 +430,80 @@ def test_an_attachment_whose_name_no_record_could_hold_is_no_page_and_leaves_no_
     after = design_sites.history(vault, "site", conv)
     assert [x.version for x in after] == [1, 2, 3]
     assert [(b.pages, b.att_ids) for b in before] == [(a.pages, a.att_ids) for a in after[:2]]
+
+
+# ---- the served page and the site's tweaks -------------------------------------------------------------
+
+_MANIFEST = json.dumps({"tweaks": [{"var": "--b", "label": "B", "type": "color"}]})
+
+
+def test_a_style_sheet_closing_a_style_tag_is_refused_when_a_version_is_taken(vault):
+    _site(vault, {"index.html": "<p>a</p>"}, styles="p{} </STYLE><script>x</script>")
+    with pytest.raises(design_sites.SiteRefused, match="closing style tag"):
+        design_sites.snapshot_site(vault, "site", None, design_sites.BY_DESIGNER)
+
+
+def test_the_served_page_inlines_only_the_exact_style_sheet_link(vault):
+    page = ('<head><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="./styles.css">'
+            '<link rel="icon" href="styles.css"></head><body></body>')
+    _site(vault, {"index.html": page}, styles="p{color:red}")
+    v = design_sites.snapshot_site(vault, "site", None, design_sites.BY_DESIGNER)
+    out = design_sites.page_html(vault, "site", v, "index.html", bridge=False).decode()
+    assert out.count("<style data-zen-site>p{color:red}</style>") == 1
+    assert 'href="./styles.css"' in out and 'rel="icon"' in out and "data-zen-bridge" not in out
+
+
+def test_a_link_stays_when_the_version_has_no_style_sheet(vault):
+    page = '<head><link rel="stylesheet" href="styles.css"></head><body></body>'
+    _site(vault, {"index.html": page})
+    v = design_sites.snapshot_site(vault, "site", None, design_sites.BY_DESIGNER)
+    out = design_sites.page_html(vault, "site", v, "index.html", bridge=True).decode()
+    assert '<link rel="stylesheet" href="styles.css">' in out and "data-zen-site" not in out
+
+
+def test_the_bridge_goes_in_only_below_the_cap_after_inlining(vault):
+    styles = "a" * 199_000
+    link = '<link rel="stylesheet" href="styles.css">'
+    cap = design_studio.BRIDGE_MAX_BYTES
+    small = _site(vault, {"index.html": link + "x" * (4_000_000 - len(link))}, styles=styles, slug="small")
+    big = _site(vault, {"index.html": link + "x" * (cap - 1_000 - len(link))}, styles=styles, slug="big")
+    vs = design_sites.snapshot_site(vault, "small", None, design_sites.BY_DESIGNER)
+    vb = design_sites.snapshot_site(vault, "big", None, design_sites.BY_DESIGNER)
+    assert b"data-zen-bridge" in design_sites.page_html(vault, "small", vs, "index.html", bridge=True)
+    out = design_sites.page_html(vault, "big", vb, "index.html", bridge=True)
+    assert len(out) > cap and b"data-zen-bridge" not in out
+    assert small.is_dir() and big.is_dir()
+
+
+def test_a_page_not_in_the_version_is_a_key_error(vault):
+    _site(vault, {"index.html": "<p>a</p>"})
+    v = design_sites.snapshot_site(vault, "site", None, design_sites.BY_DESIGNER)
+    with pytest.raises(KeyError):
+        design_sites.page_html(vault, "site", v, "missing.html", bridge=True)
+
+
+def test_a_copy_that_cannot_be_read_is_refused(vault):
+    f = _site(vault, {"index.html": "<p>a</p>"})
+    v = design_sites.snapshot_site(vault, "site", None, design_sites.BY_DESIGNER)
+    (f / ".versions" / v.pages["index.html"]).unlink()
+    with pytest.raises(design_sites.SiteRefused):
+        design_sites.page_html(vault, "site", v, "index.html", bridge=False)
+
+
+_INLINE = ('<html><head><style data-zen-tweaks>\n:root {\n  --a: #111111;\n}\n</style>'
+           '<script type="application/json" data-zen-tweaks>'
+           '{"tweaks": [{"var": "--a", "label": "A", "type": "color"}]}</script></head><body></body></html>')
+
+
+def test_live_knobs_prefer_the_style_sheet_once_it_holds_a_block(vault):
+    f = _site(vault, {"index.html": _INLINE}, styles=":root {\n  --b: #222222;\n}\n", tweaks=_MANIFEST)
+    where, found = design_sites.live_knobs(f, ["index.html"])
+    assert where == "styles" and [k.var for k in found] == ["--b"]
+
+
+def test_an_old_page_keeps_its_inline_knobs_without_a_style_sheet(vault):
+    f = _site(vault, {"index.html": _INLINE, "about.html": "<p>b</p>"})
+    where, found = design_sites.live_knobs(f, ["about.html", "index.html"])
+    assert where == "inline" and [k.var for k in found] == ["--a"]
+    f2 = _site(vault, {"about.html": "<p>b</p>"}, styles="p{}", tweaks=_MANIFEST, slug="other")
+    assert design_sites.live_knobs(f2, ["about.html"]) == ("inline", [])
