@@ -1,0 +1,181 @@
+"""TailscaleService with a stand-in CLI. No program runs."""
+
+import asyncio
+
+import httpx
+import pytest
+
+from src.harness.api import Harness, create_app
+from src.harness.config import HarnessConfig
+from src.memory.ledger import Ledger
+from src.skills.catalog import Catalog
+from src.tailscale.service import ServeRefused, TailscaleService
+from tests.conftest import ScriptedProvider
+from tests.tailscale.fake import FakeCli
+
+NAME = "pc.tail1234.ts.net"
+
+
+def service(vault, cli, **kw):
+    return TailscaleService(cli, 8765, Ledger(vault), **kw)
+
+
+def serve_entries(svc):
+    return [e.data for e in svc.ledger.iter() if e.kind == "tailscale" and e.data.get("event") == "serve"]
+
+
+async def test_starts_missing_then_refresh_learns_the_name(vault):
+    svc = service(vault, FakeCli())
+    assert svc.state.state == "missing"
+    assert svc.allowed_names() == frozenset()
+    st = await svc.refresh()
+    assert st.state == "off" and st.name == NAME
+    assert svc.state is st
+    assert svc.allowed_names() == frozenset({NAME})
+
+
+async def test_refresh_learns_the_name(vault):
+    svc = service(vault, FakeCli(serve="serve_ours.json"))
+    st = await svc.refresh()
+    assert (st.state, st.address) == ("on", f"https://{NAME}/")
+    assert NAME in svc.allowed_names()
+
+
+async def test_a_cli_error_gives_its_state(vault):
+    from src.tailscale.cli import TailscaleError
+
+    svc = service(vault, FakeCli(fail=TailscaleError("missing")))
+    assert (await svc.refresh()).state == "missing"
+    svc.cli.fail = TailscaleError("timeout")
+    assert (await svc.refresh()).state == "unknown"
+
+
+async def test_set_serve_on_runs_serve_on_only_from_off(vault):
+    cli = FakeCli()
+    svc = service(vault, cli)
+    await svc.refresh()
+    st = await svc.set_serve(True)
+    assert st.state == "on" and ("serve_on", 8765) in cli.calls
+    assert serve_entries(svc)[-1] == {"event": "serve", "on": True, "ok": True, "error": ""}
+    cli.calls.clear()
+    with pytest.raises(ServeRefused) as e:  # already on: no second serve_on
+        await svc.set_serve(True)
+    assert e.value.state.state == "on"
+    assert not [c for c in cli.calls if isinstance(c, tuple)]
+    cli.serve_fx = "serve_other.json"  # someone else's serve on 443
+    with pytest.raises(ServeRefused):
+        await svc.set_serve(True)
+    assert not [c for c in cli.calls if isinstance(c, tuple)]
+
+
+async def test_set_serve_off_never_touches_taken(vault):
+    cli = FakeCli(serve="serve_other.json")
+    svc = service(vault, cli)
+    await svc.refresh()
+    assert svc.state.state == "taken"
+    with pytest.raises(ServeRefused) as e:
+        await svc.set_serve(False)
+    assert e.value.state.state == "taken"
+    assert "serve_off" not in cli.calls
+    assert serve_entries(svc)[-1]["ok"] is False
+
+
+async def test_set_serve_off_from_on_and_funnel(vault):
+    cli = FakeCli(serve="serve_ours.json")
+    svc = service(vault, cli)
+    await svc.refresh()
+    assert (await svc.set_serve(False)).state == "off"
+    cli.serve_fx = "serve_ours_funnel.json"
+    await svc.refresh()
+    assert (await svc.set_serve(False)).state == "off"
+    assert cli.calls.count("serve_off") == 2
+
+
+async def test_a_failed_serve_gives_its_kind(vault):
+    cli = FakeCli()
+    svc = service(vault, cli)
+    await svc.refresh()
+    cli.serve_error = "not_allowed"
+    st = await svc.set_serve(True)
+    assert st.state == "not_allowed" and svc.state is st
+    assert serve_entries(svc)[-1] == {"event": "serve", "on": True, "ok": False, "error": "not_allowed"}
+
+
+async def test_on_change_sees_each_new_state(vault):
+    seen = []
+    cli = FakeCli()
+    svc = service(vault, cli, on_change=lambda s: seen.append(s.state))
+    await svc.refresh()
+    await svc.refresh()  # the same: not called again
+    await svc.set_serve(True)
+    assert seen == ["off", "on"]
+
+
+@pytest.fixture
+async def harness(vault, tmp_path):
+    c = HarnessConfig(vault_root=vault, skills_dir=tmp_path, shell_cwd=tmp_path)
+    c.validate()
+    h = Harness(config=c, provider=ScriptedProvider(), ledger=Ledger(c.vault_root), catalog=Catalog())
+    yield h
+    await h.discover.close()
+    await h.mail.close()
+    await h.telnyx.close()
+
+
+async def test_funnel_drops_the_name_and_blocks_pairing(harness):
+    harness.tailscale.cli = FakeCli(serve="serve_ours.json")
+    await harness.tailscale.refresh()
+    assert NAME in harness.tailscale.allowed_names()
+    assert harness.tailscale_address() == f"https://{NAME}/"
+    harness.tailscale.cli.serve_fx = "serve_ours_funnel.json"
+    await harness.tailscale.refresh()
+    assert harness.tailscale.state.state == "funnel"
+    assert NAME not in harness.tailscale.allowed_names()
+    assert harness.tailscale_address() is None
+    app = create_app(harness)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        assert (await c.post("/phones/pairing", json={})).status_code == 409
+        r = await c.get("/tailscale/status", headers={"host": NAME})
+        assert r.status_code == 400
+
+
+async def test_the_name_reaches_the_app_through_the_host_check(harness):
+    harness.tailscale.cli = FakeCli(serve="serve_ours.json")
+    await harness.tailscale.refresh()
+    app = create_app(harness)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=f"http://{NAME}") as c:
+        assert (await c.get("/tailscale/status")).status_code == 200
+        assert (await c.post("/phones/pairing", json={})).status_code == 200
+
+
+async def test_loop_outlives_errors(vault):
+    cli = FakeCli(fail=RuntimeError("boom"))
+    svc = service(vault, cli, interval_s=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(svc.run(stop))
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if svc.state.state == "off":
+            break
+    assert svc.state.state == "off"
+    stop.set()
+    await asyncio.wait_for(task, 1)
+
+
+async def test_loop_ends_promptly_on_stop(vault):
+    svc = service(vault, FakeCli(), interval_s=3600)
+    stop = asyncio.Event()
+    task = asyncio.create_task(svc.run(stop))
+    await asyncio.sleep(0.05)
+    stop.set()
+    await asyncio.wait_for(task, 1)
+
+
+async def test_leaving_on_voids_the_code(harness):
+    harness.tailscale.cli = FakeCli(serve="serve_ours.json")
+    await harness.tailscale.refresh()
+    harness.pairing.make()
+    assert harness.pairing.status()["live"]
+    harness.tailscale.cli.serve_fx = "serve_empty.json"
+    await harness.tailscale.refresh()
+    assert not harness.pairing.status()["live"]
