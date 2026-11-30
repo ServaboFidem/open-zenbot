@@ -487,9 +487,12 @@ only in tests, against a fake CLI (see Unverified).
     `Web["<name>:443"].Handlers` is exactly `{"/": {"Proxy": "http://127.0.0.1:<this harness's port>"}}`). Its
     address is `https://<name>/`.
   - `taken`: "Tailscale already serves something on this computer's HTTPS port. Remove it to use ZenBot from your
-    phone." (the top-level `TCP` has `443` or `Web` has `<name>:443`, not ZenBot's; a `Foreground` session, from a
-    serve run without `--bg`, is read only for its `AllowFunnel`, so its 443 handler is not `taken`). A harness on another port (a developer's) sees
-    the installed app's handler as `taken`, and the other way round.
+    phone." (the top-level `TCP` has `443` or `Web` has `<name>:443`, not ZenBot's; or a `Foreground` session, from a
+    serve run without `--bg`, has `TCP` `443` or `Web` `<name>:443` with a handler that is not exactly ZenBot's). A
+    foreground handler is never ZenBot's own: `ours` reads the top level only, so a foreground session holding exactly
+    ZenBot's handler is neither `on` nor `taken`, and ZenBot's own top-level handler stays `on` beside a foreground
+    one. Funnel still wins over `taken`. A harness on another port (a developer's) sees the installed app's handler as
+    `taken`, and the other way round.
   - `off`: "ZenBot is not reachable from your tailnet."
 - **The read and the switch** (`src/tailscale/service.py` `TailscaleService`). Every CLI call runs in a worker thread
   under one lock. The state is read in the `lifespan` at start and every 60 s (`interval_s`) until shutdown; the loop

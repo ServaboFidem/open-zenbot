@@ -167,3 +167,44 @@ def test_services_is_not_read():
     serve = fx("serve_ours.json")
     serve["Services"] = ["anything", {"AllowFunnel": True}]
     check(state.read(fx("status_running.json"), serve, 8765), "on", "https://pc.tail1234.ts.net/")
+
+
+ZEN = {"/": {"Proxy": "http://127.0.0.1:8765"}}
+
+
+def test_a_foreground_443_handler_not_zenbots_is_taken():
+    for session in ({"TCP": {"443": {"HTTPS": True}}},
+                    {"Web": {"pc.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}},
+                    {"TCP": {"443": {"HTTPS": True}},
+                     "Web": {"pc.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}}}}}):
+        serve = fx("serve_empty.json")
+        serve["Foreground"] = {"session-1": session}
+        check(state.read(fx("status_running.json"), serve, 8765), "taken")
+
+
+def test_a_foreground_handler_is_never_zenbots_own():
+    serve = fx("serve_empty.json")
+    serve["Foreground"] = {"session-1": {"TCP": {"443": {"HTTPS": True}},
+                                         "Web": {"pc.tail1234.ts.net:443": {"Handlers": ZEN}}}}
+    check(state.read(fx("status_running.json"), serve, 8765), "off")  # not on, and not taken either
+
+
+def test_a_foreground_handler_on_another_port_or_name_is_not_taken():
+    serve = fx("serve_empty.json")
+    serve["Foreground"] = {"session-1": {"TCP": {"8443": {"HTTPS": True}},
+                                         "Web": {"pc.tail1234.ts.net:8443": {"Handlers": ZEN},
+                                                 "other.tail1234.ts.net:443": {"Handlers": ZEN}}}}
+    check(state.read(fx("status_running.json"), serve, 8765), "off")
+
+
+def test_zenbots_top_level_handler_stays_on_beside_a_foreground_one():
+    serve = fx("serve_ours.json")
+    serve["Foreground"] = {"session-1": {"TCP": {"443": {"HTTPS": True}}}}
+    check(state.read(fx("status_running.json"), serve, 8765), "on", "https://pc.tail1234.ts.net/")
+
+
+def test_funnel_still_wins_over_a_foreground_taken():
+    serve = fx("serve_empty.json")
+    serve["Foreground"] = {"session-1": {"TCP": {"443": {"HTTPS": True}},
+                                         "AllowFunnel": {"pc.tail1234.ts.net:443": True}}}
+    check(state.read(fx("status_running.json"), serve, 8765), "funnel")

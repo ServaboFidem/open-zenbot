@@ -92,22 +92,25 @@ def _read(status: dict, serve: dict, port: int) -> State:
     if not magic or not certs:
         return _make("no_https", name, "https://login.tailscale.com/admin/dns")
     web, tcp, funnel = _part(serve, "Web"), _part(serve, "TCP"), _part(serve, "AllowFunnel")
-    # A foreground session (`tailscale serve` or `funnel` without --bg) is a serve config of its own; only its
-    # AllowFunnel is read, but each part is checked. `Services` is not read.
-    funnels = [funnel]
+    key = f"{name}:443"
+    # A foreground session (`tailscale serve` or `funnel` without --bg) is a serve config of its own: its AllowFunnel
+    # counts as the top level's, and a 443 handler in it that is not exactly ZenBot's makes the port taken. It is never
+    # ZenBot's own (`ours` reads the top level only: ZenBot serves with --bg). `Services` is not read.
+    funnels, taken = [funnel], "443" in tcp or key in web
     for session in _part(serve, "Foreground").values():
         session = _dict(session)
-        _part(session, "Web"), _part(session, "TCP")
+        s_web, s_tcp = _part(session, "Web"), _part(session, "TCP")
         funnels.append(_part(session, "AllowFunnel"))
+        if ("443" in s_tcp or key in s_web) and not ours(session, name, port):
+            taken = True
     # Funnel on for this machine's name on any port, whatever serves it: ZenBot's name is open to the internet
     prefix = f"{name}:"
     open_ports = [int(k[len(prefix):]) for f in funnels for k, v in f.items()
                   if v and isinstance(k, str) and k.startswith(prefix) and PORT.fullmatch(k[len(prefix):])]
     if open_ports:
         return _make("funnel", name, f"tailscale funnel --https={min(open_ports)} off")
-    key = f"{name}:443"
     if ours(serve, name, port):
         return _make("on", name)
-    if "443" in tcp or key in web:
+    if taken:
         return _make("taken", name)
     return _make("off", name)
