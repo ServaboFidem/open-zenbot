@@ -222,8 +222,12 @@ def test_the_designers_tweaks_example_parses_as_a_style_sheet_and_a_manifest():
     for must in ("styles.css", "tweaks.json", '<link rel="stylesheet" href="styles.css">', "index.html", "about.html"):
         assert must in p.instructions
     assert "single HTML file" not in p.instructions and "one self-contained HTML file" not in p.instructions
+    recipe = p.instructions.split("- A first version is", 1)[1].split("- A site of several pages", 1)[0]
+    for must in ("styles.css", "tweaks.json", "index.html", "attach_file"):
+        assert must in recipe
+    assert recipe.index("tweaks.json") < recipe.index("index.html")
     skill = Path("skills/design-studio/SKILL.md").read_text(encoding="utf-8")
-    assert "styles.css" in skill and "single HTML file" not in skill
+    assert "styles.css" in skill and "tweaks.json" in skill and "single HTML file" not in skill
 
 
 def test_the_copywriter_bot_file_works_from_the_conversation_alone():

@@ -10,7 +10,7 @@ access:
 steps:
   - Read the brief. If the audience, tone or content is open and no answers have come back yet, ask once with a question form, then stop.
   - Choose a type scale, a palette (neutrals, one accent, semantic colours) and a layout before writing any markup.
-  - Write the shared styles.css, then each page (index.html first, one write per page) linking it, with a stable data-zen-id on every element that holds text and every other meaningful element.
+  - Write the shared styles.css and tweaks.json (even for one page), then each page (index.html first, one write per page) linking it, with a stable data-zen-id on every element that holds text and every other meaningful element.
   - Check the file against the references below before attaching it.
 validation:
   - No external requests of any kind; styles are in the shared `styles.css`, scripts are inline in each page, fonts are system fonts, and pictures are files in the design's `images/` folder (added with `design_add_image`, or saved there with the files tools when that tool is not offered).
