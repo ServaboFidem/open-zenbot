@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
 import { DESKTOP_LINE, SECTION_NOTE, canSwitch, countdown, curlLine, expiresLine, pairLink, pollMs, qrModules } from './phone.js';
+import { createLatest } from './skilltuner.js';
 import './mail.css';
 
 const message = e => String(e?.detail || e?.message || 'Something went wrong. Try again.');
@@ -29,23 +30,34 @@ export function PhoneSettings({ api, online, notify }) {
   const [copied, setCopied] = useState(false);
   const live = useRef(false);               // a code is out, to be voided on unmount
   const alive = useRef(true);
+  const latest = useRef(createLatest());
+  const pairingRef = useRef(null);
   const pairing = list?.pairing;
 
+  // Only the newest read's answer is applied (createLatest), so a poll and an action's read cannot overwrite each other.
   async function load() {
+    const token = latest.current.start();
     try {
       const [st, ls] = await Promise.all([phones.status(), phones.list()]);
-      if (!alive.current) return;
+      if (!alive.current || !latest.current.fresh(token)) return;
       setStatus(st); setList(ls);
+      pairingRef.current = ls.pairing;
       if (!ls.pairing?.live) { live.current = false; setCode(null); }
-    } catch (e) { if (alive.current) setError(message(e)); }
+    } catch (e) { if (alive.current && latest.current.fresh(token)) setError(message(e)); }
   }
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => { if (online) load(); }, [online]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // a self-rescheduling poll: the next read is armed after every read, failed or not
   useEffect(() => {
     if (!online) return undefined;
-    const t = setTimeout(load, pollMs(pairing));
-    return () => clearTimeout(t);
-  }, [online, status, list]);  // eslint-disable-line react-hooks/exhaustive-deps
+    let timer;
+    let stopped = false;
+    const tick = async () => {
+      await load();
+      if (!stopped) timer = setTimeout(tick, pollMs(pairingRef.current));
+    };
+    tick();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [online]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!code) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);

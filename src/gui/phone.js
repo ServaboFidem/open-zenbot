@@ -1,11 +1,12 @@
 import qrcode from 'qrcode-generator';
 
 // Decisions for Settings > Phone (PhoneSettings.jsx): plain functions, tested by node.
-export const SECTION_NOTE = 'Only devices signed in to your own Tailscale network can reach this address. Turning it off, or signing a phone out, ends its access.';
+export const SECTION_NOTE = "Any device signed in to your tailnet can reach this address. It still needs a paired phone's sign-in.";
 export const DESKTOP_LINE = "The desktop app's own sign-in ends when ZenBot quits: restart ZenBot to end it.";
 
-// The switch works only from a settled state: off, or on. Anything else needs a fix made outside ZenBot first.
-export const canSwitch = state => state === 'off' || state === 'on';
+// The switch is offered from off, on and funnel (the harness refuses what it cannot do, with a sentence). Anything
+// else needs a fix made outside ZenBot first.
+export const canSwitch = state => state === 'off' || state === 'on' || state === 'funnel';
 
 export const pairLink = (host, code) => `openzenbot-pair:v1?host=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}`;
 

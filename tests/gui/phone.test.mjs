@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { canSwitch, pairLink, curlLine, qrModules, countdown, expiresLine, pollMs, SECTION_NOTE, DESKTOP_LINE } from '../../src/gui/phone.js';
 
-test('only off and on can be switched', () => {
-  for (const s of ['off', 'on']) assert.equal(canSwitch(s), true, s);
-  for (const s of ['missing', 'not_allowed', 'unknown', 'stopped', 'no_https', 'funnel', 'taken', '', undefined]) assert.equal(canSwitch(s), false, String(s));
+test('off, on and funnel can be switched', () => {
+  for (const s of ['off', 'on', 'funnel']) assert.equal(canSwitch(s), true, s);
+  for (const s of ['missing', 'not_allowed', 'unknown', 'stopped', 'no_https', 'taken', '', undefined]) assert.equal(canSwitch(s), false, String(s));
 });
 test('the pairing link and the curl line', () => {
   assert.equal(pairLink('pc.t.ts.net', 'a_b-c'), 'openzenbot-pair:v1?host=pc.t.ts.net&code=a_b-c');
@@ -32,7 +32,7 @@ test('expiresLine and pollMs', () => {
 });
 test('the fixed sentences', () => {
   assert.equal(DESKTOP_LINE, "The desktop app's own sign-in ends when ZenBot quits: restart ZenBot to end it.");
-  assert.ok(SECTION_NOTE.length > 20);
+  assert.equal(SECTION_NOTE, "Any device signed in to your tailnet can reach this address. It still needs a paired phone's sign-in.");
 });
 test('PhoneSettings.jsx avoids raw html and browser storage', () => {
   const src = readFileSync(new URL('../../src/gui/PhoneSettings.jsx', import.meta.url), 'utf8');
