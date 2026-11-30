@@ -1,4 +1,5 @@
 import subprocess
+import sys
 
 import pytest
 
@@ -91,3 +92,17 @@ def test_default_binary_is_looked_up_at_call_time():
     with pytest.raises(TailscaleError) as e:
         TailscaleCli(run=lambda argv: (0, "{}", "")).status()
     assert e.value.kind == "missing"
+
+
+def test_default_run_decodes_utf8_whatever_the_locale():
+    payload = '{"Peer": "café ☃"}'.encode("utf-8") + b"\x81"  # 0x81 is undefined in cp1252
+    code = f"import sys; sys.stdout.buffer.write({payload!r})"
+    rc, out, err = cli.default_run([sys.executable, "-c", code])
+    assert rc == 0 and "café ☃" in out
+
+
+def test_unexpected_exception_is_failed_without_message():
+    c, _ = make(ValueError("leaky-output"))
+    with pytest.raises(TailscaleError) as e:
+        c.serve_on(8765)
+    assert e.value.kind == "failed" and "leaky-output" not in str(e.value)

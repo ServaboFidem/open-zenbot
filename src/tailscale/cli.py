@@ -43,7 +43,7 @@ def _search() -> str | None:
 
 def default_run(argv: list[str]) -> tuple[int, str, str]:
     extra: dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_S, shell=False,
+    r = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, shell=False,
                        stdin=subprocess.DEVNULL, **extra)
     return r.returncode, r.stdout or "", r.stderr or ""
 
@@ -64,6 +64,8 @@ class TailscaleCli:
             raise TailscaleError("timeout") from None
         except OSError:
             raise TailscaleError("missing") from None
+        except Exception:  # nothing raw escapes: a message could hold output
+            raise TailscaleError("failed") from None
         if code != 0:
             raise TailscaleError("not_allowed" if DENIED.search(err or "") else "failed")
         return out
