@@ -123,3 +123,47 @@ def test_ours_is_the_exact_handler():
     assert not state.ours(funnel_on(443, "http://localhost:8765"), "pc.tail1234.ts.net", 8765)
     assert not state.ours(fx("serve_empty.json"), "pc.tail1234.ts.net", 8765)
     assert not state.ours({"Web": []}, "pc.tail1234.ts.net", 8765)
+
+
+def test_funnel_in_a_foreground_session_is_funnel():
+    serve = fx("serve_ours.json")
+    serve["Foreground"] = {"session-1": {"TCP": {"8443": {"HTTPS": True}},
+                                         "AllowFunnel": {"pc.tail1234.ts.net:8443": True}}}
+    st = state.read(fx("status_running.json"), serve, 8765)
+    check(st, "funnel")
+    assert st.fix == "tailscale funnel --https=8443 off"
+    serve["Foreground"] = {"session-1": {"AllowFunnel": {"other.tail1234.ts.net:443": True}}, "session-2": {}}
+    check(state.read(fx("status_running.json"), serve, 8765), "on", "https://pc.tail1234.ts.net/")
+
+
+def test_any_truthy_allow_funnel_is_funnel():
+    for value in (1, "yes", {"x": 1}, [1]):
+        serve = fx("serve_ours.json")
+        serve["AllowFunnel"] = {"pc.tail1234.ts.net:443": value}
+        check(state.read(fx("status_running.json"), serve, 8765), "funnel")
+    for value in (0, "", None, False, {}):
+        serve = fx("serve_ours.json")
+        serve["AllowFunnel"] = {"pc.tail1234.ts.net:443": value}
+        check(state.read(fx("status_running.json"), serve, 8765), "on", "https://pc.tail1234.ts.net/")
+
+
+def test_a_serve_part_that_is_not_a_map_is_unknown():
+    for key in ("Web", "TCP", "AllowFunnel", "Foreground"):
+        for odd in ([], "", 0, False, "x", [1]):
+            serve = fx("serve_ours.json")
+            serve[key] = odd
+            check(state.read(fx("status_running.json"), serve, 8765), "unknown")
+    for odd in ([], "x", 0, None):
+        serve = fx("serve_ours.json")
+        serve["Foreground"] = {"session-1": odd}
+        check(state.read(fx("status_running.json"), serve, 8765), "unknown")
+    for key in ("Web", "TCP", "AllowFunnel"):
+        serve = fx("serve_ours.json")
+        serve["Foreground"] = {"session-1": {key: []}}
+        check(state.read(fx("status_running.json"), serve, 8765), "unknown")
+
+
+def test_services_is_not_read():
+    serve = fx("serve_ours.json")
+    serve["Services"] = ["anything", {"AllowFunnel": True}]
+    check(state.read(fx("status_running.json"), serve, 8765), "on", "https://pc.tail1234.ts.net/")

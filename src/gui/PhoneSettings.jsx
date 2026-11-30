@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
-import { DESKTOP_LINE, SECTION_NOTE, canSwitch, countdown, curlLine, expiresLine, pairLink, pollMs, qrModules } from './phone.js';
+import { DESKTOP_LINE, SECTION_NOTE, canSwitch, countdown, curlLine, expiresLine, pairLink, pollMs, qrModules, switchedOn } from './phone.js';
 import { createLatest } from './skilltuner.js';
 import './mail.css';
 
@@ -74,7 +74,9 @@ export function PhoneSettings({ api, online, notify }) {
   const toggle = on => act('serve', () => phones.serve(on));
   async function makeCode() {
     const r = await act('code', () => phones.makeCode());
-    if (r) { live.current = true; setCode(r); setNow(Date.now()); }
+    if (!r) return;
+    if (!alive.current) { phones.voidCode().catch(() => {}); return; }  // the section went while the code was made
+    live.current = true; setCode(r); setNow(Date.now());
   }
   async function voidCode() {
     live.current = false; setCode(null);
@@ -101,7 +103,7 @@ export function PhoneSettings({ api, online, notify }) {
       {fix && (fix.startsWith('https://')
         ? <p className="field-hint"><a href={fix} target="_blank" rel="noreferrer">{fix}</a></p>
         : <p className="field-hint"><code>{fix}</code> <Button size="small" appearance="outline" onClick={() => copy(fix)}>{copied ? 'Copied' : 'Copy'}</Button></p>)}
-      <Switch label="Reach ZenBot from your phone" checked={on} disabled={!canSwitch(status.state) || busy !== ''}
+      <Switch label="Reach ZenBot from your phone" checked={switchedOn(status.state)} disabled={!canSwitch(status.state) || busy !== ''}
         onChange={(e, d) => toggle(d.checked)}/>
     </>}
     {error && <p className="form-error" role="alert">{error}</p>}
@@ -118,7 +120,8 @@ export function PhoneSettings({ api, online, notify }) {
           <Qr text={pairLink(status.name || '', code.code)}/>
           <p>Code: <code>{code.code}</code></p>
           <p className="field-hint">Or from a terminal:</p>
-          <p><code>{curlLine(address, code.code)}</code> <Button size="small" appearance="outline" onClick={() => copy(curlLine(address, code.code))}>Copy</Button></p>
+          {/* no Copy here: the line carries the code, which must not reach the clipboard unless copied by hand */}
+          <p><code>{curlLine(address, code.code)}</code></p>
           <p className="field-hint">{left}</p>
           <Button appearance="outline" disabled={busy !== ''} onClick={voidCode}>Cancel this code</Button>
         </> : <>

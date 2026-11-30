@@ -31,7 +31,7 @@ async def test_starts_missing_then_refresh_learns_the_name(vault):
     st = await svc.refresh()
     assert st.state == "off" and st.name == NAME
     assert svc.state is st
-    assert svc.allowed_names() == frozenset({NAME})
+    assert svc.allowed_names() == frozenset()  # admitted only while on
 
 
 async def test_refresh_learns_the_name(vault):
@@ -232,3 +232,29 @@ async def test_set_serve_off_from_funnel_needs_our_handler(vault):
     assert e.value.state.state == "funnel"
     assert "serve_off" not in cli.calls
     assert serve_entries(svc)[-1]["ok"] is False
+
+
+async def test_the_name_is_admitted_only_while_on(vault):
+    from src.tailscale.cli import TailscaleError
+
+    cli = FakeCli(serve="serve_ours.json")
+    svc = service(vault, cli)
+    for good_off in [("status_running.json", "serve_empty.json"),  # off
+                     ("status_running.json", "serve_other.json"),  # taken
+                     ("status_no_certs.json", "serve_ours.json"),  # no_https
+                     ("status_stopped.json", "serve_ours.json"),  # stopped
+                     ("status_running.json", "serve_ours_funnel.json")]:  # funnel
+        cli.status_fx, cli.serve_fx = "status_running.json", "serve_ours.json"
+        assert (await svc.refresh()).state == "on" and svc.allowed_names() == frozenset({NAME})
+        cli.fail = TailscaleError("timeout")  # a failed read after on keeps it
+        assert (await svc.refresh()).state == "unknown" and svc.allowed_names() == frozenset({NAME})
+        for kind in ("not_allowed", "missing", "failed"):
+            cli.fail = TailscaleError(kind)
+            await svc.refresh()
+            assert svc.allowed_names() == frozenset({NAME})
+        cli.status_fx, cli.serve_fx = good_off
+        st = await svc.refresh()
+        assert st.state != "on" and svc.allowed_names() == frozenset(), st.state
+        cli.fail = TailscaleError("timeout")  # and a failed read after it keeps it out
+        await svc.refresh()
+        assert svc.allowed_names() == frozenset()

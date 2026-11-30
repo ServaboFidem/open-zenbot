@@ -309,10 +309,14 @@ def test_who_tells_run_from_phone(tmp_path):
     assert a.bearer_ok("Bearer " + cred) is False
 
 
-def test_a_phone_prefixed_run_token_is_never_compared_as_the_run_token(tmp_path):
-    store, _ = _paired(tmp_path)
+def test_a_phone_prefixed_run_token_still_signs_in_as_run(tmp_path):
+    # the run token is compared first whatever it starts with; only a bearer that is not it goes to the phone store
+    store, [(pid, cred)] = _paired(tmp_path)
     odd = "ozp_" + "z" * 39
-    assert _with_phones(store, odd).who("Bearer " + odd) is None
+    assert _with_phones(store, odd).who("Bearer " + odd) == "run"
+    assert ApiAuth(odd).who("Bearer " + odd) == "run"
+    assert _with_phones(store, odd).who("Bearer " + cred) == pid
+    assert _with_phones(store, odd).who("Bearer ozp_" + "y" * 39) is None
 
 
 async def test_a_paired_phone_passes(tmp_path):

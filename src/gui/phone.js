@@ -8,6 +8,10 @@ export const DESKTOP_LINE = "The desktop app's own sign-in ends when ZenBot quit
 // else needs a fix made outside ZenBot first.
 export const canSwitch = state => state === 'off' || state === 'on' || state === 'funnel';
 
+// The switch reads on while serve is on, and in funnel too: there a click sends off, the only way out ZenBot offers
+// (the harness switches off only its own handler).
+export const switchedOn = state => state === 'on' || state === 'funnel';
+
 export const pairLink = (host, code) => `openzenbot-pair:v1?host=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}`;
 
 export const curlLine = (address, code) =>

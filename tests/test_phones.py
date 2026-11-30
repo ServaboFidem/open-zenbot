@@ -204,34 +204,102 @@ def test_pairing_code_is_long_and_random(clock):
     assert len(p.make()["code"]) >= 43
 
 
-def test_revoke_holds_when_the_write_fails(store, monkeypatch):
+def boom():
+    raise OSError("disk full")
+
+
+def ids_on_disk(tmp_path, clock):
+    return [p["id"] for p in PhoneStore(tmp_path / "vault", clock).listing(None)]
+
+
+def test_a_revoke_whose_write_fails_holds_and_a_later_flush_saves_it(store, tmp_path, clock, monkeypatch):
     async def go():
         entry, cred = store.pair("Pixel")
+        keep, _ = store.pair("Keep")
         ev = store.watch(entry["id"])
-
-        def boom():
-            raise OSError("disk full")
-
-        monkeypatch.setattr(store, "_write", boom)
-        assert store.revoke(entry["id"]) is True
-        assert store.match(cred) is None
-        assert ev.is_set()
+        with monkeypatch.context() as m:
+            m.setattr(store, "_write", boom)
+            with pytest.raises(phones.Unsaved) as e:
+                store.revoke(entry["id"])
+            assert (e.value.status, str(e.value), e.value.ids) == (500, phones.REVOKE_UNSAVED, [entry["id"]])
+            assert store.match(cred) is None and ev.is_set()  # in force at once, in memory
+            assert entry["id"] in ids_on_disk(tmp_path, clock)
+            with pytest.raises(OSError):
+                store.flush()  # still failing: still dirty
+        writes = []
+        real = store._write
+        monkeypatch.setattr(store, "_write", lambda: (writes.append(1), real())[1])
+        store.flush()  # nothing seen since: written only because the store is dirty
+        assert writes == [1] and ids_on_disk(tmp_path, clock) == [keep["id"]]
+        store.flush()
+        assert writes == [1]  # clean again
 
     asyncio.run(go())
 
 
-def test_revoke_all_and_expire_hold_when_the_write_fails(store, clock, monkeypatch):
+def test_a_revoke_all_whose_write_fails_holds_and_a_later_flush_saves_it(store, tmp_path, clock, monkeypatch):
     async def go():
         a, ca = store.pair("a")
         b, cb = store.pair("b")
         ea, eb = store.watch(a["id"]), store.watch(b["id"])
-
-        def boom():
-            raise OSError("disk full")
-
-        monkeypatch.setattr(store, "_write", boom)
-        clock.t += 91 * DAY
-        assert store.expire() == [a["id"], b["id"]]
-        assert ea.is_set() and eb.is_set() and store.match(ca) is None
+        with monkeypatch.context() as m:
+            m.setattr(store, "_write", boom)
+            with pytest.raises(phones.Unsaved) as e:
+                store.revoke_all()
+            assert (e.value.status, str(e.value), e.value.ids) == (500, phones.REVOKE_UNSAVED, [a["id"], b["id"]])
+            assert ea.is_set() and eb.is_set() and store.match(ca) is None and store.match(cb) is None
+        store.flush()
+        assert ids_on_disk(tmp_path, clock) == []
 
     asyncio.run(go())
+
+
+def test_an_expiry_whose_write_fails_is_saved_by_a_later_flush(store, tmp_path, clock, monkeypatch):
+    async def go():
+        a, ca = store.pair("a")
+        ea = store.watch(a["id"])
+        clock.t += 91 * DAY
+        with monkeypatch.context() as m:
+            m.setattr(store, "_write", boom)
+            assert store.expire() == [a["id"]]  # no error: the store is left dirty
+            assert ea.is_set() and store.match(ca) is None
+        store.flush()
+        assert ids_on_disk(tmp_path, clock) == []
+
+    asyncio.run(go())
+
+
+def test_revoke_unsaved_sentence_is_verbatim():
+    assert phones.REVOKE_UNSAVED == ("The phone is signed out, but the list of phones could not be saved. "
+                                     "ZenBot will keep trying to save it.")
+
+
+def test_a_try_counts_only_against_a_live_code(clock):
+    p = Pairing(clock)
+    assert p.try_code("x") == ""  # no live code
+    code = p.make()["code"]
+    assert [p.try_code("x" + code) for _ in range(4)] == ["wrong"] * 4
+    assert p.try_code("x" + code) == "voided"
+    assert p.try_code("x" + code) == "" and p.try_code(code) == ""  # void: nothing counts
+    code = p.make()["code"]
+    assert p.try_code(code) == "paired"
+    assert p.try_code(code) == ""  # spent
+    code = p.make()["code"]
+    clock.t += 601
+    assert p.try_code(code) == "" and p.status()["wrong"] == 0  # expired
+
+
+def test_the_pair_checks_come_before_the_code(store):
+    assert store.ready_to_pair("  Pixel ") == "Pixel"
+    with pytest.raises(PhoneError) as e:
+        store.ready_to_pair("")
+    assert e.value.status == 422
+    for i in range(10):
+        store.pair(f"p{i}")
+    with pytest.raises(PhoneError) as e:
+        store.ready_to_pair("one more")
+    assert (e.value.status, str(e.value)) == (409, phones.FULL)
+    store.read_only, store.error = True, phones.DAMAGED
+    with pytest.raises(PhoneError) as e:
+        store.ready_to_pair("x")
+    assert (e.value.status, str(e.value)) == (409, phones.DAMAGED)

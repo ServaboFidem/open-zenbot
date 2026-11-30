@@ -82,14 +82,17 @@ class ApiAuth:
         return "ApiAuth()"
 
     def who(self, header: str | None) -> str | None:
-        """`"run"` for the run's token, a paired phone's id for its credential, else None. A phone's credential goes
-        only to the phone store, anything else only to the run token's compare."""
+        """`"run"` for the run's token, a paired phone's id for its credential, else None. The run token is compared
+        first (in constant time) whatever the bearer starts with; only a bearer that is not it and starts `ozp_` goes
+        to the phone store."""
         if not header or not header.startswith("Bearer "):
             return None
         given = header[len("Bearer "):]
-        if given.startswith(PHONE_PREFIX):
-            return self.phones.match(given) if self.phones is not None else None
-        return "run" if hmac.compare_digest(given.encode("utf-8"), self._token) else None
+        if hmac.compare_digest(given.encode("utf-8"), self._token):
+            return "run"
+        if given.startswith(PHONE_PREFIX) and self.phones is not None:
+            return self.phones.match(given)
+        return None
 
     def bearer_ok(self, header: str | None) -> bool:
         return self.who(header) is not None

@@ -4,11 +4,12 @@ Errors carry a kind and never the program's output (stdout and stderr can hold n
 from __future__ import annotations
 
 import json
+import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 TIMEOUT_S = 10
@@ -28,14 +29,35 @@ def find_binary() -> str | None:
     return _search()
 
 
+def candidates() -> list[Path]:
+    """The usual install places, in order."""
+    if sys.platform == "win32":
+        roots = [os.environ.get(v) for v in ("ProgramW6432", "ProgramFiles")]
+        return [Path(r) / "Tailscale" / "tailscale.exe" for r in dict.fromkeys(roots) if r]
+    return [Path(p) for p in ("/usr/bin/tailscale", "/usr/sbin/tailscale", "/usr/local/bin/tailscale",
+                              "/opt/homebrew/bin/tailscale")]
+
+
+def _on_path() -> str | None:
+    """The program in an absolute folder on PATH, never the working folder. Not shutil.which: on Windows it puts the
+    working folder first even when given an explicit path, and a bot may have written a tailscale.exe there."""
+    name = "tailscale.exe" if sys.platform == "win32" else "tailscale"
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        d = d.strip().strip('"')
+        if not d or not os.path.isabs(d):
+            continue
+        p = Path(d) / name
+        if p.is_file() and (sys.platform == "win32" or os.access(p, os.X_OK)):
+            return str(p)
+    return None
+
+
 def _search() -> str | None:
-    """The program on PATH, else the first usual install place that holds it."""
-    found = shutil.which("tailscale")
+    """The program on PATH (absolute folders only), else the first usual install place that holds it."""
+    found = _on_path()
     if found:
         return found
-    from src.harness import tool_paths  # local: tool_paths needs nothing from this package
-
-    for p in tool_paths.TAILSCALE.candidates():
+    for p in candidates():
         if p.is_file():
             return str(p)
     return None

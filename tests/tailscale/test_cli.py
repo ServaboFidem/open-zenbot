@@ -82,9 +82,55 @@ def test_error_message_holds_no_output():
     assert "leaky-output" not in str(e.value)
 
 
-def test_find_binary_uses_path(monkeypatch):
-    monkeypatch.setattr(cli.shutil, "which", lambda n: "/x/tailscale")
-    assert cli._search() == "/x/tailscale"
+def _exe(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / ("tailscale.exe" if cli.sys.platform == "win32" else "tailscale")
+    exe.write_text("")
+    exe.chmod(0o755)
+    return exe
+
+
+def test_find_binary_uses_path(monkeypatch, tmp_path):
+    exe = _exe(tmp_path / "bin")
+    monkeypatch.setenv("PATH", cli.os.pathsep.join(["", "relative", str(tmp_path / "empty"), str(tmp_path / "bin")]))
+    assert cli._search() == str(exe)
+
+
+def test_find_binary_never_takes_the_working_folder(monkeypatch, tmp_path):
+    # shutil.which puts the working folder first on Windows even when given a path; a bot may have written one there
+    work = tmp_path / "work"
+    _exe(work)
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)  # the shell this runs in may set it
+    monkeypatch.setenv("PATH", cli.os.pathsep.join([".", "", str(tmp_path / "empty")]))
+    monkeypatch.setattr(cli, "candidates", lambda: [])
+    assert cli._search() is None
+    monkeypatch.delenv("PATH")
+    assert cli._search() is None
+
+
+def test_find_binary_falls_back_to_the_install_places(monkeypatch, tmp_path):
+    exe = tmp_path / "tailscale"
+    exe.write_text("")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(cli, "candidates", lambda: [tmp_path / "nope", exe])
+    assert cli._search() == str(exe)
+
+
+def test_the_install_places(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv("ProgramW6432", r"C:\Program Files")
+    monkeypatch.setenv("ProgramFiles", r"C:\Program Files")
+    assert [str(p) for p in cli.candidates()] == [str(cli.Path(r"C:\Program Files") / "Tailscale" / "tailscale.exe")]
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert "/usr/bin/tailscale" in [p.as_posix() for p in cli.candidates()]
+
+
+def test_tailscale_is_no_program_setting():
+    from src.harness import tool_paths
+
+    assert "tailscale" not in tool_paths.PROGRAMS
+    assert not hasattr(tool_paths, "TAILSCALE")
 
 
 def test_default_binary_is_looked_up_at_call_time():

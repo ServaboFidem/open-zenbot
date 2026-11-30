@@ -128,3 +128,128 @@ async def test_nothing_secret_in_the_ledger(client, harness):
 async def test_phone_posts_need_a_json_body(client):
     assert (await client.post("/phones/pairing")).status_code == 422
     assert (await client.post("/phones/revoke-all")).status_code == 422
+
+
+UNSAVED = "The phone is signed out, but the list of phones could not be saved. ZenBot will keep trying to save it."
+
+
+def boom():
+    raise OSError("disk full")
+
+
+def ledgered(harness, event):
+    return [e.data for e in harness.ledger.iter() if e.kind == "phones" and e.data.get("event") == event]
+
+
+def on_disk(harness):
+    from src.harness.phones import PhoneStore
+
+    return [p["id"] for p in PhoneStore(harness.config.vault_root).listing(None)]
+
+
+async def test_a_revoke_whose_write_fails_is_500_holds_and_is_saved_later(client, harness, monkeypatch):
+    a = (await pair(client, await code(client), "A")).json()
+    b = (await pair(client, await code(client), "B")).json()
+    with monkeypatch.context() as m:
+        m.setattr(harness.phones, "_write", boom)
+        r = await client.delete(f"/phones/{a['id']}")
+        assert (r.status_code, r.json()["detail"]) == (500, UNSAVED)
+        assert r.headers["cache-control"] == "no-store"
+        assert (await client.get("/bots", headers=bearer(a["credential"]), extensions=BARE)).status_code == 401
+        assert (await client.get("/bots", headers=bearer(b["credential"]), extensions=BARE)).status_code == 200
+        assert a["id"] in on_disk(harness)
+    assert [e["id"] for e in ledgered(harness, "revoked")] == [a["id"]]
+    harness.phones.flush()  # the minute's upkeep, the disk working again
+    assert on_disk(harness) == [b["id"]]
+
+
+async def test_a_revoke_all_whose_write_fails_is_500_holds_and_is_saved_later(client, harness, monkeypatch):
+    a = (await pair(client, await code(client), "A")).json()
+    b = (await pair(client, await code(client), "B")).json()
+    with monkeypatch.context() as m:
+        m.setattr(harness.phones, "_write", boom)
+        r = await client.post("/phones/revoke-all", json={})
+        assert (r.status_code, r.json()["detail"]) == (500, UNSAVED)
+        assert r.headers["cache-control"] == "no-store"
+        for p in (a, b):
+            assert (await client.get("/bots", headers=bearer(p["credential"]), extensions=BARE)).status_code == 401
+    assert sorted(e["id"] for e in ledgered(harness, "revoked")) == sorted([a["id"], b["id"]])
+    harness.phones.flush()
+    assert on_disk(harness) == []
+
+
+async def test_refused_pairs_are_ledgered_only_against_a_live_code(client, harness):
+    now = [1000.0]
+    harness.pairing.clock = lambda: now[0]
+    for _ in range(20):
+        assert (await pair(client, "nothing-live")).status_code == 401
+    assert ledgered(harness, "pair_refused") == []
+    await code(client)
+    for _ in range(8):
+        assert (await pair(client, "wrong")).status_code == 401
+    assert [e["reason"] for e in ledgered(harness, "pair_refused")] == ["wrong"] * 4 + ["voided"]
+    c = await code(client)
+    assert (await pair(client, c)).status_code == 200
+    assert (await pair(client, c)).status_code == 401  # spent
+    c = await code(client)
+    now[0] += 601
+    assert (await pair(client, c)).status_code == 401  # expired
+    assert len(ledgered(harness, "pair_refused")) == 5
+    for e in ledgered(harness, "pair_refused"):
+        assert set(e) == {"event", "reason"}
+
+
+async def test_a_refused_name_capacity_or_store_leaves_the_code_live(client, harness):
+    c = await code(client)
+    for name in ("\x07", "x" * 61):
+        r = await pair(client, c, name)
+        assert (r.status_code, r.json()["detail"]) == (422, "A phone's name must be 1 to 60 characters.")
+    st = (await client.get("/phones")).json()["pairing"]
+    assert st["live"] is True and st["wrong"] == 0
+    for i in range(9):
+        assert (await pair(client, await code(client), f"P{i}")).status_code == 200
+    assert (await pair(client, c := await code(client), "P9")).status_code == 200
+    c = await code(client)
+    r = await pair(client, c, "eleventh")
+    assert (r.status_code, r.json()["detail"]) == (409, "At most 10 phones. Revoke one first.")
+    assert (await client.get("/phones")).json()["pairing"]["live"] is True
+    harness.phones.read_only, harness.phones.error = True, "The list of paired phones could not be read. No phone can sign in until it is fixed."
+    r = await pair(client, c, "any")
+    assert (r.status_code, r.json()["detail"]) == (409, harness.phones.error)
+    assert (await client.get("/phones")).json()["pairing"]["live"] is True
+    assert ledgered(harness, "pair_refused") == []
+
+
+async def test_the_upkeep_expires_and_flushes(harness):
+    p, cred = harness.phones.pair("Old")
+    q, cred_q = harness.phones.pair("Fresh")
+    real, ahead = harness.phones.clock, [89 * 86400]
+    harness.phones.clock = lambda: real() + ahead[0]
+    assert harness.phones.match(cred_q) == q["id"]  # seen at day 89: written by the upkeep's flush
+    ahead[0] = 91 * 86400
+    harness.phone_upkeep()
+    assert [e["id"] for e in ledgered(harness, "expired")] == [p["id"]]
+    from src.harness.phones import PhoneStore
+
+    fresh = PhoneStore(harness.config.vault_root, harness.phones.clock)
+    assert [e["id"] for e in fresh.listing(None)] == [q["id"]]
+    assert fresh.listing(None)[0]["last_seen_at"] is not None
+
+
+async def test_a_damaged_phones_file_is_ledgered_at_start(vault, tmp_path):
+    import json
+
+    from src.vault_settings import settings_dir
+
+    f = settings_dir(vault) / "phones.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("{not json", encoding="utf-8")
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    c = HarnessConfig(vault_root=vault, skills_dir=tmp_path, shell_cwd=tmp_path, mcp_config=tmp_path / "mcp.json")
+    c.validate()
+    h = Harness(config=c, provider=ScriptedProvider(), ledger=Ledger(c.vault_root), catalog=Catalog())
+    assert h.phones.read_only
+    app = create_app(h)
+    async with app.router.lifespan_context(app):
+        assert ledgered(h, "read_only") == [{"event": "read_only"}]
+    assert f.read_text(encoding="utf-8") == "{not json"

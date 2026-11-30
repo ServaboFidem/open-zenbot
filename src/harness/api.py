@@ -731,6 +731,13 @@ class Harness:
         if entry is not None and entry.local() and conv_id and self.conversations is not None:
             self.conversations.mark_overrun(conv_id, session_id)
 
+    def phone_upkeep(self) -> None:
+        """The minute's upkeep: sign out phones unused for 90 days (one `expired` entry each), then write the file
+        when it is behind (a failed write before) or a last-seen time is due. Raises when the write fails."""
+        for pid in self.phones.expire():
+            self.ledger.append(Kind.phones, "", "", event="expired", id=pid)
+        self.phones.flush()
+
     def _tailscale_changed(self, st: TailscaleState) -> None:
         """A pairing code names the phone address: once serve is not on, the code is void."""
         if st.state != "on" and self.pairing is not None:
@@ -2051,15 +2058,15 @@ def create_app(h: Harness) -> FastAPI:
         async def keep_phones() -> None:
             while True:  # phones unused for 90 days are signed out; last-seen times reach the file
                 try:
-                    for pid in h.phones.expire():
-                        h.ledger.append(Kind.phones, "", "", event="expired", id=pid)
-                    h.phones.flush()
+                    h.phone_upkeep()
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
                     logging.getLogger(__name__).warning("phones upkeep failed: %s", type(e).__name__)
                 await asyncio.sleep(60)
 
+        if h.phones.read_only:  # the damaged file was kept as phones.json.bad-<time>; no path or contents here
+            h.ledger.append(Kind.phones, "", "", event="read_only")
         keeping_phones = asyncio.create_task(keep_phones())
         tailscaling = asyncio.create_task(h.tailscale.run(stop))  # Tailscale's state now and every 60 s
         try:

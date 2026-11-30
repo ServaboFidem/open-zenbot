@@ -44,6 +44,12 @@ def _dict(v):
     return v
 
 
+def _part(config: dict, key: str) -> dict:
+    """A serve config's map: absent (or null) reads as empty, anything present that is not a map is odd."""
+    v = config.get(key)
+    return {} if v is None else _dict(v)
+
+
 def ours(serve, name: str, port: int) -> bool:
     """Whether port 443 of `name` is served by exactly ZenBot's handler: one route, `/`, proxied to 127.0.0.1:<port>."""
     web = serve.get("Web") if isinstance(serve, dict) else None
@@ -85,14 +91,18 @@ def _read(status: dict, serve: dict, port: int) -> State:
         raise _Odd
     if not magic or not certs:
         return _make("no_https", name, "https://login.tailscale.com/admin/dns")
-    web = serve.get("Web") or {}
-    tcp = serve.get("TCP") or {}
-    funnel = serve.get("AllowFunnel") or {}
-    if not isinstance(web, dict) or not isinstance(tcp, dict) or not isinstance(funnel, dict):
-        raise _Odd
+    web, tcp, funnel = _part(serve, "Web"), _part(serve, "TCP"), _part(serve, "AllowFunnel")
+    # A foreground session (`tailscale serve` or `funnel` without --bg) is a serve config of its own; only its
+    # AllowFunnel is read, but each part is checked. `Services` is not read.
+    funnels = [funnel]
+    for session in _part(serve, "Foreground").values():
+        session = _dict(session)
+        _part(session, "Web"), _part(session, "TCP")
+        funnels.append(_part(session, "AllowFunnel"))
     # Funnel on for this machine's name on any port, whatever serves it: ZenBot's name is open to the internet
-    open_ports = [int(k[len(name) + 1:]) for k, v in funnel.items()
-                  if v is True and isinstance(k, str) and k.startswith(f"{name}:") and PORT.fullmatch(k[len(name) + 1:])]
+    prefix = f"{name}:"
+    open_ports = [int(k[len(prefix):]) for f in funnels for k, v in f.items()
+                  if v and isinstance(k, str) and k.startswith(prefix) and PORT.fullmatch(k[len(prefix):])]
     if open_ports:
         return _make("funnel", name, f"tailscale funnel --https={min(open_ports)} off")
     key = f"{name}:443"

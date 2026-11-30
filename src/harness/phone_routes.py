@@ -1,8 +1,9 @@
 """The /phones routes: make a pairing code, pair a phone with it, list, revoke. No answer carries a stored hash.
 
 Every handler is `async def`: revoking wakes open streams with `asyncio.Event.set()`, which must run on the event
-loop. `POST /pair` is exempt from the sign-in (the code is its credential): `pairing.take` and `store.pair` run with
-no `await` between them. The ledger gets ids and counts only, never a name, a code or a credential."""
+loop. `POST /pair` is exempt from the sign-in (the code is its credential): the name, the list's room and the store
+are checked first, so those refusals leave the code live, then `pairing.try_code` and `store.pair` run, with no
+`await` between any of them. The ledger gets ids and counts only, never a name, a code or a credential."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from src.events.routes import NothingIn
-from src.harness.phones import PhoneError
+from src.harness.phones import PhoneError, Unsaved
 from src.memory.ledger import Kind
 
 NEEDS_SERVE = "Turn on Reach ZenBot from your phone first."
@@ -59,11 +60,13 @@ def phones_router(h) -> APIRouter:
         refused = HTTPException(401, BAD_CODE, headers=NO_STORE)
         if h.tailscale_address() is None:
             raise refused
-        if not h.pairing.take(body.code):  # no await from here to the pair: one code pairs once
-            st = h.pairing.status()
-            log("pair_refused", reason="voided" if st["voided"] else "wrong")
-            raise refused
-        try:
+        try:  # no await from here to the pair: one code pairs once, and the checks still hold when it is taken
+            h.phones.ready_to_pair(body.name)  # a bad name, a full list or a read-only store leaves the code live
+            tried = h.pairing.try_code(body.code)
+            if tried != "paired":
+                if tried:  # only a try a live code counted is ledgered: at most five a code
+                    log("pair_refused", reason=tried)
+                raise refused
             entry, credential = h.phones.pair(body.name)
         except PhoneError as e:
             raise HTTPException(e.status, str(e), headers=NO_STORE) from None
@@ -74,14 +77,24 @@ def phones_router(h) -> APIRouter:
     async def revoke_all(_: NothingIn, response: Response):
         response.headers.update(NO_STORE)
         h.pairing.void()
-        ids = h.phones.revoke_all()
+        try:
+            ids = h.phones.revoke_all()
+        except Unsaved as e:  # signed out in memory; the upkeep's flush keeps trying to write the file
+            for i in e.ids:
+                log("revoked", id=i)
+            raise HTTPException(e.status, str(e), headers=NO_STORE) from None
         for i in ids:
             log("revoked", id=i)
         return {"revoked": len(ids)}
 
     @r.delete("/{phone_id}", status_code=204)
     async def revoke(phone_id: str):
-        if not h.phones.revoke(phone_id):
+        try:
+            found = h.phones.revoke(phone_id)
+        except Unsaved as e:  # signed out in memory; the upkeep's flush keeps trying to write the file
+            log("revoked", id=phone_id)
+            raise HTTPException(e.status, str(e), headers=NO_STORE) from None
+        if not found:
             raise HTTPException(404, "No such phone.", headers=NO_STORE)
         log("revoked", id=phone_id)
         return Response(status_code=204, headers=NO_STORE)

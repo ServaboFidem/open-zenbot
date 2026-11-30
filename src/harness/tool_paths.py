@@ -78,22 +78,7 @@ CLAUDE_CODE = Program(key="claude-code", bin="claude", name="Claude Code", min_v
 CODEX = Program(key="codex", bin="codex", name="Codex", min_version=(0,), banner="codex-cli",
                 version_args=("--version",), candidates=_cli_candidates("codex"), use_found=True,
                 example=r"C:\Users\you\AppData\Roaming\npm\codex.cmd or /usr/local/bin/codex")
-
-
-def _tailscale_candidates() -> list[Path]:
-    if sys.platform == "win32":
-        roots = [os.environ.get(v) for v in ("ProgramW6432", "ProgramFiles")]
-        return [Path(r) / "Tailscale" / "tailscale.exe" for r in dict.fromkeys(roots) if r]
-    return [Path(p) for p in ("/usr/bin/tailscale", "/usr/sbin/tailscale", "/usr/local/bin/tailscale",
-                              "/opt/homebrew/bin/tailscale")]
-
-
-# `tailscale version` prints the bare version first and has no banner word, so any output passes the banner check.
-TAILSCALE = Program(key="tailscale", bin="tailscale", name="Tailscale", min_version=(1,), banner="",
-                    version_args=("version",), candidates=_tailscale_candidates,
-                    version_pattern=r"^(\d+(?:\.\d+)+)", use_found=True,
-                    example=r"C:\Program Files\Tailscale\tailscale.exe or /usr/bin/tailscale")
-PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX, TAILSCALE)}
+PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX)}
 
 
 # -- the saved setting --------------------------------------------------------------------------------------

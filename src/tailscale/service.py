@@ -16,6 +16,8 @@ from src.tailscale.state import State, ours, read
 log = logging.getLogger(__name__)
 
 TURNS_ON = frozenset({"off"})
+# what a read that failed gives: it says nothing of the setup, so it changes nothing of which name is admitted
+FAILED_READS = frozenset({"missing", "not_allowed", "unknown"})
 TURNS_OFF = frozenset({"on", "funnel"})
 
 
@@ -36,20 +38,20 @@ class TailscaleService:
         self.on_change = on_change
         self.interval_s = interval_s
         self.state: State = read(None, None, port, "missing")
-        # every name a read gave while not funnel, kept until restart; a read under funnel drops it again, and only a
-        # later read naming it under another state brings it back (a failed read names nothing, so it stays out)
-        self._names: set[str] = set()
+        # the tailnet name the host check admits: only while the last good read said `on`; any good read in another
+        # state (off, taken, no_https, stopped, funnel) takes it out, and a failed read keeps the last decision
+        self._names: frozenset[str] = frozenset()
         self._lock = asyncio.Lock()
 
     def allowed_names(self) -> frozenset[str]:
-        return frozenset(self._names)
+        return self._names
 
     def _set(self, st: State) -> State:
         before, self.state = self.state, st
-        if st.state == "funnel":
-            self._names.discard(st.name)
-        elif st.name:
-            self._names.add(st.name)
+        if st.state == "on":
+            self._names = frozenset({st.name})
+        elif st.state not in FAILED_READS:
+            self._names = frozenset()
         if st != before:
             self.on_change(st)
         return st

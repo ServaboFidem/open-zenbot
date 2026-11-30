@@ -33,6 +33,8 @@ PREFIX = "ozp_"
 DAMAGED = "The list of paired phones could not be read. No phone can sign in until it is fixed."
 BAD_NAME = "A phone's name must be 1 to 60 characters."
 FULL = "At most 10 phones. Revoke one first."
+REVOKE_UNSAVED = ("The phone is signed out, but the list of phones could not be saved. "
+                  "ZenBot will keep trying to save it.")
 
 _ID = re.compile(r"[0-9a-f]{16}")
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -45,6 +47,14 @@ class PhoneError(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
+
+
+class Unsaved(PhoneError):
+    """A revoke that holds in memory (the phones are signed out) but whose file write failed; `flush` keeps trying."""
+
+    def __init__(self, ids: list[str]) -> None:
+        super().__init__(500, REVOKE_UNSAVED)
+        self.ids = ids
 
 
 def _iso(t: float) -> str:
@@ -77,6 +87,7 @@ class PhoneStore:
         self.error = ""
         self._phones: list[dict[str, Any]] = []  # times as floats; last_seen_at None or float
         self._written_seen: dict[str, float | None] = {}
+        self._dirty = False  # a write failed: the file is behind what is in force, and flush writes it
         self._watch: dict[str, set[asyncio.Event]] = {}
         self._load()
 
@@ -122,13 +133,18 @@ class PhoneStore:
         os.chmod(tmp, 0o600)
         tmp.replace(self.path)
         self._written_seen = {p["id"]: p["last_seen_at"] for p in self._phones}
+        self._dirty = False
 
-    def _save(self) -> None:
-        """Write the file; a failed write is logged by class name and never undoes an in-memory revoke."""
+    def _save(self) -> bool:
+        """Write the file; a failed write is logged by class name, never undoes an in-memory revoke, and leaves the
+        store dirty, so the next `flush` writes it."""
         try:
             self._write()
+            return True
         except OSError as e:
+            self._dirty = True
             log.warning("phones: could not write the phones file (%s)", type(e).__name__)
+            return False
 
     def _expired(self, p: dict[str, Any]) -> bool:
         last = p["last_seen_at"] if p["last_seen_at"] is not None else p["paired_at"]
@@ -156,12 +172,18 @@ class PhoneStore:
             return False
         return any(p["id"] == phone_id and not self._expired(p) for p in self._phones)
 
-    def pair(self, name: str) -> tuple[dict, str]:
+    def ready_to_pair(self, name: object) -> str:
+        """The cleaned name, or PhoneError for a read-only store (409), a bad name (422) or a full list (409). The
+        pairing route asks this before it tries the code, so none of these refusals spends it."""
         if self.read_only:
             raise PhoneError(409, DAMAGED)
         clean = _clean_name(name)
         if len(self._phones) >= MAX_PHONES:
             raise PhoneError(409, FULL)
+        return clean
+
+    def pair(self, name: str) -> tuple[dict, str]:
+        clean = self.ready_to_pair(name)
         credential = PREFIX + secrets.token_urlsafe(32)
         exclusion.register_secret_value(credential)
         phone = {"id": secrets.token_hex(8), "name": clean, "hash": _hash(credential),
@@ -182,7 +204,8 @@ class PhoneStore:
             return False
         self._phones = keep
         self._fire(phone_id)
-        self._save()
+        if not self._save():
+            raise Unsaved([phone_id])
         return True
 
     def revoke_all(self) -> list[str]:
@@ -193,7 +216,8 @@ class PhoneStore:
             self._phones = []
             for i in ids:
                 self._fire(i)
-            self._save()
+            if not self._save():
+                raise Unsaved(ids)
         return ids
 
     def expire(self) -> list[str]:
@@ -208,8 +232,13 @@ class PhoneStore:
         return gone
 
     def flush(self, force: bool = False) -> None:
-        """Write last_seen_at changes that are at least SEEN_WRITE_S newer than what the file holds."""
+        """Write the file when an earlier write failed (a revoke or an expiry the file does not hold yet), else
+        last_seen_at changes that are at least SEEN_WRITE_S newer than what the file holds. Raises OSError when the
+        write fails (the store stays dirty)."""
         if self.read_only:
+            return
+        if self._dirty:
+            self._write()
             return
         for p in self._phones:
             seen = p["last_seen_at"]
@@ -267,17 +296,23 @@ class Pairing:
     def _live(self) -> bool:
         return bool(self._code) and self.clock() <= self._expires
 
-    def take(self, code: str) -> bool:
+    def try_code(self, code: str) -> str:
+        """`paired` (the code is spent), `wrong` or `voided` (a wrong try the live code counted; `voided` on the one
+        that voids it), or an empty string when no live code counted the try (none made, expired, spent or voided)."""
         if not self._live() or not isinstance(code, str):
-            return False
+            return ""
         if hmac.compare_digest(code.encode(), self._code.encode()):
             self._code = ""
-            return True
+            return "paired"
         self._wrong += 1
         if self._wrong >= MAX_WRONG:
             self._code = ""
             self._voided = True
-        return False
+            return "voided"
+        return "wrong"
+
+    def take(self, code: str) -> bool:
+        return self.try_code(code) == "paired"
 
     def status(self) -> dict:
         live = self._live()
