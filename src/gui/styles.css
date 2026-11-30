@@ -66,3 +66,10 @@
 .licence-select{width:auto;flex:0 0 auto;min-width:160px}.repo-source{overflow-wrap:anywhere}
 .skills-tabs{margin-bottom:var(--s5);border-bottom:1px solid var(--border)}
 .settings-tile-count{display:inline-grid;vertical-align:middle;margin-left:var(--s2)}.tuner-waiting{margin:calc(-1 * var(--s5)) 0 var(--s6)}
+/* collapsible activity side panel; collapsed is a narrow rail, mirroring .design-pane:not(.open) */
+.conversation-layout:has(>.activity-side:not(.open)){grid-template-columns:minmax(0,1fr) auto}
+.task-panel.activity-side:not(.open){padding:var(--s3) var(--s1);align-items:center;gap:var(--s2);overflow:hidden}
+.conversation-layout:has(>.design-pane):has(>.activity-side:not(.open)){grid-template-columns:minmax(0,1fr) auto auto}
+.conversation-layout:has(>.design-pane.open):has(>.activity-side:not(.open)){grid-template-columns:minmax(320px,1fr) minmax(0,1.25fr) auto}
+@media(max-width:1200px){.conversation-layout:has(>.activity-side:not(.open)){grid-template-columns:minmax(0,1fr) auto}.conversation-layout:has(>.design-pane):has(>.activity-side:not(.open)){grid-template-columns:minmax(0,1fr) auto auto}.conversation-layout:has(>.design-pane.open):has(>.activity-side:not(.open)){grid-template-columns:minmax(300px,1fr) minmax(0,1.2fr) auto}}
+@media(max-width:1023px){.task-panel.activity-side:not(.open){display:none}}
