@@ -159,17 +159,42 @@ test('bridge: text never goes into a style, a script, a picture or an SVG drawin
   assert.deepEqual(p.shape(), ['still works']);
 });
 
-test('bridge: a link to a page posts go with the page name, fragment dropped', () => {
+test('bridge: a link to a page posts go with the page name and its fragment', () => {
   const { click, sent } = setup();
   const e = click('biography.html#team');
   assert.equal(e.prevented, true);
-  assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'biography.html' });
+  assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'biography.html', hash: 'team' });
+  click('about.html');
+  assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'about.html', hash: '' });
+});
+
+test('bridge: any plain relative page name goes, any case, .html or .htm', () => {
+  for (const href of ['About.HTM', 'ABOUT.HTML', 'index.htm', 'Our Work.html', 'a.b.html']) {
+    const { click, sent } = setup(); const e = click(href);
+    assert.equal(e.prevented, true);
+    assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: href, hash: '' });
+  }
+  const { click, sent } = setup();
+  click('x'.repeat(250) + '.html');  // 255 characters before the fragment: the most
+  assert.equal(sent.at(-1).page.length, 255);
+});
+
+test('bridge: a fragment outside the rule goes as no fragment', () => {
+  for (const frag of ['bad hash', 'a"b', '<x>', 'x'.repeat(201), '%20']) {
+    const { click, sent } = setup(); click(`about.html#${frag}`);
+    assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'about.html', hash: '' });
+  }
+  const { click, sent } = setup(); click(`about.html#${'a'.repeat(200)}`);
+  assert.equal(sent.at(-1).hash, 'a'.repeat(200));
+  click('about.html#sec:2_b-c.d');
+  assert.equal(sent.at(-1).hash, 'sec:2_b-c.d');
 });
 
 test('bridge: other links post nothing and stay blocked', () => {
-  for (const href of ['../x.html', 'ABOUT.HTML', 'https://e.com/a.html', 'about.html?x=1', 'sub/a.html', 'about.htm', 'javascript:x']) {
+  for (const href of ['../x.html', 'https://e.com/a.html', 'about.html?x=1', 'sub/a.html', 'a/b.html', 'a\\b.html',
+    'javascript:x.html', 'javascript:x', 'mailto:a@b.html', 'about.css', '.html', 'x'.repeat(251) + '.html', '']) {
     const { click, sent } = setup(); const e = click(href);
-    assert.equal(e.prevented, true); assert.equal(sent.filter((m) => m.zen === 'go').length, 0);
+    assert.equal(e.prevented, true, href); assert.equal(sent.filter((m) => m.zen === 'go').length, 0, href);
   }
 });
 

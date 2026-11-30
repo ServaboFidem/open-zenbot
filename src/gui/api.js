@@ -270,7 +270,9 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     designSystems: async () => (await get('/design-systems'))?.design_systems ?? [],  // [{slug, name, source: 'shipped' | 'yours', summary}]
     setDesignSystem: (convId, slug) => put(`/conversations/${enc(convId)}/design-system`, { slug: slug ?? null }),
     designSlots: (convId, page) => get(`/conversations/${enc(convId)}/design/slots${page ? `?page=${enc(page)}` : ''}`),
-    // the design is a path segment, so the signature names it; `studio=1` is added after signing
+    // the design is a path segment, so the signature names it; `studio=1` is added after signing. The pane's frame
+    // takes the address unsigned and signs it when the frame is made (design.js `signedFrameUrl`).
+    designPageAddress: (convId, design, version, page) => `${base}/conversations/${enc(convId)}/design/${enc(design)}/v/${enc(version)}/${enc(page)}`,
     designPageUrl: (convId, design, version, page) => signUrl(`${base}/conversations/${enc(convId)}/design/${enc(design)}/v/${enc(version)}/${enc(page)}`),
     saveDesignChanges: (convId, body) => post(`/conversations/${enc(convId)}/design/changes`, body),
     restoreDesign: (convId, version, newest) => post(`/conversations/${enc(convId)}/design/restore`, { version, newest }),

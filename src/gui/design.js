@@ -4,7 +4,11 @@
 
 const TAG = /^[a-z][a-z0-9-]{0,39}$/;
 const PICK_KEYS = ['elementId', 'rect', 'selector', 'tag', 'text', 'zen'];
-export const PAGE = /^[a-z0-9][a-z0-9._-]{0,63}\.html$/;
+// A page link the bridge may send: a plain relative name (no slash, backslash, colon or query), .html or .htm in any
+// case, at most 255 characters; the shown version's own page list decides whether it is a page. Its fragment: short
+// and plain, without the '#'.
+export const PAGE_LINK = /^[^/\\:?#]{1,250}\.html?$/i;
+export const HASH = /^[A-Za-z0-9_.:-]{1,200}$/;
 const RECT_KEYS = ['h', 'w', 'x', 'y'];
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -81,14 +85,25 @@ export function acceptPick(event, frameWindow) {
 }
 
 // A click on a link to another page of the site, again only from the pane's own frame, in its exact shape, naming a
-// page the shown version has. Returns the page name or null.
+// page the shown version lists by that exact name. Returns { page, hash } (hash '' for none) or null.
 export function acceptGo(event, frameWindow, pages) {
   if (!event || !frameWindow || event.source !== frameWindow) return null;
   const d = event.data;
-  if (!isObj(d) || !sameKeys(d, ['page', 'zen']) || d.zen !== 'go') return null;
-  if (typeof d.page !== 'string' || !PAGE.test(d.page) || !Array.isArray(pages) || !pages.includes(d.page)) return null;
-  return d.page;
+  if (!isObj(d) || !sameKeys(d, ['hash', 'page', 'zen']) || d.zen !== 'go') return null;
+  if (typeof d.page !== 'string' || !PAGE_LINK.test(d.page) || !Array.isArray(pages) || !pages.includes(d.page)) return null;
+  if (typeof d.hash !== 'string' || (d.hash !== '' && !HASH.test(d.hash))) return null;
+  return { page: d.page, hash: d.hash };
 }
+
+// The preview frame's address, signed when the frame is made (never kept from an earlier render, so it cannot lapse
+// while the pane stays open), with `studio=1` after the signature.
+export const signedFrameUrl = (unsigned, sign) => studioFrameUrl(sign(unsigned));
+
+// A fragment goes on after the signature (the signature never covers it), and only in its rule.
+export const withFragment = (src, hash) => (typeof hash === 'string' && HASH.test(hash) ? `${src}#${hash}` : src);
+
+// The fragment asked for with a page link holds only while the frame shows that page's address.
+export const fragmentFor = (held, unsigned) => (held && held.url === unsigned ? held.hash : '');
 
 // The frame's "my script runs" signal, again only from the pane's own frame and in its exact shape.
 export const acceptReady = (event, frameWindow) =>

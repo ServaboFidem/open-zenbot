@@ -2,7 +2,7 @@
 // which picks become comments on the task.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentState, commentsFor, keepShownPage, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentState, commentsFor, keepShownPage, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl, signedFrameUrl, withFragment, fragmentFor } from '../../src/gui/design.js';
 
 const win = {};
 const ok = { zen: 'pick', elementId: 'hero', selector: 'body > h1', tag: 'h1', text: 'Hi', rect: { x: 1, y: 2, w: 3, h: 4 } };
@@ -93,13 +93,44 @@ test('redoTarget counts an attachment with a numeric version as a revision', () 
 });
 
 const pages = ['index.html', 'biography.html'];
+const go = (page, hash = '') => ({ zen: 'go', page, hash });
 test('go is accepted only from the own frame, in its exact shape, for a listed page', () => {
-  assert.equal(acceptGo({ source: win, data: { zen: 'go', page: 'biography.html' } }, win, pages), 'biography.html');
-  for (const bad of [{ zen: 'go', page: 'work.html' }, { zen: 'go', page: 'biography.html', x: 1 }, { zen: 'go', page: '../index.html' }, { zen: 'go' }, { zen: 'pick', page: 'index.html' }, { zen: 'go', page: 3 }, null])
+  assert.deepEqual(acceptGo({ source: win, data: go('biography.html') }, win, pages), { page: 'biography.html', hash: '' });
+  for (const bad of [go('work.html'), { ...go('biography.html'), x: 1 }, { zen: 'go', page: 'biography.html' }, go('../index.html'), { zen: 'go', hash: '' }, { ...go('index.html'), zen: 'pick' }, go(3), null])
     assert.equal(acceptGo({ source: win, data: bad }, win, pages), null);
-  assert.equal(acceptGo({ source: {}, data: { zen: 'go', page: 'index.html' } }, win, pages), null);
-  assert.equal(acceptGo({ source: null, data: { zen: 'go', page: 'index.html' } }, null, pages), null);
-  assert.equal(acceptGo({ source: win, data: { zen: 'go', page: 'index.html' } }, win, undefined), null);
+  assert.equal(acceptGo({ source: {}, data: go('index.html') }, win, pages), null);
+  assert.equal(acceptGo({ source: null, data: go('index.html') }, null, pages), null);
+  assert.equal(acceptGo({ source: win, data: go('index.html') }, win, undefined), null);
+});
+test('go takes any page name the shown version lists exactly, and only a plain relative one', () => {
+  const old = ['About.HTM', 'index.html', '../x.html', 'a/b.html', 'javascript:x.html', 'a\\b.html', 'a?b.html'];
+  assert.deepEqual(acceptGo({ source: win, data: go('About.HTM') }, win, old), { page: 'About.HTM', hash: '' });
+  assert.equal(acceptGo({ source: win, data: go('about.htm') }, win, old), null);  // the exact name only
+  assert.equal(acceptGo({ source: win, data: go('About.HTM') }, win, pages), null);  // a version without it
+  for (const name of ['../x.html', 'a/b.html', 'javascript:x.html', 'a\\b.html', 'a?b.html'])
+    assert.equal(acceptGo({ source: win, data: go(name) }, win, old), null, name);
+});
+test('go carries a fragment only in its rule', () => {
+  assert.deepEqual(acceptGo({ source: win, data: go('index.html', 'team') }, win, pages), { page: 'index.html', hash: 'team' });
+  assert.deepEqual(acceptGo({ source: win, data: go('index.html', 'a'.repeat(200)) }, win, pages).hash, 'a'.repeat(200));
+  for (const hash of ['bad hash', '#team', 'a'.repeat(201), '<x>', 7, null])
+    assert.equal(acceptGo({ source: win, data: go('index.html', hash) }, win, pages), null, String(hash));
+});
+test('the frame is signed when it is made and the fragment goes after the signature', () => {
+  const signed = [];
+  const sign = url => { signed.push(url); return `${url}?exp=1&sig=s`; };
+  const src = signedFrameUrl('http://h/conversations/c/design/site/v/2/index.html', sign);
+  assert.equal(src, 'http://h/conversations/c/design/site/v/2/index.html?exp=1&sig=s&studio=1');
+  assert.deepEqual(signed, ['http://h/conversations/c/design/site/v/2/index.html']);  // the fragment is never signed
+  assert.equal(withFragment(src, 'team'), `${src}#team`);
+  assert.equal(withFragment(src, ''), src);
+  assert.equal(withFragment(src, 'bad hash'), src);
+});
+test('a fragment holds only for the page address it was asked for', () => {
+  const held = { url: 'http://h/a.html', hash: 'team' };
+  assert.equal(fragmentFor(held, 'http://h/a.html'), 'team');
+  assert.equal(fragmentFor(held, 'http://h/b.html'), '');
+  assert.equal(fragmentFor(null, 'http://h/a.html'), '');
 });
 
 test('site versions come from the conversation record, oldest first, each with its change line', () => {

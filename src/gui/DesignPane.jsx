@@ -1,12 +1,13 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Option } from '@fluentui/react-components';
 import { Comment20Regular, Dismiss16Regular, Edit20Regular, History20Regular, Options20Regular, PanelRightContract20Regular, PanelRightExpand20Regular, SplitVertical20Regular } from '@fluentui/react-icons';
-import { acceptGo, acceptPick, acceptReady, addPick, commentState, MAX_PICKS, pageFor, pinsFor, showingLine, studioFrameUrl, versionLabel } from './design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, commentState, fragmentFor, MAX_PICKS, pageFor, pinsFor, showingLine, versionLabel } from './design.js';
 import { body, canChange, count, EMPTY, frameMessages, HOLD, onPage as pendingOn, RESTORE_CONFIRM, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot } from './design-edits.js';
 import DesignCompare from './DesignCompare';
 import DesignEditor from './DesignEditor';
 import DesignPendingBar from './DesignPendingBar';
 import ExportMenu from './ExportMenu';
+import PreviewFrame from './PreviewFrame';
 import TweaksPanel from './TweaksPanel';
 
 // The docked design pane in a studio bot's conversation: frames one page of a site version (the newest unless the menu
@@ -41,7 +42,10 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
   const shownPage = pageFor(shown, page);        // the page on screen
   const editPage = pageFor(newest, page);        // the newest version's page: slots, edits and picks go on it (shownPage on the newest)
   const pages = shown.pages || [];
-  const src = useMemo(() => studioFrameUrl(api.designPageUrl(convId, shown.design, shown.version, shownPage)), [api, convId, shown.design, shown.version, shownPage]);
+  // the page's address unsigned: the frame signs it when it is made (PreviewFrame), keyed by this address
+  const unsigned = useMemo(() => api.designPageAddress(convId, shown.design, shown.version, shownPage), [api, convId, shown.design, shown.version, shownPage]);
+  const [held, setHeld] = useState(null);  // the fragment a page link asked for, with the address it was asked for
+  const hash = fragmentFor(held, unsigned);
   const ready = loads > 0;
   const many = new Set(revisions.map(r => r.design)).size > 1;
   const newestName = `Version ${newest.version}`;
@@ -59,7 +63,8 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
   const pinsKey = JSON.stringify(pins);
   const onShown = pendingOn(pending, editPage);
   const latest = useRef({});
-  latest.current = { commenting, editingOn: editingOn && !saving, picks, onPicks, slots: pageSlots, pending, pages, onPage, shownPage };
+  latest.current = { commenting, editingOn: editingOn && !saving, picks, onPicks, slots: pageSlots, pending, pages, onPage, shownPage,
+    addressOf: p => api.designPageAddress(convId, shown.design, shown.version, p) };
 
   // A layout effect runs before the frame can post anything, so no message from it is missed.
   useLayoutEffect(() => {
@@ -68,7 +73,11 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
       if (acceptReady(e, win)) { setLoads(k => k + 1); return; }
       const l = latest.current;
       const go = acceptGo(e, win, l.pages);  // only a page the shown version lists; the same version, changes waiting or not
-      if (go) { if (go !== l.shownPage) l.onPage(go); return; }
+      if (go) {
+        setHeld({ url: l.addressOf(go.page), hash: go.hash });  // the fragment goes on after the frame's signature
+        if (go.page !== l.shownPage) l.onPage(go.page);
+        return;
+      }
       const p = acceptPick(e, win);
       if (!p) return;
       if (l.commenting) {
@@ -84,7 +93,7 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
     return () => window.removeEventListener('message', onMessage);
   }, []);
   // A new frame (another version or page, a new conversation, the pane shown again, Compare closed) starts unready, in no mode.
-  useLayoutEffect(() => { setLoads(0); setLoaded(false); setMode(null); }, [src, open, comparing]);
+  useLayoutEffect(() => { setLoads(0); setLoaded(false); setMode(null); }, [unsigned, open, comparing]);
   useEffect(() => { setShownKey(null); }, [newest.key]);  // a new version brings the pane to it (the app opens it on its page)
   useEffect(() => { if (reveal) setOpen(true); }, [reveal]);  // the app held a message for the pending changes: show them
   useEffect(() => { if ((mode === 'comment' && !canPick) || ((mode === 'edit' || mode === 'tweaks') && !changeable)) setMode(null); }, [mode, canPick, changeable]);
@@ -162,9 +171,9 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
     </header>
     {tweaking && <TweaksPanel disabled={saving} knobs={pageSlots.tweaks} values={pending.tweaks} onChange={(name, value) => onPending(setTweak(pending, name, value, pageSlots))} onReset={() => onPending({ ...pending, tweaks: {} })}/>}
     {comparing
-      ? <DesignCompare revisions={revisions} page={shownPage} urlFor={(r, p) => api.designPageUrl(convId, r.design, r.version, p)} label={r => versionLabel(r, many)}/>
+      ? <DesignCompare revisions={revisions} page={shownPage} addressFor={(r, p) => api.designPageAddress(convId, r.design, r.version, p)} label={r => versionLabel(r, many)}/>
       : <div className="design-stage" ref={stage}>
-        <iframe key={src} ref={frame} className="design-frame" sandbox="allow-scripts" src={src} onLoad={() => setLoaded(true)} title={`${shown.title}: ${shownPage}, version ${shown.version}`}/>
+        <PreviewFrame key={unsigned} unsigned={unsigned} hash={hash} frameRef={frame} onLoad={() => setLoaded(true)} title={`${shown.title}: ${shownPage}, version ${shown.version}`}/>
         {editing && <DesignEditor key={editing.slot.id} disabled={saving} slot={editing.slot} rect={editing.rect} stage={stage.current}
           text={onShown.texts[editing.slot.id] ?? editing.slot.text} picture={onShown.images[editing.slot.id]}
           onText={t => onPending(setText(pending, editPage, editing.slot.id, t, pageSlots))} onPicture={p => onPending(setImage(pending, editPage, editing.slot.id, p, pageSlots))}

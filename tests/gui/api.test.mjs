@@ -573,6 +573,13 @@ test('designPageUrl is the signed page route with the design in its path', () =>
   assert.equal(u.searchParams.get('design'), null);  // nothing unsigned names the design
   assert.ok(u.searchParams.get('exp') && u.searchParams.get('sig'));
 });
+test('designPageAddress is the page route unsigned, for a frame to sign when it is made', () => {
+  const { fetch } = fakeFetch();
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch });
+  const a = api.designPageAddress('c 1', 'my site', 4, 'bio.html');
+  assert.equal(a, 'http://127.0.0.1:8765/conversations/c%201/design/my%20site/v/4/bio.html');
+  assert.equal(api.designPageUrl('c 1', 'my site', 4, 'bio.html').split('?')[0], a);
+});
 test('designSlots asks for one page and startTask sends design_page only when given', async () => {
   const { fetch, calls } = fakeFetch();
   const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch });
