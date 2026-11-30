@@ -2,7 +2,7 @@
 // which picks become comments on the task.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentsFor, designRevisions, MAX_PICKS, pageFor, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentsFor, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
 
 const win = {};
 const ok = { zen: 'pick', elementId: 'hero', selector: 'body > h1', tag: 'h1', text: 'Hi', rect: { x: 1, y: 2, w: 3, h: 4 } };
@@ -29,30 +29,6 @@ test('ready counts only from the pane\'s own frame and in its exact shape', () =
   assert.equal(acceptReady({ source: null, data: { zen: 'ready' } }, null), false);
   for (const bad of [{ zen: 'ready', x: 1 }, { zen: 'pick' }, 'ready', null, [{ zen: 'ready' }]])
     assert.equal(acceptReady({ source: win, data: bad }, win), false);
-});
-test('revisions come oldest first and skip plain attachments', () => {
-  const ex = [{ attachments: [{ id: 'a', title: 'L', name: 'index.html', design: 'landing', version: 1 }, { id: 'p', title: 'doc' }] },
-              { attachments: [{ id: 'b', title: 'L', name: 'index.html', design: 'landing', version: 2 }] }];
-  assert.deepEqual(designRevisions(ex).map(r => r.attId), ['a', 'b']);
-  assert.deepEqual(designRevisions(ex)[1], { attId: 'b', title: 'L', design: 'landing', name: 'index.html', version: 2 });
-  assert.deepEqual(designRevisions([{ text: 'no attachments' }]), []);
-});
-test('an unchanged file attached again is one revision, under its latest attachment', () => {
-  const ex = [{ attachments: [{ id: 'a', title: 'L', design: 'landing', version: 1 }] },
-              { attachments: [{ id: 'b', title: 'L', design: 'landing', version: 2 }] },
-              { attachments: [{ id: 'c', title: 'L', design: 'landing', version: 2 }, { id: 'p', title: 'P', design: 'pricing', version: 2 }] }];
-  assert.deepEqual(designRevisions(ex).map(r => [r.design, r.version, r.attId]), [['landing', 1, 'a'], ['landing', 2, 'c'], ['pricing', 2, 'p']]);
-});
-test('two files in one design with the same version number are separate revisions', () => {
-  const ex = [{ attachments: [{ id: 'a', title: 'Home', name: 'index.html', design: 'site', version: 1 }, { id: 'b', title: 'Details', name: 'details.html', design: 'site', version: 1 }] },
-              { attachments: [{ id: 'c', title: 'Home', name: 'index.html', design: 'site', version: 1 }] }];
-  assert.deepEqual(designRevisions(ex).map(r => r.attId), ['b', 'c']);
-});
-test('a version the user saved (an edit exchange, no user text) is the newest revision', () => {
-  const ex = [{ user: 'Make a landing page', outcome: 'done', attachments: [{ id: 'a', title: 'L', name: 'index.html', design: 'landing', version: 1 }] },
-              { user: '', outcome: 'edit', reply: 'You changed 1 text.', attachments: [{ id: 'e', title: 'L', name: 'index.html', design: 'landing', version: 2 }] }];
-  assert.deepEqual(designRevisions(ex).map(r => r.attId), ['a', 'e']);
-  assert.deepEqual(designRevisions(ex).at(-1), { attId: 'e', title: 'L', design: 'landing', name: 'index.html', version: 2 });
 });
 test('the studio frame url adds studio=1', () => {
   assert.equal(studioFrameUrl('http://h/conversations/c/attachments/a'), 'http://h/conversations/c/attachments/a?studio=1');
@@ -137,6 +113,30 @@ test('site versions come from the conversation record, oldest first, each with i
   assert.equal(versionLabel(v[0], true), 'Karina Mott · Version 1 · new site');
   assert.deepEqual(siteVersions({}), []);
   assert.deepEqual(siteVersions(null), []);
+});
+
+test('a site version is keyed by its design and number, even with no attachment of its own', () => {
+  const rec = { designs: [{ design: 'site', title: 'S', versions: [{ version: 2, att_id: '', pages: ['index.html'], entry: 'index.html' }] },
+                          { design: 'other', title: 'O', versions: [{ version: 2, att_id: 'o2', pages: ['index.html'], entry: 'index.html' }] }] };
+  assert.deepEqual(siteVersions(rec).map(r => r.key), ['site:2', 'other:2']);
+});
+
+test('the shown page is kept per conversation until a newer version opens on its own page', () => {
+  let m = withShownPage({}, 'c1', 'site:4', 'biography.html');
+  assert.equal(shownPageFor(m, 'c1', 'site:4'), 'biography.html');
+  assert.equal(shownPageFor(m, 'c1', 'site:5'), null);   // a newer version: the pane opens on that version's page
+  assert.equal(shownPageFor(m, 'c2', 'site:4'), null);
+  assert.equal(shownPageFor(m, '', 'site:4'), null);
+  m = withShownPage(m, 'c2', 'site:1', 'index.html');
+  assert.equal(shownPageFor(m, 'c1', 'site:4'), 'biography.html');
+  assert.equal(withShownPage(m, '', 'site:1', 'index.html'), m);
+});
+
+test('the pane says which page and version it shows', () => {
+  const v4 = { design: 'site', version: 4 }, v2 = { design: 'site', version: 2 }, o1 = { design: 'other', version: 1 };
+  assert.equal(showingLine(v4, 'biography.html', v4), 'Showing biography.html in Version 4, the newest version.');
+  assert.equal(showingLine(v2, 'index.html', v4), 'Showing index.html in Version 2. The newest is Version 4.');
+  assert.equal(showingLine(o1, 'index.html', v4), 'Showing index.html in Version 1.');
 });
 
 test('switching version keeps the page when the other version has it, else its entry', () => {

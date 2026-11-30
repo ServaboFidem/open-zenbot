@@ -11,30 +11,31 @@ const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const sameKeys = (o, keys) => { const k = Object.keys(o).sort(); return k.length === keys.length && k.every((x, i) => x === keys[i]); };
 const str = (v, min, max) => typeof v === 'string' && v.length >= min && v.length <= max;
 
-// Every design revision in the conversation, oldest first; a plain attachment has no version. Attaching an
-// unchanged file again gives the same copy: one entry per (design, file name, version), its latest attachment, in
-// its place. Copies are numbered per file, so two files in one design can each have a version 1.
-export function designRevisions(exchanges) {
-  const byRev = new Map();
-  for (const ex of exchanges || [])
-    for (const a of ex.attachments || [])
-      if (typeof a.version === 'number') {
-        const key = JSON.stringify([a.design, a.name, a.version]);
-        byRev.delete(key);  // re-inserted, so the latest attachment takes the newest place
-        byRev.set(key, { attId: a.id, title: a.title, design: a.design, name: a.name, version: a.version });
-      }
-  return [...byRev.values()];
-}
-
 // The site versions of the conversation record (`designs`), oldest first within each design, designs in the harness's
-// order: what the pane's version dropdown lists and frames.
+// order: what the pane's version dropdown lists and frames. `key` (design and number) names a version even when it has no
+// attachment of its own in this conversation; `attId` is what a comment names.
 export function siteVersions(record) {
   const out = [];
   for (const d of record?.designs || [])
     for (const v of d.versions || [])
-      out.push({ attId: v.att_id, title: d.title, design: d.design, version: v.version, pages: v.pages || [], entry: v.entry, page: v.page, line: v.line });
+      out.push({ key: `${d.design}:${v.version}`, attId: v.att_id, title: d.title, design: d.design, version: v.version, pages: v.pages || [], entry: v.entry, page: v.page, line: v.line });
   return out;
 }
+
+// The header's plain sentence: which page of which version the frame shows, and whether that is the newest.
+export function showingLine(shown, page, newest) {
+  const head = `Showing ${page} in Version ${shown.version}`;
+  if (shown.design === newest?.design && shown.version === newest.version) return `${head}, the newest version.`;
+  return shown.design === newest?.design ? `${head}. The newest is Version ${newest.version}.` : `${head}.`;
+}
+
+// The page the pane shows in each conversation ({ [convId]: { page, newest } }), in the page's memory. It holds only for
+// the newest version it was picked on: a newer version opens on its own page (the one the bot attached), so null.
+export function shownPageFor(map, convId, newest) {
+  const entry = convId && Object.hasOwn(map, convId) ? map[convId] : null;
+  return entry && entry.newest === newest ? entry.page : null;
+}
+export const withShownPage = (map, convId, newest, page) => (convId ? { ...map, [convId]: { page, newest } } : map);
 
 // "Version 4 · added biography.html", with the design's title in front when the conversation has several designs.
 export function versionLabel(r, many) {

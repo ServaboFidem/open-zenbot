@@ -1,33 +1,34 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Option } from '@fluentui/react-components';
 import { Comment20Regular, Dismiss16Regular, Edit20Regular, History20Regular, Options20Regular, PanelRightContract20Regular, PanelRightExpand20Regular, SplitVertical20Regular } from '@fluentui/react-icons';
-import { acceptPick, acceptReady, addPick, MAX_PICKS, studioFrameUrl } from './design.js';
-import { body, canChange, count, EMPTY, frameMessages, HOLD, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot } from './design-edits.js';
+import { acceptGo, acceptPick, acceptReady, addPick, MAX_PICKS, pageFor, pinsFor, showingLine, studioFrameUrl, versionLabel } from './design.js';
+import { body, canChange, count, EMPTY, frameMessages, HOLD, onPage as pendingOn, RESTORE_CONFIRM, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot } from './design-edits.js';
 import DesignCompare from './DesignCompare';
 import DesignEditor from './DesignEditor';
 import DesignPendingBar from './DesignPendingBar';
 import ExportMenu from './ExportMenu';
 import TweaksPanel from './TweaksPanel';
 
-// The docked design pane in a studio bot's conversation: frames a design revision (the newest unless the menu picks
-// another) with the harness's bridge. Three exclusive modes: Comment (a click in the frame comes back as a pick, which
-// becomes a chip), Edit (a pick on a slot opens the editor) and Tweaks (the knobs). Edits and tweaks collect as
-// `pending` (the app holds it) and the frame shows them; one save makes a new version. The framed page is made by a
-// bot: every message from it goes through acceptReady/acceptPick, and a pick only ever becomes a chip or opens the
-// editor on text the harness gave (the slots answer).
+// The docked design pane in a studio bot's conversation: frames one page of a site version (the newest unless the menu
+// picks another; the page the app holds, `page`, when that version has it, else its entry) with the harness's bridge.
+// A page picker lists the shown version's pages, and a link between pages in the frame opens that page of the same
+// version. Three exclusive modes on the newest version: Comment (a click in the frame comes back as a pick, which becomes
+// a chip on the page shown), Edit (a pick on a slot opens the editor) and Tweaks (the knobs). Edits and tweaks collect as
+// `pending` (the app holds it, per page) and the frame shows the page's own; one save sends every page's changes and
+// makes a new site version. The framed page is made by a bot: every message from it goes through acceptReady, acceptGo
+// or acceptPick, and a pick only ever becomes a chip or opens the editor on text the harness gave (the slots answer).
 const post = (frame, msg) => { try { frame.current?.contentWindow?.postMessage(msg, '*'); } catch { /* frame gone */ } };  // opaque origin: '*' is the only target
-const versionLabel = (r, many) => many ? `${r.title} · Version ${r.version}` : `Version ${r.version}`;
 const NOT_A_SLOT = "This element can't be edited directly. Comment on it instead.";
 
-export default function DesignPane({ api, convId, revisions, urlFor, picks, onPicks, pending = EMPTY, onPending, onSaved, onStale, disabled, reveal = 0 }) {
+export default function DesignPane({ api, convId, revisions, page, onPage, picks, onPicks, pending = EMPTY, onPending, onSaved, onStale, disabled, reveal = 0 }) {
   const newest = revisions.at(-1);
-  const [shownId, setShownId] = useState(null);  // null follows the newest
+  const [shownKey, setShownKey] = useState(null);  // null follows the newest
   const [open, setOpen] = useState(true);
   const [loads, setLoads] = useState(0);         // ready signals from the current frame; 0 until its script runs
   const [loaded, setLoaded] = useState(false);   // the frame's load event; loaded with no ready means no bridge (over 5 MB)
   const [mode, setMode] = useState(null);        // null | 'comment' | 'edit' | 'tweaks'
   const [comparing, setComparing] = useState(false);
-  const [slots, setSlots] = useState(null);      // GET .../design/slots for the newest version; null until read
+  const [slots, setSlots] = useState(null);      // GET .../design/slots?page= for the newest version; null until read
   const [slotsWhy, setSlotsWhy] = useState('');  // the harness's sentence when the slots could not be read
   const [editing, setEditing] = useState(null);  // { slot, rect, before }: the editor open on one slot
   const [note, setNote] = useState('');          // a sentence under the frame: a save's refusal, "Nothing changed.", not a slot
@@ -35,39 +36,48 @@ export default function DesignPane({ api, convId, revisions, urlFor, picks, onPi
   const [slotsRead, setSlotsRead] = useState(0); // bumped to read the slots again after a refusal
   const busy = useRef(false);                    // the same, at once: a second click before the next render does nothing
   const frame = useRef(null), stage = useRef(null);
-  const shown = revisions.find(r => r.attId === shownId) || newest;
-  const onNewest = shown.attId === newest.attId;
-  const src = studioFrameUrl(urlFor(shown.attId));
+  const shown = revisions.find(r => r.key === shownKey) || newest;
+  const onNewest = shown.key === newest.key;
+  const shownPage = pageFor(shown, page);        // the page on screen
+  const editPage = pageFor(newest, page);        // the newest version's page: slots, edits and picks go on it (shownPage on the newest)
+  const pages = shown.pages || [];
+  const src = useMemo(() => studioFrameUrl(api.designPageUrl(convId, shown.design, shown.version, shownPage)), [api, convId, shown.design, shown.version, shownPage]);
   const ready = loads > 0;
   const many = new Set(revisions.map(r => r.design)).size > 1;
+  const newestName = `Version ${newest.version}`;
   const n = count(pending);
   const canPick = onNewest && ready && !disabled && !comparing;
   const full = picks.length >= MAX_PICKS;
   const commenting = mode === 'comment' && canPick;
   const why = disabled ? 'Wait for the task to finish before commenting.'
     : comparing ? 'Close Compare to comment.'
-    : !onNewest ? `Comments go on the newest version. Switch to ${versionLabel(newest, false)} to comment.`
-    : !ready ? (loaded ? 'Picking is off for this file: it is too large to comment on.' : 'The design is still loading.')
+    : !onNewest ? `Comments go on the newest version. Switch to ${newestName} to comment.`
+    : !ready ? (loaded ? 'Picking is off for this page: it is too large to comment on.' : 'The design is still loading.')
     : full ? `${MAX_PICKS} comments is the most one message can carry. Send these first.`
     : 'Click elements in the design to comment on them';
-  const changeable = canChange({ onNewest, ready, disabled, comparing }) && !!slots;
-  const whyChange = whyNot({ onNewest, ready, loaded, disabled, comparing, newestLabel: versionLabel(newest, false) }) || (slots ? '' : slotsWhy || 'The design is still loading.');
+  const pageSlots = slots && slots.page === editPage ? slots : null;  // an answer for another page is never edited with
+  const changeable = canChange({ onNewest, ready, disabled, comparing }) && !!pageSlots;
+  const whyChange = whyNot({ onNewest, ready, loaded, disabled, comparing, newestLabel: newestName }) || (pageSlots ? '' : slotsWhy || 'The design is still loading.');
   const editingOn = mode === 'edit' && changeable, tweaking = mode === 'tweaks' && changeable;
   const canRestore = restorable(shown, newest, comparing);
-  const pins = onNewest ? picks.map((p, i) => ({ n: i + 1, elementId: p.elementId, selector: p.selector })) : [];
+  const pins = onNewest ? pinsFor(picks, shownPage) : [];
   const pinsKey = JSON.stringify(pins);
+  const onShown = pendingOn(pending, editPage);
   const latest = useRef({});
-  latest.current = { commenting, editingOn: editingOn && !saving, picks, onPicks, slots, pending };
+  latest.current = { commenting, editingOn: editingOn && !saving, picks, onPicks, slots: pageSlots, pending, pages, onPage, shownPage };
 
   // A layout effect runs before the frame can post anything, so no message from it is missed.
   useLayoutEffect(() => {
     const onMessage = e => {
       const win = frame.current?.contentWindow;
       if (acceptReady(e, win)) { setLoads(k => k + 1); return; }
-      const p = acceptPick(e, win), l = latest.current;
+      const l = latest.current;
+      const go = acceptGo(e, win, l.pages);  // only a page the shown version lists; the same version, changes waiting or not
+      if (go) { if (go !== l.shownPage) l.onPage(go); return; }
+      const p = acceptPick(e, win);
       if (!p) return;
       if (l.commenting) {
-        const next = addPick(l.picks, p);
+        const next = addPick(l.picks, p, l.shownPage);
         if (next !== l.picks) { l.picks = next; l.onPicks(next); }  // a second pick before the next render builds on the first
       } else if (l.editingOn) {
         const slot = slotFor(l.slots, p);  // the text shown comes from the slots answer, never from the pick
@@ -78,28 +88,29 @@ export default function DesignPane({ api, convId, revisions, urlFor, picks, onPi
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, []);
-  // A new frame (another revision, a new conversation, the pane shown again, Compare closed) starts unready, in no mode.
+  // A new frame (another version or page, a new conversation, the pane shown again, Compare closed) starts unready, in no mode.
   useLayoutEffect(() => { setLoads(0); setLoaded(false); setMode(null); }, [src, open, comparing]);
-  useEffect(() => { setShownId(null); }, [newest.attId]);  // a new revision brings the pane to it
+  useEffect(() => { setShownKey(null); }, [newest.key]);  // a new version brings the pane to it (the app opens it on its page)
   useEffect(() => { if (reveal) setOpen(true); }, [reveal]);  // the app held a message for the pending changes: show them
   useEffect(() => { if ((mode === 'comment' && !canPick) || ((mode === 'edit' || mode === 'tweaks') && !changeable)) setMode(null); }, [mode, canPick, changeable]);
   useEffect(() => { if (!editingOn) setEditing(null); }, [editingOn]);
   useEffect(() => { if (ready) post(frame, { zen: 'mode', pick: commenting || editingOn }); }, [commenting, editingOn, loads]);
   useEffect(() => { if (ready) post(frame, { zen: 'pins', pins }); }, [pinsKey, loads]);
-  // Every change to pending, and every new frame, shows the whole pending state again from the saved design.
-  useEffect(() => { if (ready && onNewest) for (const m of frameMessages(pending, slots)) post(frame, m); }, [pending, slots, loads, onNewest]);
-  // The slots are read for each newest version, and again when a task ends (it may have changed the file).
+  // Every change to pending, and every new frame, shows the page's own pending state (and the tweaks) again from the saved design.
+  useEffect(() => { if (ready && onNewest) for (const m of frameMessages(pending, shownPage, slots)) post(frame, m); }, [pending, slots, loads, onNewest, shownPage]);
+  // The slots are read for the newest version's page: again when the page changes, and when a task ends (it may have
+  // changed the files).
   useEffect(() => {
-    if (disabled) return undefined;
+    if (disabled || !editPage) return undefined;
     let current = true;
     setSlots(null); setSlotsWhy('');
-    api.designSlots(convId).then(s => {
+    api.designSlots(convId, editPage).then(s => {
       if (!current) return;
       setSlots(s);
       if (slotsBehind(s, newest)) onStale?.();  // the harness made a version the pane has not seen yet
     }).catch(e => { if (current) setSlotsWhy(e?.message || ''); });
     return () => { current = false; };
-  }, [convId, newest.attId, disabled, slotsRead]);
+  }, [convId, newest.key, editPage, disabled, slotsRead]);
 
   // A 409 means the design or the task moved on: the conversation and the slots are read again, the sentence stays.
   function refused(e, fallback) {
@@ -107,11 +118,11 @@ export default function DesignPane({ api, convId, revisions, urlFor, picks, onPi
     if (e?.status === 409) { onStale?.(); setSlotsRead(k => k + 1); }
   }
   async function save() {
-    if (busy.current || !slots) return;
-    if (slotsBehind(slots, newest)) { setNote(saveWhy({ slots, newest })); return; }  // the pane is behind the file
+    if (busy.current || !pageSlots) return;
+    if (slotsBehind(pageSlots, newest)) { setNote(saveWhy({ slots: pageSlots, newest })); return; }  // the pane is behind the files
     busy.current = true; setSaving(true); setNote('');
     try {
-      const r = await api.saveDesignChanges(convId, body(pending, slots.version));
+      const r = await api.saveDesignChanges(convId, body(pending, pageSlots.version, editPage));  // every page's changes and the tweaks, one request
       onPending(EMPTY); setEditing(null);
       if (r?.version == null) setNote('Nothing changed.');
       if (r?.conversation) onSaved(r.conversation);
@@ -119,7 +130,7 @@ export default function DesignPane({ api, convId, revisions, urlFor, picks, onPi
     finally { busy.current = false; setSaving(false); }
   }
   async function restore() {
-    if (busy.current || !window.confirm(`Make Version ${shown.version} the newest version?`)) return;
+    if (busy.current || !window.confirm(RESTORE_CONFIRM(shown.version))) return;
     busy.current = true; setSaving(true); setNote('');
     try {
       const r = await api.restoreDesign(convId, shown.version, newest.version);
@@ -132,36 +143,38 @@ export default function DesignPane({ api, convId, revisions, urlFor, picks, onPi
   const restoreWhy = disabled ? 'Wait for the task to finish before changing the design.' : n ? HOLD : '';
   const modeButton = (key, label, icon, can, title) => <Button appearance={mode === key && can ? 'primary' : 'outline'} icon={icon} aria-pressed={mode === key && can} disabledFocusable={!can} title={title} onClick={() => { setNote(''); setMode(m => m === key ? null : key); }}>{label}</Button>;
 
-  const saveBlocked = saveWhy({ disabled, slots, newest });
+  const saveBlocked = saveWhy({ disabled, slots: pageSlots, newest });
   if (!open) return <section className="design-pane" aria-label="Design"><Button appearance="subtle" icon={<PanelRightExpand20Regular/>} aria-label="Show the design" title="Show the design" onClick={() => setOpen(true)}/>{n > 0 && <Button className="design-unsaved" appearance="transparent" size="small" title="Show the design to save or discard them" onClick={() => setOpen(true)}>{unsavedLabel(n)}</Button>}</section>;
   return <section className="design-pane open" aria-label="Design">
     <header className="design-pane-head">
       <div className="od-row design-pane-top">
         <strong className="od-fill">{shown.title}</strong>
-        {!comparing && <Dropdown className="design-version" aria-label="Version" value={versionLabel(shown, many)} selectedOptions={[shown.attId]} onOptionSelect={(e, d) => d.optionValue && setShownId(d.optionValue === newest.attId ? null : d.optionValue)}>{[...revisions].reverse().map(r => <Option key={r.attId} value={r.attId} text={versionLabel(r, many)}>{versionLabel(r, many)}</Option>)}</Dropdown>}
-        {revisions.length > 1 && <Button appearance={comparing ? 'primary' : 'subtle'} icon={<SplitVertical20Regular/>} aria-pressed={comparing} title="Show two versions side by side" onClick={() => { setComparing(v => !v); setEditing(null); }}>Compare</Button>}
+        {pages.length > 1 && <Dropdown className="design-page" aria-label="Page" value={shownPage} selectedOptions={[shownPage]} onOptionSelect={(e, d) => d.optionValue && d.optionValue !== shownPage && onPage(d.optionValue)}>{pages.map(p => <Option key={p} value={p} text={p}>{p}</Option>)}</Dropdown>}
+        {!comparing && <Dropdown className="design-version" aria-label="Version" value={versionLabel(shown, many)} selectedOptions={[shown.key]} onOptionSelect={(e, d) => d.optionValue && setShownKey(d.optionValue === newest.key ? null : d.optionValue)}>{[...revisions].reverse().map(r => <Option key={r.key} value={r.key} text={versionLabel(r, many)}>{versionLabel(r, many)}</Option>)}</Dropdown>}
+        {revisions.length > 1 && <Button appearance={comparing ? 'primary' : 'subtle'} icon={<SplitVertical20Regular/>} aria-pressed={comparing} title="Show this page in two versions side by side" onClick={() => { setComparing(v => !v); setEditing(null); }}>Compare</Button>}
         {canRestore && <Button appearance="outline" icon={<History20Regular/>} disabledFocusable={!!restoreWhy || saving} title={restoreWhy || `Make Version ${shown.version} the newest version`} onClick={restore}>Restore</Button>}
-        {!comparing && <ExportMenu key={shown.attId} api={api} convId={convId} shown={shown} isNewest={onNewest} disabled={disabled}/>}
+        {!comparing && <ExportMenu key={`${shown.key}/${shownPage}`} api={api} convId={convId} shown={shown} page={shownPage} pages={pages} isNewest={onNewest} disabled={disabled}/>}
         <Button appearance="subtle" icon={<PanelRightContract20Regular/>} aria-label="Hide the design" title="Hide the design" onClick={() => setOpen(false)}/>
       </div>
+      {!comparing && <p className="design-shown" aria-live="polite">{showingLine(shown, shownPage, newest)}</p>}
       <div className="od-row design-modes" role="toolbar" aria-label="Design tools">
         {modeButton('comment', 'Comment', <Comment20Regular/>, canPick, why)}
         {modeButton('edit', 'Edit', <Edit20Regular/>, changeable, whyChange || 'Click a text or a picture in the design to change it')}
-        {modeButton('tweaks', 'Tweaks', <Options20Regular/>, changeable, whyChange || 'Adjust the colours and sizes the Designer made adjustable')}
+        {modeButton('tweaks', 'Tweaks', <Options20Regular/>, changeable, whyChange || 'Adjust the colours and sizes the Designer made adjustable, on every page')}
       </div>
     </header>
-    {tweaking && <TweaksPanel disabled={saving} knobs={slots.tweaks} values={pending.tweaks} onChange={(name, value) => onPending(setTweak(pending, slots, name, value))} onReset={() => onPending({ ...pending, tweaks: {} })}/>}
+    {tweaking && <TweaksPanel disabled={saving} knobs={pageSlots.tweaks} values={pending.tweaks} onChange={(name, value) => onPending(setTweak(pending, name, value, pageSlots))} onReset={() => onPending({ ...pending, tweaks: {} })}/>}
     {comparing
-      ? <DesignCompare revisions={revisions} urlFor={urlFor} label={r => versionLabel(r, many)}/>
+      ? <DesignCompare revisions={revisions} page={shownPage} urlFor={(r, p) => api.designPageUrl(convId, r.design, r.version, p)} label={r => versionLabel(r, many)}/>
       : <div className="design-stage" ref={stage}>
-        <iframe key={src} ref={frame} className="design-frame" sandbox="allow-scripts" src={src} onLoad={() => setLoaded(true)} title={`${shown.title}, version ${shown.version}`}/>
+        <iframe key={src} ref={frame} className="design-frame" sandbox="allow-scripts" src={src} onLoad={() => setLoaded(true)} title={`${shown.title}: ${shownPage}, version ${shown.version}`}/>
         {editing && <DesignEditor key={editing.slot.id} disabled={saving} slot={editing.slot} rect={editing.rect} stage={stage.current}
-          text={pending.texts[editing.slot.id] ?? editing.slot.text} picture={pending.images[editing.slot.id]}
-          onText={t => onPending(setText(pending, slots, editing.slot.id, t))} onPicture={p => onPending(setImage(pending, editing.slot.id, p))}
+          text={onShown.texts[editing.slot.id] ?? editing.slot.text} picture={onShown.images[editing.slot.id]}
+          onText={t => onPending(setText(pending, editPage, editing.slot.id, t, pageSlots))} onPicture={p => onPending(setImage(pending, editPage, editing.slot.id, p, pageSlots))}
           onDone={() => setEditing(null)} onCancel={() => { onPending(editing.before); setEditing(null); }}/>}
       </div>}
     {note && <p className="design-note" role="status">{note}</p>}
-    {n > 0 && <DesignPendingBar count={n} label={saveLabel(pending, slots?.version ?? newest.version)} saving={saving} canSave={!!slots && !saveBlocked} why={saveBlocked} onSave={save} onDiscard={() => { onPending(EMPTY); setEditing(null); }}/>}
+    {n > 0 && <DesignPendingBar count={n} label={saveLabel(pending, pageSlots?.version ?? newest.version)} saving={saving} canSave={!!pageSlots && !saveBlocked} why={saveBlocked} onSave={save} onDiscard={() => { onPending(EMPTY); setEditing(null); }}/>}
   </section>;
 }
 

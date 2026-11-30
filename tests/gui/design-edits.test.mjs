@@ -68,9 +68,10 @@ test('pictureProblem', () => {
   assert.equal(pictureProblem({ type: 'image/svg+xml', size: 10 }), 'Use a PNG, JPEG, WebP or GIF picture.');
 });
 test('compareDefaults is previous and newest of the newest design', () => {
-  const r = [{ attId: 'x1', design: 'other' }, { attId: 'a1', design: 'land' }, { attId: 'a2', design: 'land' }, { attId: 'a3', design: 'land' }];
-  assert.deepEqual(compareDefaults(r), ['a2', 'a3']);
-  assert.deepEqual(compareDefaults(r.slice(0, 1)), ['x1', 'x1']);
+  const r = [{ key: 'other:1', design: 'other' }, { key: 'land:1', design: 'land' }, { key: 'land:2', design: 'land' }, { key: 'land:3', design: 'land' }];
+  assert.deepEqual(compareDefaults(r), ['land:2', 'land:3']);
+  assert.deepEqual(compareDefaults(r.slice(0, 1)), ['other:1', 'other:1']);
+  assert.deepEqual(compareDefaults([]), []);
 });
 test('a colour picked back to the saved one, in any case, removes the entry', () => {
   const upper = { ...slots, tweaks: [{ var: '--accent', label: 'Accent', type: 'color', value: '#2F6FEB' }] };

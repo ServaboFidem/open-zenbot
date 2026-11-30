@@ -42,11 +42,9 @@ export function setImage(pending, page, id, { name, dataUrl, alt }) {
   return withPage(pending, page, { ...cur, images: { ...cur.images, [id]: { name, dataUrl, alt: alt ?? null } } });
 }
 
-// setTweak(pending, name, value, slots?). The older order (pending, slots, name, value) is still read.
-// A colour equal to the saved one in any case (the colour input answers lower-case) is no change.
-export function setTweak(pending, a, b, c, d) {
-  const [name, value, slots] = typeof a === 'string' ? [a, b, c] : [b, c, a];
-  void d;
+// A tweak belongs to the whole site. A colour equal to the saved one in any case (the colour input answers lower-case) is
+// no change.
+export function setTweak(pending, name, value, slots) {
   const knob = (slots?.tweaks || []).find(k => k.var === name);
   const colour = knob?.type === 'color' && typeof value === 'string' && typeof knob.value === 'string';
   const same = knob !== undefined && (colour ? value.toLowerCase() === knob.value.toLowerCase() : value === knob.value);
@@ -73,6 +71,7 @@ export const cssValue = (knob, value) => knob.type === 'range' ? `${value}${knob
 export function frameMessages(pending, page, slots) {
   const out = [{ zen: 'reset' }];
   const on = onPage(pending, page);
+  // the bridge (design_bridge.js) reads `elementId`; `id` is kept for the tests
   for (const [id, text] of Object.entries(on.texts)) out.push({ zen: 'text', id, elementId: id, text });
   for (const [id, p] of Object.entries(on.images)) out.push({ zen: 'image', id, elementId: id, src: p.dataUrl, alt: p.alt ?? '' });
   const vars = {};
@@ -156,13 +155,13 @@ export const NOT_IN_VERSION = n => `This page is not in Version ${n}.`;
 // The slots answer names another version than the newest the pane holds: the harness made one the pane has not seen.
 export const slotsBehind = (slots, newest) => !!slots && !!newest && slots.version !== newest.version;
 
-// Previous and newest revision of the newest design (the same one twice when there is only one).
+// The keys of the previous and the newest version of the newest design (the same one twice when there is only one).
 export function compareDefaults(revisions) {
   const newest = revisions[revisions.length - 1];
   if (!newest) return [];
   const same = revisions.filter(r => r.design === newest.design);
   const previous = same[same.length - 2] || newest;
-  return [previous.attId, newest.attId];
+  return [previous.key, newest.key];
 }
 
 // The Export menu on the version shown: HTML always (the page shown); ZIP (every page and its pictures) only on the newest

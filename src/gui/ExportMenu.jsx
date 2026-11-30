@@ -22,6 +22,8 @@ async function download(api, url, name) {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
+const NO_PAGE = 'The page shown is not known yet. Try again once the design has loaded.';
+
 export default function ExportMenu({ api, convId, shown, page, pages, isNewest, disabled }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,6 +43,7 @@ export default function ExportMenu({ api, convId, shown, page, pages, isNewest, 
   };
   const save = (url, name) => run(() => (bridge?.saveMedia ? bridge.saveMedia(url, name) : download(api, url, name)));
   const start = item => {
+    if (item.kind !== 'zip' && !page) { setNote(NO_PAGE); return; }  // never a request for no page
     if (item.kind === 'html') save(api.designPageUrl(convId, shown.design, shown.version, page), item.name);
     else if (item.kind === 'zip') save(api.designZipUrl(convId), item.name);
     else run(() => bridge.exportDesign(convId, shown.design, shown.version, page, item.kind, item.name));
