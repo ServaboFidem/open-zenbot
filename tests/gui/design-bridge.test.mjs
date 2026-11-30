@@ -36,18 +36,26 @@ function setup(inline = {}) {
   p.appendChild(new Node_('#text', 'Original ')); p.appendChild(new Node_('B')); p.appendChild(new Node_('#text', ' end'));
   const img = new Node_('IMG'); img.attrs['data-zen-id'] = 'i1'; img.attrs.src = 'images/a.png'; img.attrs.alt = 'old'; body.appendChild(img);
   const ta = new Node_('TEXTAREA'); ta.attrs['data-zen-id'] = 't1'; ta.value = 'was'; body.appendChild(ta);
-  const sent = []; const handlers = {};
+  const sent = []; const handlers = {}; const docHandlers = {};
   const parent = { postMessage: (m) => sent.push(m) };
   const document = {
     body, documentElement: root,
     createElement: (t) => new Node_(t.toUpperCase()), createTextNode: (t) => new Node_('#text', t),
     querySelectorAll: () => root.all().filter((n) => n.hasAttribute && n.hasAttribute('data-zen-id')),
-    querySelector: () => null, addEventListener: () => {},
+    querySelector: () => null, addEventListener: (t, f) => { docHandlers[t] = f; },
   };
   const window = { parent, addEventListener: (t, f) => { handlers[t] = f; }, pageXOffset: 0, pageYOffset: 0 };
   vm.runInNewContext(SRC, { window, document, parent });
   const post = (data, source = parent) => handlers.message({ data, source });
-  return { p, img, ta, props, important, sent, post };
+  // a click on a link with this href, outside pick mode: the event as the bridge left it
+  const click = (href) => {
+    const a = new Node_('A'); a.attrs.href = href; body.appendChild(a);
+    const e = { target: a, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
+    a.closest = (sel) => (sel === 'a[href]' ? a : null);
+    docHandlers.click(e);
+    return e;
+  };
+  return { p, img, ta, props, important, sent, post, click };
 }
 
 test('bridge: text becomes text nodes and br, never markup', () => {
@@ -149,4 +157,48 @@ test('bridge: text never goes into a style, a script, a picture or an SVG drawin
   assert.deepEqual(img.childNodes, []);
   post({ zen: 'text', elementId: 'p1', text: 'still works' });
   assert.deepEqual(p.shape(), ['still works']);
+});
+
+test('bridge: a link to a page posts go with the page name and its fragment', () => {
+  const { click, sent } = setup();
+  const e = click('biography.html#team');
+  assert.equal(e.prevented, true);
+  assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'biography.html', hash: 'team' });
+  click('about.html');
+  assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'about.html', hash: '' });
+});
+
+test('bridge: any plain relative page name goes, any case, .html or .htm', () => {
+  for (const href of ['About.HTM', 'ABOUT.HTML', 'index.htm', 'Our Work.html', 'a.b.html']) {
+    const { click, sent } = setup(); const e = click(href);
+    assert.equal(e.prevented, true);
+    assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: href, hash: '' });
+  }
+  const { click, sent } = setup();
+  click('x'.repeat(250) + '.html');  // 255 characters before the fragment: the most
+  assert.equal(sent.at(-1).page.length, 255);
+});
+
+test('bridge: a fragment outside the rule goes as no fragment', () => {
+  for (const frag of ['bad hash', 'a"b', '<x>', 'x'.repeat(201), '%20']) {
+    const { click, sent } = setup(); click(`about.html#${frag}`);
+    assert.deepEqual({ ...sent.at(-1) }, { zen: 'go', page: 'about.html', hash: '' });
+  }
+  const { click, sent } = setup(); click(`about.html#${'a'.repeat(200)}`);
+  assert.equal(sent.at(-1).hash, 'a'.repeat(200));
+  click('about.html#sec:2_b-c.d');
+  assert.equal(sent.at(-1).hash, 'sec:2_b-c.d');
+});
+
+test('bridge: other links post nothing and stay blocked', () => {
+  for (const href of ['../x.html', 'https://e.com/a.html', 'about.html?x=1', 'sub/a.html', 'a/b.html', 'a\\b.html',
+    'javascript:x.html', 'javascript:x', 'mailto:a@b.html', 'about.css', '.html', 'x'.repeat(251) + '.html', '']) {
+    const { click, sent } = setup(); const e = click(href);
+    assert.equal(e.prevented, true, href); assert.equal(sent.filter((m) => m.zen === 'go').length, 0, href);
+  }
+});
+
+test('bridge: a # link passes untouched', () => {
+  const { click, sent } = setup(); const e = click('#team');
+  assert.equal(e.prevented, false); assert.equal(sent.filter((m) => m.zen === 'go').length, 0);
 });

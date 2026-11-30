@@ -7,7 +7,7 @@ that holds one, and nothing serializes the provider.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import base64
 import binascii
 import hashlib
@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import Request
 from starlette.background import BackgroundTask
 from uuid import uuid4
-from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
 
 from src.decider.fit import FitConfig, FitEngine
 from src.decider.interface import BandConfig, ConfirmState, Scorer
@@ -88,7 +88,7 @@ from .allowed_folders import AllowedFolders
 from .magick_guard import Folders as GuardFolders, MagickGuard, MagickRunner
 from .ocr_guard import OcrGuard
 from .write_guard import ShellWriteCheck
-from . import (agent_clis, design_images, design_parts, design_studio, design_systems, studio_edits, studio_help,
+from . import (agent_clis, design_images, design_sites, design_parts, design_studio, design_systems, studio_edits, studio_help,
                studio_helpers, tool_paths)
 from .studio_helpers import PartTurn
 from .agent_clis import Agents
@@ -1072,7 +1072,7 @@ class Harness:
         if session_id in self.part_turns and self._in_designs(path):
             return studio_helpers.ATTACH_REFUSED  # the live file would be attached; the apply attaches the copy
         conv = self.conversations.get(session.conversation_id)
-        target = self.attach_target(session.bot_id, path, folder=conv.design_folder if conv else "")
+        target = self.attach_target(session.bot_id, path, folder=conv.design_folder if conv else "", site_now=False)
         if isinstance(target, str):
             return target
         att = Attachment(uuid4().hex[:10], title or Path(path).name, str(target))  # the file's own name, not its numbered copy's
@@ -1224,14 +1224,16 @@ class Harness:
         return f"Set [{slot_id}]."
 
     def start_helper(self, helper: Bot, owner: Bot, conv: Any, task: str, comments: list[dict[str, str]],
-                     addendum: str, protected: dict[str, Any] | None = None, answers_to: str = "") -> Session | None:
-        """Run `helper` on the newest design of the owner's conversation `conv`: it reads a worksheet of the
+                     addendum: str, protected: dict[str, Any] | None = None, answers_to: str = "",
+                     page: str | None = None) -> Session | None:
+        """Run `helper` on one page (`page`, else the entry page) of the newest site version of the owner's
+        conversation `conv`: it reads a worksheet of the
         slots it may change (the commented ones, or all of its kind) and places changes with the design tools;
         the harness applies them when the task ends well. None when there is no worksheet for this helper
         (the caller then gives the task to the owner). `addendum` is the comment block, or empty; it is all the
         exchange keeps, so the worksheet and the rules reach this task only, never a later turn's history.
         `protected` is a confirmed scope change, carried as for the owner."""
-        found = studio_helpers.prepare(self.config.vault_root, conv, helper.places, comments)
+        found = studio_helpers.prepare(self.config.vault_root, conv, helper.places, comments, page)
         if found is None:
             return None
         turn, sheet = found
@@ -1239,14 +1241,16 @@ class Harness:
                                addendum=addendum, brief=f"{sheet}\n\n{studio_helpers.RULES}", part=turn,
                                protected=protected, answers_to=answers_to)
 
-    def _apply_part(self, bot: Bot, session: Session, turn: PartTurn | None) -> str:
+    def _apply_part(self, bot: Bot, session: Session, turn: PartTurn | None) -> tuple[str, dict[str, Any] | None]:
         """At a helper turn's end: apply what it placed when the task ended well. Returns the sentence the
-        reply gets when the changes were not applied; never raises, so the exchange is always finished."""
+        reply gets when the changes were not applied, and, when they were, the `apply` entry still to write (with
+        `att`, the page copy's attachment id): its site version is the one the task's end takes from that copy
+        (`take_site_version`). Never raises, so the exchange is always finished."""
         if turn is None:
             self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", refused="no turn state")
-            return ""
+            return "", None
         if session.state != SessionState.done or not turn.changes:
-            return ""  # a task that failed, was stopped or placed nothing writes nothing
+            return "", None  # a task that failed, was stopped or placed nothing writes nothing
         ids = sorted(turn.changes)
         try:
             done = studio_helpers.apply(self.config.vault_root, turn)
@@ -1256,18 +1260,24 @@ class Harness:
         if done.copy is None:
             extra = {"kept_before": True} if done.kept_before else {}
             self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", ids=ids, version=turn.version,
-                               refused=done.refused, **extra)
-            return done.sentence
+                               page=turn.page, site_version=turn.version, refused=done.refused, **extra)
+            return done.sentence, None
         rev = design_studio.revision_of(self.config.vault_root, done.copy)
         try:
             size = done.copy.stat().st_size
         except OSError:
             size = 0
-        self.task_attachments.setdefault(session.id, []).append(
-            Attachment(uuid4().hex[:10], turn.name, str(done.copy)))
-        self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", ids=ids, bytes=size,
-                           version=rev[1] if rev else 0, name=turn.name)
-        return ""
+        att = Attachment(uuid4().hex[:10], turn.name, str(done.copy))
+        self.task_attachments.setdefault(session.id, []).append(att)
+        return "", {"att": att.id, "ids": ids, "bytes": size, "version": rev[1] if rev else 0, "name": turn.name,
+                    "page": turn.page}
+
+    def _log_apply(self, bot: Bot, session: Session, entry: dict[str, Any], attached: list[dict[str, Any]]) -> None:
+        """The `apply` entry of a helper's change that was applied, with the site version its copy is shown in (0
+        when no site version could be taken). Ids, sizes and names only, never the text."""
+        att = entry.pop("att")
+        site = next((a.get("version") for a in attached if a.get("site") and a.get("id") == att), 0)
+        self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", **entry, site_version=site)
 
     def _in_routine(self, session_id: str) -> bool:
         """A session with no conversation and no room (a routine), or one the harness does not know: nobody is
@@ -1291,10 +1301,12 @@ class Harness:
         f.full.insert(0, self.tools.cwd)
         return f
 
-    def attach_target(self, bot_id: str, path: str, folder: str = "") -> Path | str:
+    def attach_target(self, bot_id: str, path: str, folder: str = "", site_now: bool = True) -> Path | str:
         """The file `attach_file` attaches for this bot, in a one-to-one task or a room turn, or the refusal.
         A studio bot's relative `designs/...` path is the vault's, and its design is attached as a numbered copy.
-        `folder` is the conversation's own design folder: a file in another design's folder is refused."""
+        `folder` is the conversation's own design folder: a file in another design's folder is refused. With
+        `site_now` (a room turn: nothing ends the attach in a conversation) a site version is taken at once; a
+        conversation's task takes its one version when it ends (`take_site_version`)."""
         bot = self.bots.get(bot_id)
         studio = bot is not None and bot.studio
         if studio and not Path(path).is_absolute() and Path(path).parts[:1] == ("designs",):
@@ -1310,12 +1322,85 @@ class Harness:
             if parts and parts[0] != folder:
                 return (f"Not attached: this conversation's design folder is designs/{folder}/, and designs/{parts[0]}/ "
                         f"belongs to another design. Write the file to designs/{folder}/{target.name}, then attach that.")
+        # a page whose site could not be versioned is refused before any copy is made
+        try:
+            parts = target.resolve(strict=True).relative_to(self.config.vault_root.resolve() / "designs").parts
+        except (OSError, ValueError):
+            parts = ()
+        if len(parts) == 2 and not parts[0].startswith(".") and Path(parts[1]).suffix.lower() in (".html", ".htm"):
+            try:
+                design_sites.check_site(self.config.vault_root, parts[0])
+            except design_sites.SiteRefused as e:
+                return f"Not attached: {e}."
         # a design is attached as its fixed copy or not at all: the live file would change under the revision
         try:
             copy = design_studio.snapshot(self.config.vault_root, target)
         except design_studio.SnapshotRefused as e:
             return f"Not attached: {e}."
-        return target if copy is None else self.attachable(str(copy))
+        if copy is None:
+            return target
+        rev = design_studio.revision_of(self.config.vault_root, copy)
+        if rev is not None and site_now:
+            try:
+                v = design_sites.snapshot_site(self.config.vault_root, rev[0], None, design_sites.BY_DESIGNER)
+            except design_sites.SiteRefused as e:
+                return f"Not attached: {e}."
+            if v is not None:
+                self.log_site_version(bot_id, "", v)
+        return self.attachable(str(copy))
+
+    def log_site_version(self, bot_id: str, session_id: str, v: design_sites.SiteVersion) -> None:
+        """The ledger entry of a site version: counts and who made it, never a page name or text."""
+        self.ledger.append(Kind.design_edit, bot_id, session_id, event="version", version=v.version,
+                           changed=len(v.changed), added=len(v.added), removed=len(v.removed), by=v.by)
+
+    def take_site_version(self, bot: Bot, session: Session, conv: Any, attached: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """When the task attached copies of the conversation's design, take one site version of the design folder
+        and replace those copies with one site attachment opening on the last page attached. A site that is
+        refused, or any other failure, leaves the attachments as they are. Never raises: it runs in a task's
+        `finally` before the exchange is finished, which must always happen."""
+        try:
+            return self._take_site_version(bot, session, conv, attached)
+        except Exception as e:  # noqa: BLE001 - the exchange must still be finished
+            with suppress(Exception):
+                self.ledger.append(Kind.error, bot.id, session.id, where="site_version", error=type(e).__name__)
+            return attached
+
+    def _take_site_version(self, bot: Bot, session: Session, conv: Any, attached: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        root = self.config.vault_root
+        found = [(i, rev) for i, a in enumerate(attached) if (rev := design_studio.revision_of(root, Path(a["path"])))]
+        if not found:
+            return attached
+        slug = conv.design_folder or found[0][1][0]
+        mine = [(i, rev) for i, rev in found if rev[0] == slug and design_sites.PAGE.fullmatch(rev[2])]  # an old `.htm` name is no page of a site
+        if not mine:
+            return attached
+        by = design_sites.BY_DESIGNER if bot.id == conv.owner else bot.id
+        try:
+            v = design_sites.snapshot_site(root, slug, conv, by)
+            if v is not None:
+                self.log_site_version(bot.id, session.id, v)
+            else:
+                hist = design_sites.history(root, slug, conv)
+                v = hist[-1] if hist else None
+        except design_sites.SiteRefused as e:
+            self.ledger.append(Kind.error, bot.id, session.id, where="site_version", error=str(e))
+            return attached
+        if v is None:
+            return attached
+        first, last = mine[0], mine[-1]
+        page = last[1][2] if last[1][2] in v.pages else v.entry
+        copy = root / "designs" / slug / ".versions" / v.pages[page]
+        site = {"id": attached[last[0]]["id"], "title": attached[first[0]]["title"], "path": str(copy),
+                "version": v.version, "design": slug, "page": page, "site": True}
+        drop = {i for i, _ in mine}
+        out: list[dict[str, Any]] = []
+        for i, a in enumerate(attached):
+            if i == first[0]:
+                out.append(site)
+            elif i not in drop:
+                out.append(a)
+        return out
 
     def attachable(self, path: str) -> Path | str:
         """`attach_file`'s check, for one-to-one tasks and rooms alike, and again when the file is served."""
@@ -1326,7 +1411,7 @@ class Harness:
         protected: dict[str, Any] | None = None, pinned_skills: list[str] | None = None,
         comments: list[dict[str, str]] | None = None, addendum: str = "",
         owner: Bot | None = None, part: PartTurn | None = None, brief: str = "", recall_query: str = "",
-        answers_to: str = "", files: list[tuple[chat_files.Upload, bytes]] | None = None,
+        answers_to: str = "", files: list[tuple[chat_files.Upload, bytes]] | None = None, looking: str = "",
     ) -> Session:
         """Run a task for a bot. `owner` is the conversation's owner when it is another bot: `bot` then acts
         in that conversation as a helper (no design folder or design system block, no turn note). It joins the bot's current conversation (or
@@ -1339,7 +1424,8 @@ class Harness:
         searches instead of the task (the events routine's is the user's interests text). `files` are the uploads
         the user sent, read once by the route: `task` is the typed text, which the exchange keeps; the session's
         task adds one `Attached:` line per file, pinned as constraints, and the turn carries their text and
-        pictures (never kept)."""
+        pictures (never kept). `looking` is the one context line naming the page the design pane shows ("The user
+        is looking at <page> of Version <n>."), for the studio bot's own task."""
         files = list(files or [])
         user_text = task
         vault = self.config.vault_root
@@ -1381,6 +1467,8 @@ class Harness:
             folder = self._design_folder(bot, conv, task, session.id)
             if folder:  # first in the context, before any design system
                 session.design = "\n\n".join(p for p in (design_studio.folder_block(folder), session.design) if p)
+            if looking:
+                session.design = "\n\n".join(p for p in (session.design, looking) if p)
         if addendum or brief:
             session.recall_query = task  # recall searches the user's words, not the comment block
         if recall_query:
@@ -1441,10 +1529,15 @@ class Harness:
                     await self.turn_notes.write(bot, session, outcome=outcome_of(session), previous=session.note,
                                                 save=lambda n: self.conversations.set_note(cid, n))
                 turn = self.part_turns.pop(session.id, None)
-                note = self._apply_part(bot, session, turn) if part is not None else ""
+                note, applied = self._apply_part(bot, session, turn) if part is not None else ("", None)
+                attached: list[dict[str, Any]] = []
                 if conv is not None:
                     # attached files stay with the exchange whatever the outcome: the files exist either way
                     attached = [{"id": a.id, "title": a.title, "path": a.path} for a in self.task_attachments.pop(session.id, [])]
+                    attached = self.take_site_version(bot, session, conv, attached)
+                if applied is not None:
+                    self._log_apply(bot, session, applied, attached)
+                if conv is not None:
                     outcome, reply = _outcome(session)
                     if note:  # the helper's changes were refused: the user reads why under its reply
                         reply = f"{reply}\n\n{note}" if reply else note
@@ -1647,6 +1740,7 @@ class ProtectedIn(BaseModel):
 
 class DesignCommentIn(BaseModel):
     attachment_id: str
+    page: str = Field("", max_length=69)  # the page of the site version it is on; empty: the entry page
     element_id: str = Field("", max_length=120)
     selector: str = Field(min_length=1, max_length=300)
     tag: str = Field(min_length=1, max_length=40)
@@ -1664,10 +1758,18 @@ class DesignPictureIn(BaseModel):
     alt: StrictStr | None = None
 
 
-class DesignChangesIn(BaseModel):
-    version: StrictInt
+class DesignPageChangesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     texts: dict[str, StrictStr] = {}
     images: dict[str, DesignPictureIn] = {}
+
+
+class DesignChangesIn(BaseModel):
+    """One save: the texts and pictures of each page, and the site's tweaks (a range knob's value is a number).
+    `version` is the newest site version. A field of the old one-page shape (`texts` at the top) is refused."""
+    model_config = ConfigDict(extra="forbid")
+    version: StrictInt
+    pages: dict[str, DesignPageChangesIn] = {}
     tweaks: dict[str, StrictStr | StrictInt | StrictFloat] = {}
 
 
@@ -1686,6 +1788,19 @@ class TaskIn(BaseModel):
     answers_to: str | None = None  # the session id of the reply whose question form this answers
     redo_of: str | None = None  # the session id of a helper's reply the user sends back (Task 10)
     uploads: list[str] = Field(default_factory=list, max_length=10)  # ids of files sent with the message (POST /uploads)
+    design_page: str | None = Field(None, max_length=69)  # the page the design pane shows; omitted: the entry page
+
+
+class RedoTarget(NamedTuple):
+    """What a redo sends back: the helper's change (its site version `number`, its `page` and that page's copy)
+    and the site version it started from, with that version's copy of the page (`earlier`)."""
+    conv: Any
+    slug: str
+    started: design_sites.SiteVersion
+    page: str
+    copy: Path
+    earlier: Path
+    number: int
 
 
 class ScheduleIn(BaseModel):
@@ -1816,76 +1931,130 @@ def _looks_like_text(raw: bytes) -> bool:
 
 
 def create_app(h: Harness) -> FastAPI:
-    def _attachment_view(a: dict[str, Any]) -> dict[str, Any]:
-        """What the GUI sees of an attachment: a name, never the path; a design copy gives its original name."""
+    def _attachment_view(a: dict[str, Any], versions: dict[str, int] | None = None) -> dict[str, Any]:
+        """What the GUI sees of an attachment: a name, never the path; a design copy gives its original name and
+        the site version it shows (`versions` maps an attachment id to its site version). A copy no site version
+        holds shows with no version: its own copy number is never offered as one."""
+        site = design_sites.site_ref(a)
+        if site is not None:
+            return {"id": a["id"], "title": a["title"], "name": site[2], "design": site[0], "version": site[1],
+                    "page": site[2], "site": True}
         rev = design_studio.revision_of(h.config.vault_root, Path(a["path"]))
         view: dict[str, Any] = {"id": a["id"], "title": a["title"], "name": rev[2] if rev else Path(a["path"]).name}
         if rev:
-            view["design"], view["version"] = rev[0], rev[1]
+            view["design"], view["page"] = rev[0], rev[2]
+            if a["id"] in (versions or {}):
+                view["version"] = versions[a["id"]]
         return view
+
+    def _designs_view(c: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        """The conversation's designs with their site versions (oldest first), and attachment id to site version."""
+        root = h.config.vault_root
+        out: list[dict[str, Any]] = []
+        by_att: dict[str, int] = {}
+        for slug in design_sites.designs_of(root, c):
+            hist = design_sites.history(root, slug, c)
+            title = ""
+            for ex in c.exchanges:
+                for a in ex.attachments:
+                    ref = design_sites.site_ref(a)
+                    rev = None if ref else design_studio.revision_of(root, Path(a["path"]))
+                    if (ref and ref[0] == slug) or (rev and rev[0] == slug):
+                        title = a["title"]
+            rows = []
+            for v in hist:
+                for i in v.att_ids:
+                    by_att[i] = v.version
+                rows.append({"version": v.version, "att_id": v.att_id, "page": v.page or v.entry,
+                             "pages": [v.entry, *sorted(n for n in v.pages if n != v.entry)], "entry": v.entry,
+                             "changed": list(v.changed), "added": list(v.added), "removed": list(v.removed),
+                             "by": v.by, "line": design_sites.change_line(v)})
+            out.append({"design": slug, "title": title, "versions": rows})
+        return out, by_att
 
     def _conversation_view(c: Any) -> dict[str, Any]:
         """A conversation as any route returns it: attachments by name (never the path on disk), and
         no addendum (what the bot read after the user's text)."""
         record = c.to_record()
+        designs, by_att = _designs_view(c)
         for ex in record["exchanges"]:
-            ex["attachments"] = [_attachment_view(a) for a in ex.get("attachments", [])]
+            ex["attachments"] = [_attachment_view(a, by_att) for a in ex.get("attachments", [])]
             ex.pop("addendum", None)
             ex["files"] = [{"id": f.get("id", ""), "name": f.get("name", ""), "kind": f.get("kind", "")}
                            for f in ex.get("files", [])]  # never the path
             ex["bot_name"] = h.bots[ex["bot"]].name if ex.get("bot") in h.bots else ex.get("bot", "")
+        record["designs"] = designs
         d, _ = exclusion.redact_obj(record)
         return d
 
-    def _redo_target(bot: Bot, body: TaskIn) -> tuple[Any, dict[str, str], tuple[str, int, str], Path, int]:
-        """What a redo sends back, or a 422: (the conversation, the version the helper started from as an
-        attachment and its (slug, number, name), the helper's numbered copy, its number). Only the newest
-        exchange, a helper's, that made a revision whose kept source is still there."""
+    def _redo_target(bot: Bot, body: TaskIn) -> RedoTarget:
+        """What a redo sends back, or a 422. Only the newest exchange, a helper's, that made a site version n whose
+        kept source is still there; it started from the highest version below n with an attachment in this
+        conversation, which must still hold the helper's page."""
         conv = h.conversations.get(body.conversation_id) if body.conversation_id else h.conversations.current(bot.id)
-        if not body.conversation or conv is None or conv.owner != bot.id or not conv.exchanges \
-                or conv.exchanges[-1].session_id != body.redo_of:
+        if (not body.conversation or conv is None or conv.owner != bot.id or not conv.exchanges
+                or conv.exchanges[-1].session_id != body.redo_of):
             raise HTTPException(422, "only the newest change can be redone")
         ex = conv.exchanges[-1]
         helper = h.bots.get(ex.bot) if ex.bot else None
         if helper is None or not helper.places or ex.set_aside:
             raise HTTPException(422, "only a helper's change can be redone")
         root = h.config.vault_root
-        mine = next(((a, rev) for a in ex.attachments if (rev := design_studio.revision_of(root, Path(a["path"])))), None)
+        mine = next(((a, rev) for a in ex.attachments
+                     if (rev := design_studio.revision_of(root, Path(a.get("path") or "")))), None)
         if mine is None:
             raise HTTPException(422, "that change made no new version of the design")
-        att, (slug, number, name) = mine
-        earlier = [(a, rev) for e in conv.exchanges for a in e.attachments
-                   if (rev := design_studio.revision_of(root, Path(a["path"]))) and rev[0] == slug and rev[2] == name
-                   and rev[1] < number]
-        if not earlier or design_studio.before_of(root, Path(att["path"])) is None:
+        att, (slug, _, page) = mine
+        hist = design_sites.history(root, slug, conv)
+        ref = design_sites.site_ref(att)
+        number = (ref[1] if ref is not None and ref[0] == slug
+                  else next((v.version for v in hist if att["id"] in v.att_ids), None))
+        if number is None:
+            raise HTTPException(422, "that change made no new version of the design")
+        started = max((v for v in hist if v.version < number and v.att_ids), key=lambda v: v.version, default=None)
+        if started is None or page not in started.pages or design_studio.before_of(root, Path(att["path"])) is None:
             raise HTTPException(422, studio_helpers.NO_EARLIER)
-        prev, prev_rev = max(earlier, key=lambda t: t[1][1])
-        return conv, prev, prev_rev, Path(att["path"]), number
+        earlier = root.resolve() / "designs" / slug / ".versions" / started.pages[page]
+        return RedoTarget(conv, slug, started, page, Path(att["path"]), earlier, number)
 
     def _comment_addendum(bot: Bot, body: TaskIn, comments: list[dict[str, str]],
-                          redo: tuple[Any, dict[str, str], tuple[str, int, str], Path, int] | None = None,
-                          conv: Any = None) -> str:
-        """The block for a task's design comments, or a 422: they must name the newest design revision
-        of the conversation the task joins (`conv` when the route resolved it; a redo: the version the helper
-        started from). Checked before anything is created, and again after the routing await."""
+                          redo: RedoTarget | None = None, conv: Any = None) -> str:
+        """The block for a task's design comments, or a 422: they must name the newest site version of the
+        conversation the task joins (`conv` when the route resolved it; a redo: the version the helper started
+        from), and each a page that version holds (empty: its entry page, which is written into the comment).
+        Checked before anything is created, and again after the routing await."""
         if redo is not None:
-            _, att, (slug, version, name), _, _ = redo
-            if any(c["attachment_id"] != att["id"] for c in comments):
+            slug, v = redo.slug, redo.started
+            if any(c["attachment_id"] not in v.att_ids for c in comments):
                 raise HTTPException(422, "comments belong on the version the helper started from")
-            return design_studio.comment_block(f"designs/{slug}/{name}", version, comments)
-        if not body.conversation:
-            raise HTTPException(422, "design comments need a conversation")
-        conv = conv if conv is not None else _task_conv(bot, body)
-        if conv is not None and conv.owner != bot.id:
-            conv = None
-        newest = next(((a, rev) for ex in reversed(conv.exchanges if conv else []) for a in reversed(ex.attachments)
-                       if (rev := design_studio.revision_of(h.config.vault_root, Path(a["path"])))), None)
-        if newest is None:
-            raise HTTPException(422, "this conversation has no design to comment on")
-        att, (slug, version, name) = newest
-        if any(c["attachment_id"] != att["id"] for c in comments):
-            raise HTTPException(422, "comments belong on the newest version of the design")
-        return design_studio.comment_block(f"designs/{slug}/{name}", version, comments)
+        else:
+            if not body.conversation:
+                raise HTTPException(422, "design comments need a conversation")
+            conv = conv if conv is not None else _task_conv(bot, body)
+            if conv is not None and conv.owner != bot.id:
+                conv = None
+            found = design_sites.newest(h.config.vault_root, conv) if conv is not None else None
+            if found is None:
+                raise HTTPException(422, "this conversation has no design to comment on")
+            slug, v = found
+            if any(c["attachment_id"] not in v.att_ids for c in comments):
+                raise HTTPException(422, "comments belong on the newest version of the design")
+        if any((c.get("page") or v.entry) not in v.pages for c in comments):
+            raise HTTPException(422, design_sites.NOT_IN_VERSION.format(n=v.version))
+        for c in comments:
+            c["page"] = c.get("page") or v.entry
+        return design_studio.comment_block(slug, v.version, comments)
+
+    def _check_design_page(bot: Bot, body: TaskIn, conv: Any = None) -> None:
+        """422 unless the task's `design_page` is a page of the newest site version of the conversation it joins
+        (`conv`, the one the route already resolved, else looked up now). Checked before the route's first await
+        and again after each, so the last check comes after the last await."""
+        conv = conv if conv is not None else (_task_conv(bot, body) if body.conversation else None)
+        found = design_sites.newest(h.config.vault_root, conv) if conv is not None and conv.owner == bot.id else None
+        if found is None:
+            raise HTTPException(422, "this conversation has no design")
+        if body.design_page not in found[1].pages:
+            raise HTTPException(422, design_sites.NOT_IN_VERSION.format(n=found[1].version))
 
     def serve_attachment(path: str, *, opened: bool = False, preview: bool = False, studio: bool = False) -> FileResponse | Response:
         """A file a bot attached, in a room or a one-to-one task. A page that runs script (HTML, SVG) may run
@@ -3209,20 +3378,23 @@ def create_app(h: Harness) -> FastAPI:
         one entry per conversation and design, with its newest numbered copy. Names only, never a path."""
         found: list[dict[str, Any]] = []
         studio = {bid for bid, b in h.bots.items() if b.studio}
+        root = h.config.vault_root
         for c in h.conversations.recent(studio, 10_000):
-            by_design: dict[str, dict[str, Any]] = {}
-            for ex in c.exchanges:
-                for a in ex.attachments:
-                    rev = design_studio.revision_of(h.config.vault_root, Path(a["path"]))
-                    if rev is None:
-                        continue
-                    slug, version, name = rev
-                    d = by_design.setdefault(slug, {"seen": set()})
-                    d["seen"].add((name, version))
-                    d.update(title=a["title"], name=name, version=version, attachment_id=a["id"])  # the latest attached
-            found += [{"conversation_id": c.id, "bot_id": c.owner, "design": slug, "title": d["title"], "name": d["name"],
-                       "version": d["version"], "versions": len(d["seen"]), "attachment_id": d["attachment_id"],
-                       "updated_at": c.updated_at} for slug, d in by_design.items()]
+            for slug in design_sites.designs_of(root, c):
+                hist = design_sites.history(root, slug, c)
+                if not hist:
+                    continue
+                v = hist[-1]
+                title, last_att = "", ""
+                for ex in c.exchanges:
+                    for a in ex.attachments:
+                        ref = design_sites.site_ref(a)
+                        rev = None if ref else design_studio.revision_of(root, Path(a["path"]))
+                        if (ref and ref[0] == slug) or (rev and rev[0] == slug):
+                            title, last_att = a["title"], a["id"]
+                found.append({"conversation_id": c.id, "bot_id": c.owner, "design": slug, "title": title, "name": v.entry,
+                              "entry": v.entry, "version": v.version, "versions": len(hist), "pages": len(v.pages),
+                              "attachment_id": v.att_id or last_att, "updated_at": c.updated_at})
         out, _ = exclusion.redact_obj({"designs": found})
         return out
 
@@ -3254,67 +3426,102 @@ def create_app(h: Harness) -> FastAPI:
         conv = h.conversations.get(conv_id)
         owner = h.bots.get(conv.owner) if conv is not None else None
         if (conv is None or owner is None or not owner.studio or conv.kind != "bot"
-                or studio_helpers.newest_revision(h.config.vault_root, conv) is None):
+                or not design_sites.designs_of(h.config.vault_root, conv)):
             raise HTTPException(404, "no such design")
         if any(ex.outcome == "pending" for ex in conv.exchanges):
             raise HTTPException(409, "Wait for the task to finish.")
         return conv
 
+    def _site_version_now(conv: Any) -> int | None:
+        found = design_sites.newest(h.config.vault_root, conv)
+        return found[1].version if found else None
+
     def _edit_refused(conv: Any, action: str, e: studio_edits.EditRefused) -> HTTPException:
-        h.ledger.append(Kind.design_edit, conv.owner, "", event="refused", action=action, reason=e.status)
+        h.ledger.append(Kind.design_edit, conv.owner, "", event="refused", action=action, reason=e.status,
+                        site_version=_site_version_now(conv))
         message = "The design would be too large." if e.message == studio_edits.TOO_LARGE else e.message
         return HTTPException(e.status, message)
 
-    def _record_version(conv: Any, copy: Path, reply: str) -> tuple[Any, int]:
-        """Attach a new numbered copy in a finished `edit` exchange, as a helper's apply attaches one. It keeps the
-        title of the newest revision of the same file (the name the Designer gave the design), else the file name."""
-        slug, version, name = design_studio.revision_of(h.config.vault_root, copy) or ("", 0, copy.name)
-        newest = studio_helpers.newest_revision(h.config.vault_root, conv)
-        title = newest[0].get("title") if newest and newest[1][0] == slug and newest[1][2] == name else ""
-        ex = h.conversations.record_edit(conv.id, reply,
-                                         {"id": uuid4().hex[:10], "title": title or name, "path": str(copy)})
-        return ex, version
+    def _record_version(conv: Any, slug: str, v: design_sites.SiteVersion, page: str, reply: str) -> Any:
+        """Attach a new site version in a finished `edit` exchange, opening on `page`, and write its `version`
+        entry. It keeps the title of the conversation's newest attachment of the same design (the name the
+        Designer gave it), else the page."""
+        root = h.config.vault_root
+        newest = studio_helpers.newest_revision(root, conv)
+        title = newest[0].get("title") if newest and newest[1][0] == slug else ""
+        copy = root.resolve() / "designs" / slug / ".versions" / v.pages[page]
+        ex = h.conversations.record_edit(conv.id, reply, {
+            "id": uuid4().hex[:10], "title": title or page, "path": str(copy), "version": v.version,
+            "design": slug, "page": page, "site": True})
+        h.log_site_version(conv.owner, ex.session_id, v)
+        return ex
 
-    def _catch_up(conv: Any, action: str) -> None:
-        """A working file the Designer changed without attaching it becomes a version first."""
+    def _slug(conv: Any) -> str:
+        return design_sites.designs_of(h.config.vault_root, conv)[-1]  # the design `studio_edits` worked on
+
+    def _catch_up(conv: Any, action: str, refused: str | None = None) -> None:
+        """Working files the Designer changed or added without attaching them become a site version first. A
+        catch-up that cannot take one answers its own sentence, or `refused` when given."""
         try:
-            copy = studio_edits.catch_up(h.config.vault_root, conv)
+            v = studio_edits.catch_up(h.config.vault_root, conv)
         except studio_edits.EditRefused as e:
+            if refused is not None:
+                e = studio_edits.EditRefused(e.status, refused)
             raise _edit_refused(conv, action, e) from None
-        if copy is not None:
-            n = design_studio.revision_of(h.config.vault_root, copy)[1]  # catch_up returns only a numbered copy
-            ex, _ = _record_version(conv, copy, f"Changes the Designer had not shown are now Version {n}.")
-            h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="catch_up", version=n)
+        if v is not None:
+            ex = _record_version(conv, _slug(conv), v, v.entry,
+                                 f"Changes the Designer had not shown are now Version {v.version}.")
+            h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="catch_up", version=v.version,
+                            site_version=v.version)
+
+    def _counted(n: int, word: str) -> str:
+        return f"{n} {word}" + ("" if n == 1 else "s")
 
     def _changed_reply(made: studio_edits.Made) -> str:
-        counts = [(len(made.texts), "text"), (len(made.images), "picture"), (len(made.tweaks), "tweak")]
-        parts = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in counts if n]
-        if not parts:
+        """One group per changed page in page-name order, then the tweaks: "(every page)" when they went to
+        `styles.css`, else the pages whose own tweak block took them."""
+        groups = []
+        for page in sorted(made.pages):
+            texts, images = made.pages[page]
+            parts = [_counted(n, word) for n, word in ((len(texts), "text"), (len(images), "picture")) if n]
+            if parts:
+                groups.append(" and ".join(parts) + f" on {page}")
+        if made.tweaks:
+            where = made.tweak_pages
+            on = ("every page" if not where else "on " + (where[0] if len(where) == 1
+                                                         else ", ".join(where[:-1]) + " and " + where[-1]))
+            groups.append(_counted(len(made.tweaks), "tweak") + f" ({on})")
+        if not groups:
             return "You changed the design."
-        return "You changed " + (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]) + "."
+        return "You changed " + (groups[0] if len(groups) == 1 else ", ".join(groups[:-1]) + " and " + groups[-1]) + "."
 
-    def _pictures(body: DesignChangesIn) -> dict[str, studio_edits.Picture]:
-        """The body's pictures decoded, each checked for size before it is decoded; else 422."""
-        if len(body.images) > studio_edits.MAX_IMAGES:
+    def _pictures(body: DesignChangesIn) -> dict[str, dict[str, studio_edits.Picture]]:
+        """Each page's pictures decoded, counted across the pages and each checked for size before any is
+        decoded; else 422."""
+        if sum(len(p.images) for p in body.pages.values()) > studio_edits.MAX_IMAGES:
             raise HTTPException(422, f"At most {studio_edits.MAX_IMAGES} pictures can be saved at once.")
-        out: dict[str, studio_edits.Picture] = {}
-        for sid, pic in body.images.items():
-            padding = len(pic.data) - len(pic.data.rstrip("="))
-            if len(pic.data) // 4 * 3 - padding > design_images.PICTURE_MAX_BYTES:
-                raise HTTPException(422, f"A picture can be at most {design_images.PICTURE_MAX_BYTES:,} bytes.")
-            try:
-                data = base64.b64decode(pic.data, validate=True)
-            except (binascii.Error, ValueError):
-                raise HTTPException(422, "That picture could not be read.") from None
-            out[sid] = studio_edits.Picture(pic.name, data, pic.alt)
+        for p in body.pages.values():
+            for pic in p.images.values():
+                padding = len(pic.data) - len(pic.data.rstrip("="))
+                if len(pic.data) // 4 * 3 - padding > design_images.PICTURE_MAX_BYTES:
+                    raise HTTPException(422, f"A picture can be at most {design_images.PICTURE_MAX_BYTES:,} bytes.")
+        out: dict[str, dict[str, studio_edits.Picture]] = {}
+        for page, p in body.pages.items():
+            out[page] = {}
+            for sid, pic in p.images.items():
+                try:
+                    data = base64.b64decode(pic.data, validate=True)
+                except (binascii.Error, ValueError):
+                    raise HTTPException(422, "That picture could not be read.") from None
+                out[page][sid] = studio_edits.Picture(pic.name, data, pic.alt)
         return out
 
     @app.get("/conversations/{conv_id}/design/slots")
-    async def design_slots(conv_id: str) -> dict[str, Any]:
+    async def design_slots(conv_id: str, page: str | None = None) -> dict[str, Any]:
         conv = _studio_design(conv_id)
         _catch_up(conv, "slots")
         try:
-            view = studio_edits.slots_view(h.config.vault_root, conv)
+            view = studio_edits.slots_view(h.config.vault_root, conv, page)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "slots", e) from None
         out, _ = exclusion.redact_obj(view)
@@ -3326,38 +3533,42 @@ def create_app(h: Harness) -> FastAPI:
         conv = _studio_design(conv_id)
         _catch_up(conv, "changes")
         try:
-            made = studio_edits.save(h.config.vault_root, conv, body.version, dict(body.texts), pictures,
+            made = studio_edits.save(h.config.vault_root, conv, body.version,
+                                     {page: (dict(p.texts), pictures[page]) for page, p in body.pages.items()},
                                      dict(body.tweaks))
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "changes", e) from None
         if made is None:
             return {"version": None, "conversation": _conversation_view(conv)}
-        ex, version = _record_version(conv, made.copy, _changed_reply(made))
-        h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="save", version=version,
-                        texts=len(made.texts), pictures=len(made.images), tweaks=len(made.tweaks),
-                        ids=made.texts + made.images)
-        return {"version": version, "conversation": _conversation_view(conv)}
+        ex = _record_version(conv, _slug(conv), made.site, made.page, _changed_reply(made))
+        ids = [i for page in sorted(made.pages) for i in made.pages[page][0] + made.pages[page][1]]
+        h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="save", version=made.version,
+                        site_version=made.version, pages=sorted(made.pages),
+                        texts=sum(len(t) for t, _ in made.pages.values()),
+                        pictures=sum(len(i) for _, i in made.pages.values()), tweaks=len(made.tweaks), ids=ids)
+        return {"version": made.version, "conversation": _conversation_view(conv)}
 
     @app.post("/conversations/{conv_id}/design/restore")
     async def restore_design_version(conv_id: str, body: DesignRestoreIn) -> dict[str, Any]:
         conv = _studio_design(conv_id)
-        _catch_up(conv, "restore")
+        _catch_up(conv, "restore", studio_edits.NOT_RESTORABLE)  # every live page is in the newest version first
         try:
             made = studio_edits.restore(h.config.vault_root, conv, body.version, body.newest)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "restore", e) from None
         if made is None:
             return {"version": None, "conversation": _conversation_view(conv)}
-        ex, version = _record_version(conv, made.copy, f"You restored Version {body.version} as Version {made.version}.")
+        ex = _record_version(conv, _slug(conv), made.site, made.page,
+                             f"You restored Version {body.version} as Version {made.version}.")
         h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="restore", **{"from": body.version},
-                        to=version)
-        return {"version": version, "conversation": _conversation_view(conv)}
+                        to=made.version)
+        return {"version": made.version, "conversation": _conversation_view(conv)}
 
     @app.get("/conversations/{conv_id}/design/export.zip")
     async def export_design_zip(conv_id: str) -> Response:
         conv = _studio_design(conv_id)
         _catch_up(conv, "export")
-        _att, (slug, version, _name) = studio_helpers.newest_revision(h.config.vault_root, conv)
+        slug, version = _slug(conv), _site_version_now(conv)
         # The idle check and every write to the design and the conversation (the catch-up) come before this
         # route's only await; building the ZIP reads files only, off the event loop. After it the ledger records
         # the outcome.
@@ -3365,7 +3576,8 @@ def create_app(h: Harness) -> FastAPI:
             data = await asyncio.to_thread(studio_edits.zip_bytes, h.config.vault_root, conv)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "export", e) from None
-        h.ledger.append(Kind.design_edit, conv.owner, "", event="export", format="zip", version=version)
+        h.ledger.append(Kind.design_edit, conv.owner, "", event="export", format="zip", version=version,
+                        site_version=version)
         filename = re.sub(r"[^A-Za-z0-9._-]", "", slug) or "design"
         return Response(data, media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{filename}.zip"',
@@ -3380,12 +3592,46 @@ def create_app(h: Harness) -> FastAPI:
             raise HTTPException(404, "no such attachment")
         return {"token": open_tokens.issue(("conversation", conv_id, attachment_id))}
 
+    def site_page(slug: str, n: int, page: str, studio: bool, conv: Any, policy: str = PREVIEW_CSP) -> Response:
+        """One page of a site version as served: its style sheet inlined, closed, the bridge only for the pane."""
+        root = h.config.vault_root
+        v = next((x for x in design_sites.history(root, slug, conv) if x.version == n), None)
+        if v is None:
+            raise HTTPException(404, "no such design")
+        try:
+            data = design_sites.page_html(root, slug, v, page, bridge=studio)
+        except KeyError:
+            raise HTTPException(404, design_sites.NOT_IN_VERSION.format(n=n)) from None
+        except (design_sites.SiteRefused, design_studio.SnapshotRefused):  # a linked `.versions` is no copy to read
+            raise HTTPException(409, "This page cannot be shown.") from None
+        return Response(data, media_type="text/html", headers={
+            "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
+
+    @app.get("/conversations/{conv_id}/design/{slug}/v/{n}/{page}")
+    async def conversation_design_page(conv_id: str, slug: str, n: str, page: str, studio: str = "") -> Response:
+        """A page of a site version. The design is in the path, so a signature names it; only `studio` (which adds
+        the bridge) rides unsigned in the query."""
+        conv = h.conversations.get(conv_id)
+        if conv is None or not n.isascii() or not n.isdigit() or len(n) > 9:
+            raise HTTPException(404, "no such design")
+        if slug not in design_sites.designs_of(h.config.vault_root, conv) or not design_sites.page_name_ok(page):
+            raise HTTPException(404, "no such design")
+        return site_page(slug, int(n), page, studio == "1", conv)
+
     @app.get("/conversations/{conv_id}/attachments/{attachment_id}")
     async def conversation_attachment(conv_id: str, attachment_id: str, preview: str = "",
                                       studio: str = "", open_: str = Query("", alias="open"), w: int = 0) -> Response:
         att = h.conversations.attachment(conv_id, attachment_id)
         if att is None:
             raise HTTPException(404, "no such attachment")
+        if att.get("site"):
+            ref = design_sites.site_ref(att)
+            conv = h.conversations.get(conv_id)
+            if ref is None or conv is None:
+                raise HTTPException(404, "no such attachment")
+            opened = bool(open_) and open_tokens.redeem(open_, ("conversation", conv_id, attachment_id))
+            opened = opened and studio != "1"
+            return site_page(ref[0], ref[1], ref[2], studio == "1", conv, OPEN_POLICY if opened else PREVIEW_CSP)
         if w and not studio and not open_:
             return await attachment_thumbnail(att["path"], w)
         # a token is spent by the first GET that shows it, even one it does not open (wrong file, studio)
@@ -3522,9 +3768,10 @@ def create_app(h: Harness) -> FastAPI:
             asked = next((ex for ex in conv.exchanges if ex.session_id == body.answers_to), None)
             if asked is None:
                 raise HTTPException(422, "answers_to is not a reply in this conversation")
-        newest = studio_helpers.newest_revision(h.config.vault_root, conv)
-        if newest is None:
+        found = design_sites.newest(h.config.vault_root, conv)
+        if found is None:
             return None
+        slug, v = found
         helpers = [b for b in h.bots.values() if b.places]
         if not helpers:
             return None
@@ -3534,20 +3781,48 @@ def create_app(h: Harness) -> FastAPI:
             helper = h.bots.get(asked.bot) if asked.bot else None
             if helper is None or not helper.places:
                 return None
-            att, (slug, version, name) = newest
-            scope = asked.comments if asked.comments and all(c.get("attachment_id") == att["id"] for c in asked.comments) else []
-            block = design_studio.comment_block(f"designs/{slug}/{name}", version, scope) if scope else ""
-            return h.start_helper(helper, bot, conv, task, scope, block, protected=protected, answers_to=body.answers_to)
+            scope = ([{**c, "page": c.get("page") or v.entry} for c in asked.comments]
+                     if asked.comments and all(c.get("attachment_id") in v.att_ids for c in asked.comments) else [])
+            page = _turn_page(scope, body, v)
+            if page is None:
+                return None
+            block = design_studio.comment_block(slug, v.version, scope) if scope else ""
+            return h.start_helper(helper, bot, conv, task, scope, block, protected=protected, answers_to=body.answers_to,
+                                  page=page)
         if h.scorer is None or body.route != "auto" or body.redo_of:
             return None
+        page = _turn_page(comments, body, v)
+        if page is None:
+            return None  # comments on two pages: only the Designer works on several pages at once
         chosen = await studio_help.pick(h.scorer, h.ledger, bot, helpers, task, comments)
         # the scorer call is an await: another task may have started (or ended, adding a revision) meanwhile
         _require_idle(bot, body, conv)
         if comments:
             _comment_addendum(bot, body, comments, conv=conv)  # still the newest revision, or the same 422
         if chosen is None:
+            return None  # the owner's turn: the route checks the page again before it starts the task
+        if body.design_page:
+            _check_design_page(bot, body, conv)  # the newest version may no longer hold the page
+        return h.start_helper(h.bots[chosen], bot, conv, task, comments, addendum, protected=protected, page=page)
+
+    def _turn_page(comments: list[dict[str, str]], body: TaskIn, v: design_sites.SiteVersion) -> str | None:
+        """The one page a helper's turn works on: the comments' page when they all name one, None when they name
+        two or more; with no comments, the page the pane shows (`design_page`), else the entry page."""
+        pages = {c.get("page") or v.entry for c in comments}
+        if len(pages) > 1:
             return None
-        return h.start_helper(h.bots[chosen], bot, conv, task, comments, addendum, protected=protected)
+        return next(iter(pages)) if pages else (body.design_page or v.entry)
+
+    def _looking(bot: Bot, body: TaskIn, conv: Any) -> str:
+        """The context line naming the page the design pane shows, for a task that goes to the Designer itself:
+        the page and number from the newest site version, checked again here (after the routing await). The page
+        passes the page rule, so the line carries no free text."""
+        if not body.design_page or conv is None or conv.owner != bot.id:
+            return ""
+        found = design_sites.newest(h.config.vault_root, conv)
+        if found is None or body.design_page not in found[1].pages:
+            return ""
+        return f"The user is looking at {body.design_page} of Version {found[1].version}."
 
     @app.post("/bots/{bot_id}/tasks", status_code=202)
     async def start_task(bot_id: str, body: TaskIn) -> dict[str, Any]:
@@ -3569,6 +3844,8 @@ def create_app(h: Harness) -> FastAPI:
             h.release_uploads(sending)
 
     async def _start_task(bot: Bot, body: TaskIn) -> dict[str, Any]:
+        if body.design_page:  # before any await: a page the newest version lacks starts nothing
+            _check_design_page(bot, body)
         # every file is read once, here, before the last check: no await lies between that check and the task
         files: list[tuple[chat_files.Upload, bytes]] = []
         for upload_id in dict.fromkeys(body.uploads):
@@ -3578,6 +3855,8 @@ def create_app(h: Harness) -> FastAPI:
                 raise HTTPException(422, str(e)) from None
         if sum(up.kind == "image" for up, _ in files) > MAX_PICTURES:
             raise HTTPException(422, TOO_MANY_PICTURES)
+        if body.design_page:  # again after the reads: a version made meanwhile may lack the page
+            _check_design_page(bot, body)
         _require_idle(bot, body)
         comments = [c.model_dump() for c in body.design_comments]
         redo = _redo_target(bot, body) if body.redo_of else None
@@ -3593,20 +3872,26 @@ def create_app(h: Harness) -> FastAPI:
             if helped is not None:
                 return {"session_id": helped.id, "state": str(helped.state)}
             _require_idle(bot, body, conv)  # the routing await may have let another task start
+            if body.design_page:
+                _check_design_page(bot, body, conv)  # or made a version without the page
+            looking = _looking(bot, body, conv)
         else:
             # everything is checked; from here no await until the task starts, so nothing else can start
-            conv, prev, (_, back, _), copy, number = redo
-            if why := studio_helpers.restore(h.config.vault_root, copy, Path(prev["path"])):
+            # only the helper's page goes back, from the copy the version it started from holds
+            conv = redo.conv
+            looking = ""
+            if why := studio_helpers.restore(h.config.vault_root, redo.copy, redo.earlier):
                 raise HTTPException(422, why)
             h.conversations.set_aside(conv.id, body.redo_of)
             h.ledger.append(Kind.design_part, conv.exchanges[-1].bot, body.redo_of, event="redo",
-                            set_aside=number, restored=back)
+                            set_aside=redo.number, restored=redo.started.version)
         try:
             session = h.start_task(bot, body.task.strip(), conversation_id=conversation_id,
                                    in_conversation=body.conversation,
                                    protected=body.protected.model_dump() if body.protected else None,
                                    comments=comments,
-                                   addendum=addendum, answers_to=body.answers_to or "", files=files)
+                                   addendum=addendum, answers_to=body.answers_to or "", files=files,
+                                   looking=looking)
         except KeyError:
             raise HTTPException(404, "no such conversation") from None
         return {"session_id": session.id, "state": str(session.state)}

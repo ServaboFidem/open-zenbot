@@ -69,10 +69,16 @@ class Exchange:
     context_overrun: bool = False  # the summary model's context was too small while this exchange ran: the chat says so, once
 
 
+def _attached_name(a: dict[str, Any]) -> str:
+    if a.get("site") and a.get("page") and isinstance(a.get("version"), int):
+        return f"{a['title']} ({a['page']}, Version {a['version']})"
+    return f"{a['title']} ({Path(a['path']).name})"
+
+
 def reply_text(ex: Exchange) -> str:
     text = _reply_text(ex)
     if ex.attachments:  # the bot knows, next turn, which files the user already has
-        text += "\n(Attached: " + "; ".join(f"{a['title']} ({Path(a['path']).name})" for a in ex.attachments) + ")"
+        text += "\n(Attached: " + "; ".join(_attached_name(a) for a in ex.attachments) + ")"
     if ex.bot and ex.outcome == "done" and ex.attachments:
         # a helper changed the design: the owner reads which bot did, and whether the user sent it back
         text = f"({ex.bot} changed the design) {text}"

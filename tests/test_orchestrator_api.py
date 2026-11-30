@@ -372,9 +372,9 @@ async def test_designs_lists_each_studio_conversations_designs_newest_first(vaul
     assert r.status_code == 200
     assert r.json()["designs"] == [
         {"conversation_id": second.id, "bot_id": "designer", "design": "tea", "title": "Tea room", "name": "index.html",
-         "version": 1, "versions": 1, "attachment_id": "b1", "updated_at": "2026-11-02T00:00:00+00:00"},
+         "entry": "index.html", "version": 1, "versions": 1, "pages": 1, "attachment_id": "b1", "updated_at": "2026-11-02T00:00:00+00:00"},
         {"conversation_id": first.id, "bot_id": "designer", "design": "honey", "title": "Honey shop", "name": "index.html",
-         "version": 2, "versions": 2, "attachment_id": "a2", "updated_at": "2026-11-01T00:00:00+00:00"},
+         "entry": "index.html", "version": 2, "versions": 2, "pages": 1, "attachment_id": "a2", "updated_at": "2026-11-01T00:00:00+00:00"},
     ]
     assert str(vault) not in r.text
 

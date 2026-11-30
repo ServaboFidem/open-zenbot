@@ -112,6 +112,7 @@ def _uncommented(css: str) -> str:
 
 
 def _block(css: str) -> tuple[int, int] | None:
+    """An inline tweaks style's one `:root` block: exactly one in the whole text."""
     opens = list(_ROOT.finditer(css))
     if len(opens) != 1:
         return None
@@ -120,10 +121,29 @@ def _block(css: str) -> tuple[int, int] | None:
     return None if end < 0 else (start, end)
 
 
+def _first_top_block(css: str) -> tuple[int, int] | None:
+    """A site style sheet's tweaks block: its first top-level `:root` rule, one not nested in an at-rule. Other
+    `:root` rules (a dark-mode one in `@media`, a later one) may follow and are left alone. The depth is counted
+    over each stretch between matches once, so the walk stays linear."""
+    depth, pos = 0, 0
+    for m in _ROOT.finditer(css):
+        stretch = css[pos:m.start()]
+        depth += stretch.count("{") - stretch.count("}")
+        pos = m.start()
+        if depth <= 0:
+            start = m.end()
+            end = css.find("}", start)
+            return None if end < 0 else (start, end)
+    return None
+
+
 def _knob(entry: object, css: str, active: str, base: int,
-          block: tuple[int, int]) -> Knob | None:
+          block: tuple[int, int], sheet: bool = False) -> Knob | None:
     """One knob: `active` is `css` with its comments blanked, used for every
-    count and match; the value and its span are read from `css` itself."""
+    count and match; the value and its span are read from `css` itself. In a
+    site's style sheet (`sheet`) the variable is declared once in its block, and
+    other `:root` rules may declare it again; in an inline tweaks style it is
+    declared once in the whole style element."""
     if not isinstance(entry, dict):
         return None
     var, kind = entry.get("var"), entry.get("type")
@@ -141,7 +161,8 @@ def _knob(entry: object, css: str, active: str, base: int,
         if unit not in UNITS:
             return None
     # The variable is declared once in the whole style element, as a line in :root.
-    if len(re.findall(r"(?<![\w-])" + re.escape(var) + r"\s*:", active)) != 1:
+    counted = active[block[0]:block[1]] if sheet else active
+    if len(re.findall(r"(?<![\w-])" + re.escape(var) + r"\s*:", counted)) != 1:
         return None
     # One greedy value group with no whitespace quantifier beside it, trimmed
     # below: an unfinished declaration on a long line fails in linear time.
@@ -176,28 +197,38 @@ def _knob(entry: object, css: str, active: str, base: int,
     return knob
 
 
-def knobs(html: str) -> list[Knob]:
+def knobs_of(css: str, manifest: str, base: int = 0, sheet: bool = False) -> list[Knob]:
+    """The knobs a style text and a manifest text declare; spans are offsets in `css` plus `base`. With `sheet`
+    (a site's styles.css) they come from the first top-level `:root` rule; else (an inline tweaks style) the text
+    must hold exactly one `:root` rule."""
     try:
-        found = _sources(html)
-        if found is None:
-            return []
-        css, base, raw = found
-        if len(raw) > MANIFEST_MAX:
+        if len(manifest) > MANIFEST_MAX:
             return []
         active = _uncommented(css)
-        block = _block(active)
-        data = json.loads(raw)
+        block = _first_top_block(active) if sheet else _block(active)
+        data = json.loads(manifest)
         entries = data.get("tweaks") if isinstance(data, dict) else None
         if block is None or not isinstance(entries, list):
             return []
         out: list[Knob] = []
         for entry in entries[:MAX_KNOBS]:
-            k = _knob(entry, css, active, base, block)
+            k = _knob(entry, css, active, base, block, sheet)
             if k and all(k.var != o.var for o in out):
                 out.append(k)
         return out
     except Exception:
         return []
+
+
+def knobs(html: str) -> list[Knob]:
+    try:
+        found = _sources(html)
+    except Exception:
+        return []
+    if found is None:
+        return []
+    css, base, raw = found
+    return knobs_of(css, raw, base)
 
 
 def fmt(knob: Knob, value: object) -> str:

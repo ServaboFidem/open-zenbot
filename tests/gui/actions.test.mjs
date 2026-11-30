@@ -131,6 +131,12 @@ test('designMeta gives the newest version, the count when there are several, and
   assert.equal(actions.designMeta({}, now), 'Version 1');
 });
 
+test('designMeta names the page count of a site of several pages', () => {
+  const now = new Date('2026-11-16T12:00:00Z');
+  assert.equal(actions.designMeta({ version: 4, versions: 4, pages: 2, updated_at: '2026-11-07T11:40:00Z' }, now), 'Version 4 · 4 versions · 2 pages · Nov 7');
+  assert.equal(actions.designMeta({ version: 1, versions: 1, pages: 1, updated_at: '2026-11-07T11:40:00Z' }, now), 'Version 1 · Nov 7');
+});
+
 test('directSessions includes a helper turn in the bot\'s own conversation', () => {
   const sessions = [
     { id: 'own', bot_id: 'designer', conversation_owner: 'designer' },

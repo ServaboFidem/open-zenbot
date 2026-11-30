@@ -480,3 +480,13 @@ async def test_a_fold_error_that_is_not_an_overrun_does_not_call_back(tmp_path, 
     assert seen == []
     entry = ledger.tail(kind="conversation_fold")[-1]
     assert entry.data["ok"] is False and "overrun" not in entry.data
+
+
+def test_the_attached_line_names_the_page_and_the_site_version(tmp_path, ledger):
+    convs = make(tmp_path, ledger)
+    conv, ex = convs.begin("me", "q", session_id="s1")
+    convs.finish(conv.id, "s1", "done", "Here.", attachments=[
+        {"id": "a1", "title": "Karina Mott", "path": "x/.versions/4.biography.html", "site": True, "version": 4,
+         "design": "site", "page": "biography.html"},
+        {"id": "a2", "title": "Notes", "path": "x/notes.txt"}])
+    assert "(Attached: Karina Mott (biography.html, Version 4); Notes (notes.txt))" in reply_text(ex)

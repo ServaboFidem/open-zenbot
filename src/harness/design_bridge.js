@@ -35,6 +35,10 @@
     b.style.left = r.left + 'px'; b.style.top = r.top + 'px';
     b.style.width = r.width + 'px'; b.style.height = r.height + 'px';
   }
+  // a plain relative page name (no slash, backslash, colon or query; .html or .htm in any case; at most 255
+  // characters), and its fragment when that is short and plain; the pane decides whether the version has the page
+  var PAGE_LINK = /^([^\/\\:?#]{1,250}\.html?)(?:#(.*))?$/i;
+  var HASH = /^[A-Za-z0-9_.:-]{1,200}$/;
   function click(e) {
     var el = target(e);
     if (!el || mine(el)) return;
@@ -50,7 +54,12 @@
     }
     var a = el.closest ? el.closest('a[href]') : null;
     var href = a ? String(a.getAttribute('href')) : '';
-    if (a && href.charAt(0) !== '#') { e.preventDefault(); e.stopPropagation(); }
+    if (a && href.charAt(0) !== '#') {
+      e.preventDefault(); e.stopPropagation();
+      // a link to another page of the site: only the name goes to the pane, which decides whether to show it
+      var m = PAGE_LINK.exec(href);
+      if (m) send({ zen: 'go', page: m[1], hash: m[2] !== undefined && HASH.test(m[2]) ? m[2] : '' });
+    }
   }
   function setMode(on) {
     pickOn = on;

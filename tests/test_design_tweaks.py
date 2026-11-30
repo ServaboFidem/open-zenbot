@@ -3,7 +3,7 @@ import json
 import pytest
 
 from src.harness.design_parts import PartRefused
-from src.harness.design_tweaks import Knob, apply, fmt, knobs, view
+from src.harness.design_tweaks import Knob, apply, fmt, knobs, knobs_of, view
 
 PAGE = '''<html><head><style data-zen-tweaks>
 :root {
@@ -207,3 +207,43 @@ def test_the_value_span_leaves_the_spaces_around_it():
 def test_a_huge_manifest_bound_drops_only_that_knob():
     huge = page([bad(max=10**400), ACCENT])
     assert [k.var for k in knobs(huge)] == ["--accent"]
+
+
+def test_knobs_of_reads_a_style_sheet_and_a_manifest():
+    css = ":root {\n  --accent: #2f6feb;\n  --radius: 8px;\n}\n"
+    manifest = json.dumps({"tweaks": [ACCENT, RADIUS]})
+    found = knobs_of(css, manifest)
+    assert [k.var for k in found] == ["--accent", "--radius"]
+    assert css[slice(*found[0].span)] == "#2f6feb" and css[slice(*found[1].span)] == "8px"
+    assert knobs_of(css, "not json") == [] and knobs_of("p{}", manifest) == []
+
+
+SHEET = ":root {\n  --accent: #2f6feb;\n  --radius: 8px;\n}\nbody { color: var(--accent); }\n"
+DARK = "@media (prefers-color-scheme: dark) {\n  :root {\n    --accent: #93c5fd;\n  }\n}\n"
+
+
+def test_a_style_sheet_takes_its_knobs_from_the_first_top_level_root_rule():
+    manifest = json.dumps({"tweaks": [ACCENT, RADIUS]})
+    assert [k.var for k in knobs_of(SHEET, manifest, sheet=True)] == ["--accent", "--radius"]
+    css = SHEET + DARK
+    found = knobs_of(css, manifest, sheet=True)
+    assert [k.var for k in found] == ["--accent", "--radius"]
+    assert css[slice(*found[0].span)] == "#2f6feb" and found[0].span[1] < css.index("@media")
+    # a :root nested in an at-rule first, then the top-level one: the top-level one holds the knobs
+    first = DARK + SHEET
+    found = knobs_of(first, manifest, sheet=True)
+    assert [k.var for k in found] == ["--accent", "--radius"] and found[0].span[0] > first.index(":root {\n  --accent")
+    # a sheet with no top-level :root has none
+    assert knobs_of(DARK, manifest, sheet=True) == []
+
+
+def test_an_inline_tweaks_block_still_needs_exactly_one_root():
+    manifest = json.dumps({"tweaks": [ACCENT, RADIUS]})
+    assert knobs_of(SHEET + DARK, manifest) == []
+
+
+def test_a_saved_sheet_value_is_written_only_into_the_first_root_rule():
+    manifest = json.dumps({"tweaks": [ACCENT, RADIUS]})
+    css = SHEET + DARK
+    out = apply(css, knobs_of(css, manifest, sheet=True), {"--accent": "#c2410c"})
+    assert out == SHEET.replace("#2f6feb", "#c2410c") + DARK

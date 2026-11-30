@@ -3,7 +3,7 @@ import { Menu, MenuButton, MenuItem, MenuList, MenuPopover, MenuTrigger } from '
 import { ArrowDownload20Regular } from '@fluentui/react-icons';
 import { exportItems } from './design-edits.js';
 
-// Export on the version shown (which items show: design-edits.js exportItems). HTML is the numbered copy as it is;
+// Export on the version shown (which items show: design-edits.js exportItems). HTML is the page shown, as the harness serves it (the style sheet inlined);
 // ZIP is the working file and its pictures. In the desktop app both go through the Save dialog (saveMedia), in a
 // browser they download. PDF and PNG need the desktop app: the page sends the two ids and the main process renders the
 // page (export-design.cjs). A result or a refusal shows as a sentence under the menu, never a dialog.
@@ -22,11 +22,13 @@ async function download(api, url, name) {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
-export default function ExportMenu({ api, convId, shown, isNewest, disabled }) {
+const NO_PAGE = 'The page shown is not known yet. Try again once the design has loaded.';
+
+export default function ExportMenu({ api, convId, shown, page, pages, isNewest, disabled }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const bridge = typeof window !== 'undefined' ? window.openzenbot : null;
-  const items = exportItems({ isNewest, hasBridge: !!bridge?.exportDesign, disabled, title: shown.title });
+  const items = exportItems({ isNewest, hasBridge: !!bridge?.exportDesign, disabled, title: shown.title, page, pages });
 
   const run = async work => {
     if (busy) return;
@@ -41,9 +43,10 @@ export default function ExportMenu({ api, convId, shown, isNewest, disabled }) {
   };
   const save = (url, name) => run(() => (bridge?.saveMedia ? bridge.saveMedia(url, name) : download(api, url, name)));
   const start = item => {
-    if (item.kind === 'html') save(api.conversationAttachmentUrl(convId, shown.attId), item.name);
+    if (item.kind !== 'zip' && !page) { setNote(NO_PAGE); return; }  // never a request for no page
+    if (item.kind === 'html') save(api.designPageUrl(convId, shown.design, shown.version, page), item.name);
     else if (item.kind === 'zip') save(api.designZipUrl(convId), item.name);
-    else run(() => bridge.exportDesign(convId, shown.attId, item.kind, item.name));
+    else run(() => bridge.exportDesign(convId, shown.design, shown.version, page, item.kind, item.name));
   };
 
   return <>

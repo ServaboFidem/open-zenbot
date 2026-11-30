@@ -40,20 +40,18 @@ function setup({ win = fakeWindow(), choose, timeoutMs } = {}) {
   return { root, paths, deps, calls, win };
 }
 
-test('the page url is the closed attachment route on the harness origin, built from checked ids', () => {
-  assert.equal(pageUrl(BASE, 'c1', 'a_B-9'), `${BASE}/conversations/c1/attachments/a_B-9`);
-  assert.equal(pageUrl(BASE + '/', 'c1', 'a1'), `${BASE}/conversations/c1/attachments/a1`);
-  for (const bad of ['a/b', 'a?b', '..', '', 'a b', 'a%2F', 'x'.repeat(81), null, undefined, 7, {}]) {
-    assert.throws(() => pageUrl(BASE, bad, 'a1'));
-    assert.throws(() => pageUrl(BASE, 'c1', bad));
-  }
+test('the page url is the signed site page route on the harness origin, built from checked parts', () => {
+  assert.equal(pageUrl('http://127.0.0.1:8765/', 'c1', 'site', 4, 'bio.html'), 'http://127.0.0.1:8765/conversations/c1/design/site/v/4/bio.html');
+  assert.equal(pageUrl(BASE, 'c1', 'a_B-9', 12, 'Old.htm'), `${BASE}/conversations/c1/design/a_B-9/v/12/Old.htm`);
+  for (const bad of [['c/1', 'site', 4, 'a.html'], ['c1', 'si te', 4, 'a.html'], ['c1', 'site', 0, 'a.html'], ['c1', 'site', 1.5, 'a.html'], ['c1', 'site', '4', 'a.html'], ['c1', 'site', 4, '../a.html'], ['c1', 'site', 4, 'a.css'], ['c1', 'site', 4, 'a/b.html'], ['c1', 'site', 4, 'a.html?x=1'], ['', 'site', 4, 'a.html'], [null, 'site', 4, 'a.html'], ['c1', 'x'.repeat(81), 4, 'a.html'], ['c1', '..', 4, 'a.html'], ['c1', '', 4, 'a.html'], ['c1', 'a/b', 4, 'a.html']])
+    assert.throws(() => pageUrl(BASE, ...bad), JSON.stringify(bad));
   assert.equal(WIDTH, 1440); assert.equal(VIEW_HEIGHT, 900); assert.equal(MAX_HEIGHT, 16000);
 });
 
 test('an id holding a slash, a query or dots is an error and makes no window and no dialog', async () => {
-  for (const [convId, attId] of [['c/1', 'a1'], ['c1', 'a?x=1'], ['..', 'a1'], ['c1', '../../settings']]) {
+  for (const [convId, design, page] of [['c/1', 'site', 'a.html'], ['c1', 'a?x=1', 'a.html'], ['..', 'site', 'a.html'], ['c1', 'site', '../../settings.html']]) {
     const { deps, calls } = setup();
-    const out = await exportDesign({ convId, attId, kind: 'pdf', name: 'Page' }, deps);
+    const out = await exportDesign({ convId, design, version: 4, page, kind: 'pdf', name: 'Page' }, deps);
     assert.ok(out.error, JSON.stringify(out));
     assert.deepEqual(calls.windows, []); assert.deepEqual(calls.dialog, []);
   }
@@ -61,18 +59,18 @@ test('an id holding a slash, a query or dots is an error and makes no window and
 
 test('only pdf and png are made', async () => {
   const { deps, calls } = setup();
-  const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'html', name: 'Page' }, deps);
+  const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'html', name: 'Page' }, deps);
   assert.ok(out.error); assert.deepEqual(calls.windows, []); assert.deepEqual(calls.dialog, []);
 });
 
 test('a pdf is the page at 1440 px wide and its own height, written where the dialog chose', async () => {
   const { deps, calls, win, paths } = setup();
-  const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'Bakery landing' }, deps);
+  const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'Bakery landing' }, deps);
   const file = path.join(paths.downloads, 'Bakery landing.pdf');
   assert.deepEqual(out, { saved: file });
   assert.equal(calls.windows.length, 1);
   const loaded = new URL(calls.windows[0].url);
-  assert.equal(`${loaded.origin}${loaded.pathname}`, `${BASE}/conversations/c1/attachments/a1`);
+  assert.equal(`${loaded.origin}${loaded.pathname}`, `${BASE}/conversations/c1/design/site/v/4/bio.html`);
   assert.deepEqual([...loaded.searchParams.keys()], ['exp', 'sig']);  // signed: the window holds no bearer
   assert.deepEqual(calls.windows[0].opts, { width: WIDTH, height: VIEW_HEIGHT });
   assert.deepEqual(win.asked, [['pdf', { width: 1440, height: 900 }]]);
@@ -83,13 +81,13 @@ test('a pdf is the page at 1440 px wide and its own height, written where the di
 
 test('a png starts in pictures, the next export in the last folder', async () => {
   const { deps, calls, win, paths, root } = setup();
-  const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'png', name: 'Bakery' }, deps);
+  const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'png', name: 'Bakery' }, deps);
   assert.deepEqual(out, { saved: path.join(paths.pictures, 'Bakery.png') });
   assert.deepEqual(win.asked, [['png', { width: 1440, height: 900 }]]);
   assert.equal(fs.readFileSync(path.join(paths.pictures, 'Bakery.png'), 'utf8'), 'PNGfake');
   const elsewhere = path.join(root, 'Keep'); fs.mkdirSync(elsewhere);
   fs.writeFileSync(deps.storePath, JSON.stringify({ lastDir: elsewhere }));
-  await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'Bakery' }, deps);
+  await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'Bakery' }, deps);
   assert.equal(calls.dialog[1].defaultPath, path.join(elsewhere, 'Bakery.pdf'));
 });
 
@@ -98,14 +96,14 @@ test('the height asked of the window is the page\'s, a whole number from 1 to 16
     [NaN, 1], [Infinity, 1], ['tall', 1], [null, 1], [{ valueOf: () => 50 }, 1], [[300], 1]]) {
     const win = fakeWindow({ height: said });
     const { deps } = setup({ win });
-    await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps);
+    await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps);
     assert.deepEqual(win.asked, [['pdf', { width: WIDTH, height: used }]], `page said ${String(said)}`);
   }
 });
 
 test('a cancelled dialog makes no window and writes nothing', async () => {
   const { deps, calls } = setup({ choose: () => ({ canceled: true }) });
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'png', name: 'P' }, deps), { canceled: true });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'png', name: 'P' }, deps), { canceled: true });
   assert.deepEqual(calls.windows, []); assert.ok(!fs.existsSync(deps.storePath));
 });
 
@@ -113,7 +111,7 @@ test('the window is closed after a thrown error, and the error is a sentence', a
   for (const fail of ['height', 'render']) {
     const win = fakeWindow({ fail });
     const { deps, paths, calls } = setup({ win });
-    const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps);
+    const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps);
     assert.deepEqual(out, { error: 'The design could not be exported.' });
     assert.equal(win.closed, 1);
     assert.deepEqual(fs.readdirSync(paths.downloads), []);
@@ -124,13 +122,13 @@ test('the window is closed after a thrown error, and the error is a sentence', a
 test('a window that cannot be made is an error', async () => {
   const { deps } = setup();
   deps.makeWindow = async () => { throw new Error('load failed'); };
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'png', name: 'P' }, deps), { error: 'The design could not be exported.' });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'png', name: 'P' }, deps), { error: 'The design could not be exported.' });
 });
 
 test('a page that never answers is stopped after the time limit and its window closed', async () => {
   const win = fakeWindow({ hang: true });
   const { deps } = setup({ win, timeoutMs: 30 });
-  const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps);
+  const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps);
   assert.deepEqual(out, { error: 'The design took too long to export.' });
   assert.equal(win.closed, 1);
 });
@@ -138,14 +136,14 @@ test('a page that never answers is stopped after the time limit and its window c
 test('a page that does not load within the window\'s own limit is too slow, not broken', async () => {
   const { deps } = setup();
   deps.makeWindow = async () => { throw Object.assign(new Error('the page did not load in time'), { name: 'TimeoutError' }); };
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps), { error: 'The design took too long to export.' });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps), { error: 'The design took too long to export.' });
 });
 
 test('a window made after the time limit is closed at once', async () => {
   const win = fakeWindow();
   const { deps } = setup({ win, timeoutMs: 20 });
   deps.makeWindow = () => new Promise(resolve => setTimeout(() => resolve(win), 60));
-  const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps);
+  const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps);
   assert.deepEqual(out, { error: 'The design took too long to export.' });
   await new Promise(r => setTimeout(r, 80));
   assert.equal(win.closed, 1); assert.deepEqual(win.asked, []);
@@ -153,7 +151,7 @@ test('a window made after the time limit is closed at once', async () => {
 
 test('a write failure answers an error, leaves no file and closes the window', async () => {
   const { deps, win, root } = setup({ choose: () => ({ canceled: false, filePath: path.join(root, 'missing', 'P.pdf') }) });
-  const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps);
+  const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps);
   assert.match(out.error, /^The file could not be saved \(/);
   assert.ok(!fs.existsSync(path.join(root, 'missing')));
   assert.equal(win.closed, 1); assert.ok(!fs.existsSync(deps.storePath));
@@ -173,7 +171,7 @@ test('a failed save leaves the file the user chose to overwrite as it was, and n
       },
       renameSync: (a, b) => { if (fail === 'rename') throw broken; return fs.renameSync(a, b); },
     };
-    const out = await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps);
+    const out = await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps);
     assert.deepEqual(out, { error: 'The file could not be saved (ENOSPC).' }, fail);
     assert.equal(fs.readFileSync(file, 'utf8'), 'the old file', fail);
     assert.deepEqual(fs.readdirSync(paths.downloads), ['P.pdf'], fail);
@@ -184,7 +182,7 @@ test('a save over an existing file replaces it whole', async () => {
   const { deps, paths } = setup();
   const file = path.join(paths.downloads, 'P.pdf');
   fs.writeFileSync(file, 'the old file, longer than the new one');
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps), { saved: file });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps), { saved: file });
   assert.equal(fs.readFileSync(file, 'utf8'), '%PDF-fake');
   assert.deepEqual(fs.readdirSync(paths.downloads), ['P.pdf']);
 });
@@ -193,7 +191,7 @@ test('the suggested name is the title made safe, ending .pdf or .png', async () 
   for (const [name, kind, want] of [['..\\..\\evil', 'pdf', 'evil.pdf'], ['a:b?', 'png', 'ab.png'], ['???', 'pdf', 'design.pdf'],
     ['', 'png', 'design.png'], [undefined, 'pdf', 'design.pdf'], ['x'.repeat(300), 'pdf', null]]) {
     const { deps, calls } = setup({ choose: () => ({ canceled: true }) });
-    await exportDesign({ convId: 'c1', attId: 'a1', kind, name }, deps);
+    await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind, name }, deps);
     const base = path.basename(calls.dialog[0].defaultPath);
     if (want) assert.equal(base, want);
     assert.ok(base.endsWith(`.${kind}`), base);
@@ -293,25 +291,26 @@ test('with a token, pageUrl is signed with the harness algorithm', async () => {
   const vectors = JSON.parse(readFileSync(new URL('../fixtures/url_sign_vectors.json', import.meta.url), 'utf8'));
   const { signUrl } = createRequire(import.meta.url)('../../src/electron/harness-auth.cjs');
   const token = vectors[0].token;
-  const u = new URL(pageUrl(BASE, 'c1', 'a1', token));
+  const u = new URL(pageUrl(BASE, 'c1', 'site', 4, 'bio.html', token));
   assert.ok(u.searchParams.get('exp') && u.searchParams.get('sig'));
-  const again = new URL(signUrl(token, `${BASE}/conversations/c1/attachments/a1`, Date.now()));
+  const again = new URL(signUrl(token, `${BASE}/conversations/c1/design/site/v/4/bio.html`, Date.now()));
   assert.equal(u.searchParams.get('sig'), again.searchParams.get('sig'));
-  assert.equal(u.pathname, '/conversations/c1/attachments/a1');
+  assert.equal(u.pathname, '/conversations/c1/design/site/v/4/bio.html');
+  assert.equal(u.searchParams.get('design'), null);
 });
 
 test('with the gate shut nothing is rendered: no dialog before, no window after one', async () => {
   const { deps, calls } = setup();
   deps.token = () => '';
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps), { error: 'The design could not be exported (ZenBot is not running).' });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps), { error: 'The design could not be exported (ZenBot is not running).' });
   assert.deepEqual([calls.dialog.length, calls.windows.length], [0, 0]);
   let open = true;
   deps.token = () => (open ? 'tok' : '');
   deps.dialog = { showSaveDialog: async opts => { calls.dialog.push(opts); open = false; return { canceled: false, filePath: opts.defaultPath }; } };
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps), { error: 'The design could not be exported (ZenBot is not running).' });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps), { error: 'The design could not be exported (ZenBot is not running).' });
   assert.deepEqual([calls.dialog.length, calls.windows.length], [1, 0]);
   delete deps.token;  // no gate given: fail closed
-  assert.equal((await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps)).error, 'The design could not be exported (ZenBot is not running).');
+  assert.equal((await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps)).error, 'The design could not be exported (ZenBot is not running).');
 });
 
 test('the page url is signed only after the Save dialog closed, so a dialog left open cannot outlive its signature', async () => {
@@ -324,7 +323,7 @@ test('the page url is signed only after the Save dialog closed, so a dialog left
   try {
     // the signing reads Date.now(): a window more than 12 h after the dialog opened would still get a fresh signature
     Date.now = () => (clock === 0 ? 0 : 100 * 3600 * 1000);
-    assert.ok((await exportDesign({ convId: 'c1', attId: 'a1', kind: 'pdf', name: 'P' }, deps)).saved);
+    assert.ok((await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'P' }, deps)).saved);
   } finally { Date.now = realNow; }
   assert.equal(signedAfterDialog, true);
   const exp = Number(new URL(calls.windows[0].url).searchParams.get('exp'));
@@ -334,8 +333,8 @@ test('the page url is signed only after the Save dialog closed, so a dialog left
 test('a failure whose message holds the signed url is logged without its query', async () => {
   const { deps, calls } = setup();
   deps.makeWindow = async url => { throw Object.assign(new Error(`ERR_FAILED (-2) loading '${url}'`), { name: 'Error' }); };
-  assert.deepEqual(await exportDesign({ convId: 'c1', attId: 'a1', kind: 'png', name: 'P' }, deps), { error: 'The design could not be exported.' });
+  assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'png', name: 'P' }, deps), { error: 'The design could not be exported.' });
   assert.equal(calls.warned.length, 1);
   assert.doesNotMatch(calls.warned[0], /sig=|exp=|\?/);
-  assert.match(calls.warned[0], /^export-design: png failed: Error: ERR_FAILED \(-2\) loading 'http:\/\/127\.0\.0\.1:8765\/conversations\/c1\/attachments\/a1'$/);
+  assert.match(calls.warned[0], /^export-design: png failed: Error: ERR_FAILED \(-2\) loading 'http:\/\/127\.0\.0\.1:8765\/conversations\/c1\/design\/site\/v\/4\/bio\.html'$/);
 });
