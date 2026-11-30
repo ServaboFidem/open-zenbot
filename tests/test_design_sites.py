@@ -392,3 +392,41 @@ def test_a_derived_map_of_twenty_one_pages_is_still_written(vault):
     assert v.version == 22
     assert [r.version for r in design_sites.read_records(vault / "designs/site")] == list(range(1, 23))
     assert len(design_sites.read_records(vault / "designs/site")[20].pages) == 21
+
+
+_BAD_NAMES = ["a:b.html", "C:x.html", "a\nb.html", "a\rb.html", "CON.html", "com1.htm", "NUL.html", ".x.html", "x .html",
+              "a|b.html", 'a"b.html', "a/b.html", "a\b.html", "a\x7fb.html", ("x" * 250) + ".html"]
+
+
+@pytest.mark.parametrize("name", _BAD_NAMES)
+def test_a_record_with_an_unsafe_page_name_fails_the_shape_check(name):
+    copy = f"1.{name}"
+    rec = {"version": 1, "pages": {name: copy}, "styles": None, "tweaks": None, "changed": [], "added": [name],
+           "removed": [], "entry": name, "by": "designer"}
+    assert not design_sites.page_name_ok(name)
+    assert design_sites._shape_ok(1, rec) is None
+
+
+@pytest.mark.parametrize("name", ["Landing.HTML", "index.htm", "My Page.html", "con-x.html", "a.b.html"])
+def test_legacy_names_that_are_real_file_names_pass(name):
+    assert design_sites.page_name_ok(name)
+
+
+def test_an_attachment_whose_name_no_record_could_hold_is_no_page_and_leaves_no_gap(vault, monkeypatch):
+    conv = _conv(_ex(_att(vault, "site", "index.html", "one", "a1")),
+                 _ex(_att(vault, "site", "about.html", "bad", "a2")),
+                 _ex(_att(vault, "site", "index.html", "two", "a3")))
+    real = design_studio.revision_of
+
+    def fake(root, path):
+        rev = real(root, path)
+        return (rev[0], rev[1], "CON.html") if rev and rev[2] == "about.html" else rev
+    monkeypatch.setattr(design_studio, "revision_of", fake)
+    before = design_sites.history(vault, "site", conv)
+    assert [v.version for v in before] == [1, 2]
+    (vault / "designs/site/index.html").write_text("changed")
+    v = design_sites.snapshot_site(vault, "site", conv, "you")
+    assert v.version == 3
+    after = design_sites.history(vault, "site", conv)
+    assert [x.version for x in after] == [1, 2, 3]
+    assert [(b.pages, b.att_ids) for b in before] == [(a.pages, a.att_ids) for a in after[:2]]

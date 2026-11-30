@@ -26,7 +26,22 @@ BY_CATCH_UP = "catch_up"
 BY_RESTORE = "restore"
 NOT_IN_VERSION = "This page is not in Version {n}."
 
-_LEGACY_PAGE = re.compile(r"[^/\\\x00]{1,200}\.html?", re.IGNORECASE)  # a page name an old per-file copy could have
+# a page name an old per-file copy could have: a real file name on every system (no control character and none of
+# `: * ? " < > | / \`, no leading dot, no space or dot before the suffix, no Windows device name for a stem)
+_LEGACY_PAGE = re.compile(r'[^\x00-\x1f\x7f:*?"<>|/\\.][^\x00-\x1f\x7f:*?"<>|/\\]{0,248}\.html?', re.IGNORECASE)
+_RESERVED = re.compile(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])", re.IGNORECASE)
+
+
+def page_name_ok(name: Any) -> bool:
+    """A page name a record may hold: the new page rule, or a legacy name (`Landing.HTML`, `index.htm`)."""
+    if not isinstance(name, str):
+        return False
+    if PAGE.fullmatch(name):
+        return True
+    if not _LEGACY_PAGE.fullmatch(name):
+        return False
+    stem = name[: name.rindex(".")]
+    return not stem.endswith((" ", ".")) and not _RESERVED.fullmatch(stem.split(".")[0].rstrip(" "))
 _RECORD = re.compile(r"site-([0-9]{1,9})\.json")
 
 
@@ -129,7 +144,7 @@ def _shape_ok(n: int, rec: Any) -> SiteVersion | None:
     if not isinstance(pages, dict) or not pages:
         return None
     for page, copy in pages.items():
-        if not (isinstance(page, str) and (PAGE.fullmatch(page) or _LEGACY_PAGE.fullmatch(page)) and not page.startswith(".") and _copy_named(copy, page)):
+        if not (page_name_ok(page) and _copy_named(copy, page)):
             return None
     for val, shared in ((styles, STYLES), (tweaks, TWEAKS)):
         if val is not None and not _copy_named(val, shared):
@@ -362,7 +377,7 @@ def _derive(vault_root: Path, slug: str, conv: Any | None) -> tuple[list[SiteVer
     placed: dict[tuple[int, int], tuple[int, str]] = {}
     for ei, ai, ex, a in _attachments(conv):
         rev = _old_rev(vault_root, a)
-        if rev is None or rev[0] != slug:
+        if rev is None or rev[0] != slug or not page_name_ok(rev[2]):  # a name no record could hold is no page
             continue
         name, copy = rev[2], f"{rev[1]}.{rev[2]}"
         cur = rows[-1]["pages"] if rows else {}
