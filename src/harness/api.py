@@ -58,7 +58,8 @@ from src.memory.warmup import Warmup
 import os
 
 from src.harness import auth as api_auth  # the module, so a test can swap new_token
-from src.harness.phones import PhoneStore
+from src.harness.phone_routes import phones_router
+from src.harness.phones import Pairing, PhoneStore
 
 import src.decider.adapters.decision_model  # noqa: F401 - registers the built-in scorer kind
 import src.decider.adapters.letter_model  # noqa: F401 - registers the local scorer kind
@@ -271,6 +272,8 @@ class Harness:
     summary_context: SummaryContext | None = None  # the summary model's window; made once, kept across a rebind
     auth: api_auth.ApiAuth | None = field(default=None, repr=False)  # the API's token and URL signatures; made once, kept across a rebind
     phones: PhoneStore | None = field(default=None, repr=False)  # the paired phones; made once, kept across a rebind
+    pairing: Pairing | None = field(default=None, repr=False)  # the one live pairing code; made once, kept across a rebind
+    tailscale_address: Callable[[], str | None] = field(default=lambda: None, repr=False)  # the phone address, None while off
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
@@ -282,6 +285,8 @@ class Harness:
             self.auth = api_auth.ApiAuth(token)
         if self.phones is None:
             self.phones = PhoneStore(c.vault_root)
+        if self.pairing is None:
+            self.pairing = Pairing()
         self.auth.phones = self.phones
         self.provider = self.provider or UnboundProvider()
         if self.provider_store is None:
@@ -1963,7 +1968,7 @@ def create_app(h: Harness) -> FastAPI:
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
-                   briefing_router(h.briefing), upload_router(h), skilltuner_router(h)]
+                   briefing_router(h.briefing), upload_router(h), skilltuner_router(h), phones_router(h)]
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -2025,11 +2030,30 @@ def create_app(h: Harness) -> FastAPI:
                 await asyncio.sleep(3600)
 
         sweeping = asyncio.create_task(sweep_uploads())
+
+        async def keep_phones() -> None:
+            while True:  # phones unused for 90 days are signed out; last-seen times reach the file
+                try:
+                    for pid in h.phones.expire():
+                        h.ledger.append(Kind.phones, "", "", event="expired", id=pid)
+                    h.phones.flush()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logging.getLogger(__name__).warning("phones upkeep failed: %s", type(e).__name__)
+                await asyncio.sleep(60)
+
+        keeping_phones = asyncio.create_task(keep_phones())
         try:
             yield
         finally:
             sweeping.cancel()
-            await asyncio.gather(sweeping, return_exceptions=True)
+            keeping_phones.cancel()
+            await asyncio.gather(sweeping, keeping_phones, return_exceptions=True)
+            try:
+                h.phones.flush(force=True)
+            except Exception as e:
+                logging.getLogger(__name__).warning("phones flush failed: %s", type(e).__name__)
             morning_mail.cancel()
             texting.cancel()
             briefing.cancel()

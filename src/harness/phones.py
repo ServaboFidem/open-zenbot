@@ -230,6 +230,7 @@ class PhoneStore:
         return out
 
     def watch(self, phone_id: str) -> asyncio.Event:
+        # revokes must run on the event loop: Event.set() is not thread-safe
         ev = asyncio.Event()
         self._watch.setdefault(phone_id, set()).add(ev)
         return ev
