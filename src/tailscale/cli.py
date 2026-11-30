@@ -38,13 +38,23 @@ def candidates() -> list[Path]:
                               "/opt/homebrew/bin/tailscale")]
 
 
+def _same(d: str) -> str:
+    return os.path.normcase(os.path.realpath(d))
+
+
 def _on_path() -> str | None:
     """The program in an absolute folder on PATH, never the working folder. Not shutil.which: on Windows it puts the
     working folder first even when given an explicit path, and a bot may have written a tailscale.exe there."""
     name = "tailscale.exe" if sys.platform == "win32" else "tailscale"
+    try:
+        here = _same(os.getcwd())
+    except OSError:  # the working folder is gone: nothing can resolve to it
+        here = None
     for d in os.environ.get("PATH", "").split(os.pathsep):
         d = d.strip().strip('"')
         if not d or not os.path.isabs(d):
+            continue
+        if here is not None and _same(d) == here:  # an absolute entry that is the working folder, by any spelling
             continue
         p = Path(d) / name
         if p.is_file() and (sys.platform == "win32" or os.access(p, os.X_OK)):

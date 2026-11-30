@@ -109,6 +109,19 @@ def test_find_binary_never_takes_the_working_folder(monkeypatch, tmp_path):
     assert cli._search() is None
 
 
+def test_find_binary_skips_an_absolute_path_entry_that_is_the_working_folder(monkeypatch, tmp_path):
+    work = tmp_path / "work"
+    _exe(work)
+    exe = _exe(tmp_path / "bin")
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(cli, "candidates", lambda: [])
+    monkeypatch.setenv("PATH", cli.os.pathsep.join([str(work), str(tmp_path / "bin")]))
+    assert cli._search() == str(exe)
+    # spelled another way (a trailing separator, a .. step) it is still the working folder
+    monkeypatch.setenv("PATH", cli.os.pathsep.join([str(work) + cli.os.sep, str(work / ".." / "work")]))
+    assert cli._search() is None
+
+
 def test_find_binary_falls_back_to_the_install_places(monkeypatch, tmp_path):
     exe = tmp_path / "tailscale"
     exe.write_text("")
