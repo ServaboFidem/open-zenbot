@@ -179,3 +179,56 @@ async def test_leaving_on_voids_the_code(harness):
     harness.tailscale.cli.serve_fx = "serve_empty.json"
     await harness.tailscale.refresh()
     assert not harness.pairing.status()["live"]
+
+
+async def test_a_failed_read_after_funnel_keeps_the_name_out(vault):
+    from src.tailscale.cli import TailscaleError
+
+    cli = FakeCli(serve="serve_ours.json")
+    svc = service(vault, cli)
+    await svc.refresh()
+    assert NAME in svc.allowed_names()
+    cli.serve_fx = "serve_ours_funnel.json"
+    await svc.refresh()
+    assert NAME not in svc.allowed_names()
+    for kind in ("timeout", "not_allowed", "missing", "failed"):
+        cli.fail = TailscaleError(kind)
+        await svc.refresh()
+        assert svc.state.name == "" and NAME not in svc.allowed_names()
+    cli.status_fx = "status_stopped.json"
+    await svc.refresh()
+    assert svc.state.state == "stopped" and NAME not in svc.allowed_names()
+    cli.status_fx, cli.serve_fx = "status_running.json", "serve_ours.json"
+    await svc.refresh()  # a read naming it again, not under funnel, brings it back
+    assert NAME in svc.allowed_names()
+
+
+async def test_a_failed_serve_off_from_funnel_keeps_the_name_out(vault):
+    cli = FakeCli(serve="serve_ours.json")
+    svc = service(vault, cli)
+    await svc.refresh()  # learned while on
+    cli.serve_fx = "serve_ours_funnel.json"
+    await svc.refresh()
+    cli.serve_error = "failed"
+    st = await svc.set_serve(False)
+    assert st.state == "unknown" and "serve_off" in cli.calls
+    assert NAME not in svc.allowed_names()
+
+
+def _funnel_not_ours():
+    key = f"{NAME}:443"
+    return {"TCP": {"443": {"HTTPS": True}}, "Web": {key: {"Handlers": {"/": {"Proxy": "http://localhost:8765"}}}},
+            "AllowFunnel": {key: True}}
+
+
+async def test_set_serve_off_from_funnel_needs_our_handler(vault):
+    cli = FakeCli()
+    cli.serve_status = lambda: (cli.calls.append("serve_status"), _funnel_not_ours())[1]
+    svc = service(vault, cli)
+    await svc.refresh()
+    assert svc.state.state == "funnel"
+    with pytest.raises(ServeRefused) as e:
+        await svc.set_serve(False)
+    assert e.value.state.state == "funnel"
+    assert "serve_off" not in cli.calls
+    assert serve_entries(svc)[-1]["ok"] is False

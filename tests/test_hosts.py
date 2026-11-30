@@ -54,6 +54,11 @@ def body(sent):
     (b"pc.tail1234.ts.net.evil.com", 400),
     (b"pc.tail1234.ts.net:443.evil.com", 400),
     (b"localhost:abc", 400),
+    (b"pc.tail1234.ts.net:443", 200),
+    (b"pc.tail1234.ts.net:8443", 400),
+    (b"PC.tail1234.ts.net:80", 400),
+    (b"localhost:443", 200),
+    (b"127.0.0.1:9", 200),
     (b"", 400),
     (None, 400),
 ])

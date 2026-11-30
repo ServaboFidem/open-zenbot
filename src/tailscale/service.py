@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from src.memory.ledger import Kind, Ledger
 from src.tailscale.cli import TailscaleCli, TailscaleError
-from src.tailscale.state import State, read
+from src.tailscale.state import State, ours, read
 
 log = logging.getLogger(__name__)
 
@@ -36,40 +36,51 @@ class TailscaleService:
         self.on_change = on_change
         self.interval_s = interval_s
         self.state: State = read(None, None, port, "missing")
-        self._names: set[str] = set()  # every name learned while not funnel; kept until restart
+        # every name a read gave while not funnel, kept until restart; a read under funnel drops it again, and only a
+        # later read naming it under another state brings it back (a failed read names nothing, so it stays out)
+        self._names: set[str] = set()
         self._lock = asyncio.Lock()
 
     def allowed_names(self) -> frozenset[str]:
-        names = set(self._names)
-        if self.state.state == "funnel":
-            names.discard(self.state.name)
-        return frozenset(names)
+        return frozenset(self._names)
 
     def _set(self, st: State) -> State:
         before, self.state = self.state, st
-        if st.name and st.state != "funnel":
+        if st.state == "funnel":
+            self._names.discard(st.name)
+        elif st.name:
             self._names.add(st.name)
         if st != before:
             self.on_change(st)
         return st
 
-    async def _read(self) -> State:
+    async def _read(self) -> tuple[State, dict | None]:
+        """The state and the serve answer it came from (None when a call failed)."""
         try:
             status = await asyncio.to_thread(self.cli.status)
             serve = await asyncio.to_thread(self.cli.serve_status)
         except TailscaleError as e:
-            return read(None, None, self.port, e.kind)
-        return read(status, serve, self.port)
+            return read(None, None, self.port, e.kind), None
+        return read(status, serve, self.port), serve
+
+    def _allows(self, on: bool, st: State, serve: dict | None) -> bool:
+        if on:
+            return st.state in TURNS_ON
+        if st.state == "funnel":  # Funnel may sit on someone else's setup: only ZenBot's own handler is switched off
+            return serve is not None and ours(serve, st.name, self.port)
+        return st.state in TURNS_OFF
 
     async def refresh(self) -> State:
         async with self._lock:
-            return self._set(await self._read())
+            return self._set((await self._read())[0])
 
     async def set_serve(self, on: bool) -> State:
-        """Switch serve on (only from `off`) or off (only from `on` or `funnel`), read fresh first; ServeRefused otherwise."""
+        """Switch serve on (only from `off`) or off (from `on`, or `funnel` on ZenBot's own handler), read fresh first;
+        ServeRefused otherwise, with no change made."""
         async with self._lock:
-            st = self._set(await self._read())
-            if st.state not in (TURNS_ON if on else TURNS_OFF):
+            st, serve = await self._read()
+            st = self._set(st)
+            if not self._allows(on, st, serve):
                 self.ledger.append(Kind.tailscale, "", "", event="serve", on=on, ok=False, error="refused", state=st.state)
                 raise ServeRefused(st)
             try:
@@ -78,7 +89,7 @@ class TailscaleService:
                 self.ledger.append(Kind.tailscale, "", "", event="serve", on=on, ok=False, error=e.kind)
                 return self._set(read(None, None, self.port, e.kind))
             self.ledger.append(Kind.tailscale, "", "", event="serve", on=on, ok=True, error="")
-            return self._set(await self._read())
+            return self._set((await self._read())[0])
 
     async def run(self, stop: asyncio.Event) -> None:
         """Read now, then every `interval_s` until `stop`; outlives any failure (logged by class name only)."""

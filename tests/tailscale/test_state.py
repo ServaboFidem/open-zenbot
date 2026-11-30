@@ -81,3 +81,45 @@ def test_name_must_be_a_ts_net_name():
     s = fx("status_running.json")
     s["Self"]["DNSName"] = "evil.com."
     check(state.read(s, fx("serve_empty.json"), 8765), "unknown")
+
+
+def funnel_on(port, proxy="http://127.0.0.1:8765"):
+    key = f"pc.tail1234.ts.net:{port}"
+    return {"TCP": {str(port): {"HTTPS": True}}, "Web": {key: {"Handlers": {"/": {"Proxy": proxy}}}},
+            "AllowFunnel": {key: True}}
+
+
+def test_funnel_on_a_handler_not_ours():
+    st = state.read(fx("status_running.json"), funnel_on(443, "http://localhost:8765"), 8765)
+    check(st, "funnel")
+    assert st.fix == "tailscale funnel --https=443 off"
+    assert st.name == "pc.tail1234.ts.net"
+
+
+def test_funnel_on_another_port():
+    st = state.read(fx("status_running.json"), funnel_on(8443), 8765)
+    check(st, "funnel")
+    assert st.fix == "tailscale funnel --https=8443 off"
+
+
+def test_funnel_names_the_lowest_port():
+    serve = funnel_on(10000)
+    serve["AllowFunnel"]["pc.tail1234.ts.net:8443"] = True
+    serve["AllowFunnel"]["pc.tail1234.ts.net:9000"] = False
+    serve["AllowFunnel"]["other.tail1234.ts.net:443"] = True
+    assert state.read(fx("status_running.json"), serve, 8765).fix == "tailscale funnel --https=8443 off"
+
+
+def test_funnel_false_or_another_name_is_not_funnel():
+    serve = fx("serve_ours.json")
+    serve["AllowFunnel"] = {"pc.tail1234.ts.net:443": False, "other.tail1234.ts.net:443": True}
+    check(state.read(fx("status_running.json"), serve, 8765), "on", "https://pc.tail1234.ts.net/")
+
+
+def test_ours_is_the_exact_handler():
+    assert state.ours(fx("serve_ours.json"), "pc.tail1234.ts.net", 8765)
+    assert state.ours(fx("serve_ours_funnel.json"), "pc.tail1234.ts.net", 8765)
+    assert not state.ours(fx("serve_other.json"), "pc.tail1234.ts.net", 8765)
+    assert not state.ours(funnel_on(443, "http://localhost:8765"), "pc.tail1234.ts.net", 8765)
+    assert not state.ours(fx("serve_empty.json"), "pc.tail1234.ts.net", 8765)
+    assert not state.ours({"Web": []}, "pc.tail1234.ts.net", 8765)

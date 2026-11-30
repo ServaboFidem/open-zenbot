@@ -18,6 +18,7 @@ SENTENCES = {
     "off": "ZenBot is not reachable from your tailnet.",
 }
 NAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net")
+PORT = re.compile(r"[0-9]{1,5}")
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,13 @@ def _dict(v):
     if not isinstance(v, dict):
         raise _Odd
     return v
+
+
+def ours(serve, name: str, port: int) -> bool:
+    """Whether port 443 of `name` is served by exactly ZenBot's handler: one route, `/`, proxied to 127.0.0.1:<port>."""
+    web = serve.get("Web") if isinstance(serve, dict) else None
+    entry = web.get(f"{name}:443") if isinstance(web, dict) else None
+    return isinstance(entry, dict) and entry.get("Handlers") == {"/": {"Proxy": f"http://127.0.0.1:{port}"}}
 
 
 def read(status: dict | None, serve: dict | None, port: int, error: str = "",
@@ -82,11 +90,13 @@ def _read(status: dict, serve: dict, port: int) -> State:
     funnel = serve.get("AllowFunnel") or {}
     if not isinstance(web, dict) or not isinstance(tcp, dict) or not isinstance(funnel, dict):
         raise _Odd
+    # Funnel on for this machine's name on any port, whatever serves it: ZenBot's name is open to the internet
+    open_ports = [int(k[len(name) + 1:]) for k, v in funnel.items()
+                  if v is True and isinstance(k, str) and k.startswith(f"{name}:") and PORT.fullmatch(k[len(name) + 1:])]
+    if open_ports:
+        return _make("funnel", name, f"tailscale funnel --https={min(open_ports)} off")
     key = f"{name}:443"
-    ours = web.get(key)
-    if isinstance(ours, dict) and ours.get("Handlers") == {"/": {"Proxy": f"http://127.0.0.1:{port}"}}:
-        if funnel.get(key) is True:
-            return _make("funnel", name, "tailscale funnel --https=443 off")
+    if ours(serve, name, port):
         return _make("on", name)
     if "443" in tcp or key in web:
         return _make("taken", name)
