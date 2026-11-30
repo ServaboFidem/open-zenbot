@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PANELS, SECTIONS, anchorId, liveSections, providerAnchor, searchSettings, tabOf, toolAnchor } from '../../src/gui/settings-index.js';
 
-test('panels are the thirteen, in order', () => {
-  assert.deepEqual(PANELS.map(p => p.id), ['models', 'mcps', 'skills', 'programs', 'folders', 'calendar', 'tracing', 'ledger', 'memory', 'notifications', 'apps', 'speakers', 'about']);
+test('panels are the fourteen, in order', () => {
+  assert.deepEqual(PANELS.map(p => p.id), ['models', 'mcps', 'skills', 'programs', 'folders', 'calendar', 'tracing', 'ledger', 'memory', 'notifications', 'apps', 'speakers', 'phone', 'about']);
   for (const p of PANELS) assert.ok(p.name && p.description);
 });
 test('every section belongs to a panel and its anchor is anchorId', () => {
