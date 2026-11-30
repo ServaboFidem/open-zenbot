@@ -88,7 +88,7 @@ from .allowed_folders import AllowedFolders
 from .magick_guard import Folders as GuardFolders, MagickGuard, MagickRunner
 from .ocr_guard import OcrGuard
 from .write_guard import ShellWriteCheck
-from . import (agent_clis, design_images, design_parts, design_studio, design_systems, studio_edits, studio_help,
+from . import (agent_clis, design_images, design_sites, design_parts, design_studio, design_systems, studio_edits, studio_help,
                studio_helpers, tool_paths)
 from .studio_helpers import PartTurn
 from .agent_clis import Agents
@@ -3380,12 +3380,44 @@ def create_app(h: Harness) -> FastAPI:
             raise HTTPException(404, "no such attachment")
         return {"token": open_tokens.issue(("conversation", conv_id, attachment_id))}
 
+    def site_page(slug: str, n: int, page: str, studio: bool, conv: Any) -> Response:
+        """One page of a site version as served: its style sheet inlined, closed, the bridge only for the pane."""
+        root = h.config.vault_root
+        v = next((x for x in design_sites.history(root, slug, conv) if x.version == n), None)
+        if v is None:
+            raise HTTPException(404, "no such design")
+        try:
+            data = design_sites.page_html(root, slug, v, page, bridge=studio)
+        except KeyError:
+            raise HTTPException(404, design_sites.NOT_IN_VERSION.format(n=n)) from None
+        except design_sites.SiteRefused:
+            raise HTTPException(409, "This page cannot be shown.") from None
+        return Response(data, media_type="text/html", headers={
+            "Content-Security-Policy": PREVIEW_CSP, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
+
+    @app.get("/conversations/{conv_id}/design/v/{n}/{page}")
+    async def conversation_design_page(conv_id: str, n: str, page: str, design: str = "", studio: str = "") -> Response:
+        conv = h.conversations.get(conv_id)
+        if conv is None or not n.isascii() or not n.isdigit():
+            raise HTTPException(404, "no such design")
+        slugs = design_sites.designs_of(h.config.vault_root, conv)
+        slug = design or (slugs[-1] if slugs else "")
+        if slug not in slugs or not design_sites.page_name_ok(page):
+            raise HTTPException(404, "no such design")
+        return site_page(slug, int(n), page, studio == "1", conv)
+
     @app.get("/conversations/{conv_id}/attachments/{attachment_id}")
     async def conversation_attachment(conv_id: str, attachment_id: str, preview: str = "",
                                       studio: str = "", open_: str = Query("", alias="open"), w: int = 0) -> Response:
         att = h.conversations.attachment(conv_id, attachment_id)
         if att is None:
             raise HTTPException(404, "no such attachment")
+        if att.get("site"):
+            ref = design_sites._site_ref(att)
+            conv = h.conversations.get(conv_id)
+            if ref is None or conv is None:
+                raise HTTPException(404, "no such attachment")
+            return site_page(ref[0], ref[1], ref[2], studio == "1", conv)
         if w and not studio and not open_:
             return await attachment_thumbnail(att["path"], w)
         # a token is spent by the first GET that shows it, even one it does not open (wrong file, studio)

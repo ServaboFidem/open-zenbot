@@ -475,6 +475,8 @@ def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge:
         css = read_plain(vdir / v.styles)
         if css is None:
             raise SiteRefused("the styles copy cannot be read")
+        if b"</style" in css.lower():  # the copy sits where a bot can write: it must not close the style element
+            raise SiteRefused("the styles copy holds a closing style tag")
         html = data.decode("utf-8", "replace")
         sheet = "<style data-zen-site>" + css.decode("utf-8", "replace") + "</style>"
         for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):

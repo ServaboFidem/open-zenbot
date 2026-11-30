@@ -15,6 +15,7 @@ export const SIGNED_ROUTES = [
   /^\/discover\/events\/[^/]+\/image$/,
   /^\/music\/covers\/[^/]+$/,
   /^\/conversations\/[^/]+\/design\/export\.zip$/,
+  /^\/conversations\/[^/]+\/design\/v\/[^/]+\/[^/]+$/,
 ];
 
 const enc = new TextEncoder();

@@ -1,0 +1,136 @@
+"""The signed page route of a site version, and a site attachment served through the attachment route."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from src.harness import design_sites
+from src.harness.api import PREVIEW_CSP, Harness, create_app
+from src.harness.bot import Bot
+from src.harness.config import HarnessConfig
+from src.memory.ledger import Ledger
+from src.skills.catalog import Catalog
+
+from .conftest import ScriptedProvider
+
+CSS = "body { color: #111; }\n"
+
+
+def _page(title: str) -> str:
+    return ('<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head>'
+            f'<body><h1>{title}</h1></body></html>')
+
+
+@pytest.fixture
+def harness(vault: Path, tmp_path: Path, example_skill_dir: Path) -> Harness:
+    cfg = HarnessConfig(vault_root=vault, skills_dir=example_skill_dir.parent, shell_cwd=tmp_path)
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+    h.add_bot(Bot(name="Designer", role="Designs", id="des", studio=True))
+    return h
+
+
+@pytest.fixture
+async def client(harness: Harness):
+    transport = httpx.ASGITransport(app=create_app(harness))
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+        yield c
+
+
+def _make(h: Harness, slug: str, pages: dict[str, str], css: str = CSS) -> int:
+    f = h.config.vault_root.resolve() / "designs" / slug
+    f.mkdir(parents=True, exist_ok=True)
+    for name, text in pages.items():
+        (f / name).write_text(text, encoding="utf-8")
+    (f / "styles.css").write_text(css, encoding="utf-8")
+    v = design_sites.snapshot_site(h.config.vault_root.resolve(), slug, None, "designer")
+    return v.version
+
+
+def _conv(h: Harness, attachments: list[dict]) -> str:
+    conv = h.conversations.start_new("des")
+    h.conversations.begin("des", "make a site", session_id="s1", conv_id=conv.id)
+    h.conversations.finish(conv.id, "s1", "done", "Here.", attachments=attachments)
+    return conv.id
+
+
+def _att(i: str, slug: str, n: int, page: str) -> dict:
+    return {"id": i, "title": page, "site": True, "version": n, "design": slug, "page": page}
+
+
+@pytest.fixture
+def site(harness: Harness):
+    """A conversation with one design `site` of versions 1 (index, about) and 2 (index changed)."""
+    root = harness.config.vault_root.resolve()
+    assert _make(harness, "site", {"index.html": _page("A1"), "about.html": _page("About")}) == 1
+    assert _make(harness, "site", {"index.html": _page("A2"), "about.html": _page("About")}, css=CSS + "p{}\n") == 2
+    cid = _conv(harness, [_att("a1", "site", 1, "index.html"), _att("a2", "site", 2, "index.html")])
+    return cid, root
+
+
+async def test_a_page_of_a_version_is_served_closed_with_its_style_sheet(client, site):
+    cid, _ = site
+    r = await client.get(f"/conversations/{cid}/design/v/1/about.html")
+    assert r.status_code == 200 and r.headers["content-security-policy"] == PREVIEW_CSP
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-type"].startswith("text/html") and r.headers["content-disposition"] == "inline"
+    assert "<style data-zen-site>" in r.text and CSS.strip() in r.text and "data-zen-bridge" not in r.text
+    assert "data-zen-bridge" in (await client.get(f"/conversations/{cid}/design/v/1/about.html?studio=1")).text
+
+
+async def test_a_page_not_in_the_version_is_404_with_its_sentence(client, site):
+    cid, _ = site
+    r = await client.get(f"/conversations/{cid}/design/v/1/biography.html")
+    assert r.status_code == 404 and r.json()["detail"] == "This page is not in Version 1."
+
+
+async def test_an_unknown_version_or_design_is_404(client, site):
+    cid, _ = site
+    assert (await client.get(f"/conversations/{cid}/design/v/9/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/v/x/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/v/1/index.html?design=other")).status_code == 404
+    assert (await client.get("/conversations/nope/design/v/1/index.html")).status_code == 404
+
+
+async def test_the_design_query_picks_one_of_two_old_designs(client, harness):
+    _make(harness, "a", {"index.html": _page("A1")})
+    _make(harness, "a", {"index.html": _page("A2")})
+    _make(harness, "b", {"index.html": _page("B1")})
+    cid = _conv(harness, [_att("x1", "a", 1, "index.html"), _att("x2", "a", 2, "index.html"),
+                          _att("y1", "b", 1, "index.html")])
+    assert "A2" in (await client.get(f"/conversations/{cid}/design/v/2/index.html?design=a")).text
+    assert (await client.get(f"/conversations/{cid}/design/v/2/index.html?design=b")).status_code == 404
+    assert "B1" in (await client.get(f"/conversations/{cid}/design/v/1/index.html")).text  # the newest design
+
+
+async def test_the_page_route_serves_while_a_task_runs_and_writes_nothing(client, harness, site):
+    cid, root = site
+    harness.conversations.begin("des", "more", session_id="s2", conv_id=cid)  # a pending exchange
+    versions = root / "designs" / "site" / ".versions"
+    before = sorted(p.name for p in versions.iterdir())
+    assert (await client.get(f"/conversations/{cid}/design/v/1/index.html")).status_code == 200
+    assert sorted(p.name for p in versions.iterdir()) == before
+
+
+async def test_the_page_route_needs_a_credential(client, site):
+    cid, _ = site
+    r = await client.get(f"/conversations/{cid}/design/v/1/index.html", extensions={"zen_bare": True})
+    assert r.status_code == 401
+
+
+async def test_a_styles_copy_with_a_closing_style_tag_is_refused_without_a_path(client, site):
+    cid, root = site
+    (root / "designs" / "site" / ".versions" / "1.styles.css").write_text("a{}</STYLE><script>x()</script>", encoding="utf-8")
+    r = await client.get(f"/conversations/{cid}/design/v/1/index.html")
+    assert r.status_code in (404, 409) and "script" not in r.text and str(root) not in r.text
+
+
+async def test_a_site_attachment_serves_its_page_with_the_style_sheet(client, site):
+    cid, _ = site
+    r = await client.get(f"/conversations/{cid}/attachments/a1")
+    assert r.status_code == 200 and r.headers["content-security-policy"] == PREVIEW_CSP
+    assert "<style data-zen-site>" in r.text and "A1" in r.text and "data-zen-bridge" not in r.text
+    assert "data-zen-bridge" in (await client.get(f"/conversations/{cid}/attachments/a2?studio=1")).text

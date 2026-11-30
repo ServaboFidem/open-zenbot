@@ -8,7 +8,7 @@ const { pipeline } = require('node:stream/promises');
 const MAX_NAME = 120;
 const PICTURES = /\.(jpe?g|png|gif|webp|avif|svg|mp4|webm|mov)$/i;
 const ROUTES = [/^\/media$/, /^\/rooms\/[^/]+\/attachments\/[^/]+$/, /^\/conversations\/[^/]+\/attachments\/[^/]+$/,
-  /^\/conversations\/[^/]+\/design\/export\.zip$/, /^\/uploads\/[^/]+$/];
+  /^\/conversations\/[^/]+\/design\/export\.zip$/, /^\/conversations\/[^/]+\/design\/v\/[^/]+\/[^/]+$/, /^\/uploads\/[^/]+$/];
 
 /** The name's last segment, without characters Windows refuses, trimmed, at most 120 characters with its extension kept. */
 function safeName(name) {

@@ -47,6 +47,7 @@ SIGNED_ROUTES: tuple[re.Pattern[str], ...] = tuple(
         r"/discover/events/[^/]+/image",
         r"/music/covers/[^/]+",
         r"/conversations/[^/]+/design/export\.zip",
+        r"/conversations/[^/]+/design/v/[^/]+/[^/]+",
     )
 )
 
