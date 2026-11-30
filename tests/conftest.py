@@ -26,6 +26,15 @@ def _vault_is_scratch(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _tailscale_inert(monkeypatch):
+    """No test may run the real `tailscale` program: the CLI a harness builds finds none.
+    tests/tailscale/ passes its own binary and run."""
+    from src.tailscale import cli
+
+    monkeypatch.setattr(cli, "find_binary", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _sonos_inert(monkeypatch):
     """A harness built in a test makes a SonosService, whose default speakers are the real ones over SoCo, and the
     app's lifespan starts a look. No test may send a multicast or reach a speaker: the default finds nothing.
