@@ -186,3 +186,35 @@ def test_record_omits_att_ids_and_page_and_restored_only_when_set():
     assert v.att_id == "a" and v.record()["restored"] == 1 and "att_ids" not in v.record() and "page" not in v.record()
     plain = design_sites.SiteVersion(1, {}, None, None, (), (), (), "index.html", "you")
     assert plain.att_id == "" and "restored" not in plain.record()
+
+
+def test_a_shared_file_added_or_removed_is_named(vault):
+    f = _site(vault, {"index.html": "a"})
+    design_sites.snapshot_site(vault, "site", None, "designer")
+    (f / "styles.css").write_text("x{}")
+    v = design_sites.snapshot_site(vault, "site", None, "you")
+    assert v.added == ("styles.css",) and design_sites.change_line(v) == "added styles.css"
+    (f / "styles.css").unlink()
+    v = design_sites.snapshot_site(vault, "site", None, "you")
+    assert v.removed == ("styles.css",) and design_sites.change_line(v) == "removed styles.css"
+
+
+def test_a_record_with_an_unhashable_entry_is_left_out(vault):
+    f = _site(vault, {"index.html": "a"})
+    design_sites.snapshot_site(vault, "site", None, "designer")
+    good = json.loads((f / ".versions/site-1.json").read_text())
+    for n, entry in ((2, []), (3, {})):
+        (f / f".versions/site-{n}.json").write_text(json.dumps({**good, "version": n, "entry": entry}))
+    assert [v.version for v in design_sites.read_records(f)] == [1]
+    (f / "index.html").write_text("b")
+    assert design_sites.snapshot_site(vault, "site", None, "you").version == 4
+
+
+def test_odd_record_names_are_ignored(vault):
+    f = _site(vault, {"index.html": "a"})
+    design_sites.snapshot_site(vault, "site", None, "designer")
+    (f / f".versions/site-{'9' * 200}.json").write_text("{}")
+    (f / ".versions/site-\u0663.json").write_text("{}")
+    assert design_sites.next_version(f) == 2
+    (f / "index.html").write_text("b")
+    assert design_sites.snapshot_site(vault, "site", None, "you").version == 2

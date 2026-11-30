@@ -26,7 +26,7 @@ BY_CATCH_UP = "catch_up"
 BY_RESTORE = "restore"
 NOT_IN_VERSION = "This page is not in Version {n}."
 
-_RECORD = re.compile(r"site-(\d+)\.json")
+_RECORD = re.compile(r"site-([0-9]{1,9})\.json")
 
 
 class SiteRefused(Exception):
@@ -140,7 +140,7 @@ def _shape_ok(n: int, rec: Any) -> SiteVersion | None:
             return None
         lists.append(tuple(v))
     entry, by = rec.get("entry"), rec.get("by")
-    if entry not in pages or not isinstance(by, str) or not by:
+    if not isinstance(entry, str) or entry not in pages or not isinstance(by, str) or not by:
         return None
     restored = rec.get("restored")
     if restored is not None and (isinstance(restored, bool) or not isinstance(restored, int)):
@@ -166,7 +166,7 @@ def read_records(folder: Path) -> list[SiteVersion]:
             continue
         try:
             v = _shape_ok(int(p.name[5:-5]), json.loads(raw.decode("utf-8")))
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, TypeError, UnicodeDecodeError):
             continue
         if v is not None:
             out.append(v)
@@ -269,7 +269,11 @@ def snapshot_site(vault_root: Path, slug: str, conv: Any | None, by: str, restor
     removed = [n for n in before if n not in page_copies]
     for shared, new, was in ((STYLES, s_copy, prev.styles if prev else None),
                              (TWEAKS, t_copy, prev.tweaks if prev else None)):
-        if new is not None and was is not None and new != was:
+        if new is not None and was is None and prev is not None:
+            added.append(shared)
+        elif new is None and was is not None:
+            removed.append(shared)
+        elif new is not None and was is not None and new != was:
             changed.append(shared)
     v = SiteVersion(next_version(folder), page_copies, s_copy, t_copy, tuple(sorted(changed)), tuple(sorted(added)),
                     tuple(sorted(removed)), entry_of(names), by, restored)
