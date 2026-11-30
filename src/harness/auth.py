@@ -201,6 +201,8 @@ class _UntilRevoked:
             self.started = self.done = True
             await _refuse(self._send)
         elif tried in (None, "http.response.body"):
+            # ASGI has no abort: a response that declared a Content-Length ends short, and uvicorn logs that as an
+            # exception (see AGENTS.md, Known limits under Reaching ZenBot from a phone). Kept on purpose.
             self.done = True
             await self._send({"type": "http.response.body", "body": b"", "more_body": False})
 

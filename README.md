@@ -417,7 +417,7 @@ On first launch, with nothing in memory yet, the Overview offers to introduce yo
 
 ### HTTP API
 
-The app is a client of the harness's HTTP API. Every call needs the run's sign-in token, so you can call it directly only when running from source:
+The app is a client of the harness's HTTP API. Every call needs a credential: the run's sign-in token, which you can see only when running from source, or a paired phone's sign-in (see [From your phone](#from-your-phone)), which also works against the installed app. With the run's token:
 
 ```sh
 curl -s localhost:8765/bots -H "Authorization: Bearer $TOKEN"
@@ -455,7 +455,9 @@ The paired phones are listed under the code, each with **Revoke**, and **Sign ou
 once. A phone that is not used for 90 days is signed out on its own and must pair again. A paired phone can do what the
 desktop app can, Settings included, so revoke a lost one at once. ZenBot answers at that address only while **Reach
 ZenBot from your phone** is on. If Tailscale Funnel is ever turned on for this computer, ZenBot stops answering there
-until Funnel is off and the switch is on again. See `AGENTS.md`,
+until Funnel is off and the switch is on again. ZenBot reads Tailscale's state once a minute, so a Funnel turned on
+after the last read can go unseen for up to 60 seconds (longer while those reads fail); until then the four routes
+that need no sign-in still answer at the address, and everything else still needs a credential. See `AGENTS.md`,
 `### Reaching ZenBot from a phone`.
 
 ## Test

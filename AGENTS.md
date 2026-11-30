@@ -636,8 +636,14 @@ only in tests, against a fake CLI (see Unverified).
     before any write works (the shutdown flush fails too), that phone signs in again after a restart.
   - The `curl` line has no Copy button, so the code reaches the clipboard only if copied by hand; the code is still
     on screen, as text and in the QR code, while it is live.
-  - Funnel turned on behind ZenBot's back goes unseen until the next read, up to 60 s, and the pairing routes go by
-    the last read too.
+  - Funnel turned on behind ZenBot's back goes unseen until the next read, up to 60 s (longer while reads fail: a
+    failed read keeps the last decision), and the pairing routes go by the last read too. Until then the address
+    still answers: the four exempt routes (`GET /health`, the calendar callback, `POST /intake/facebook`,
+    `POST /phones/pair`) without a credential, everything else only with one.
+  - A revoke that ends a phone's response under way sends one empty last body (ASGI has no abort). When that
+    response declared a `Content-Length` and was cut short (a download), uvicorn logs "Exception in ASGI
+    application" with a traceback in the harness log, and with GlitchTip on it may send one error report, scrubbed
+    as every report is. One per cut download; the behaviour is kept.
   - `not_allowed` is told from stderr's English words; a message worded otherwise reads as `failed`, shown as
     `unknown`. On Windows `not_allowed` has no fix text until the check by hand.
   - Tailscale is found only on PATH or in its usual install places; no path can be saved for it.
