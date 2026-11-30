@@ -157,9 +157,9 @@ test('the vault upload keeps its own name and route', async () => {
 test('design change routes quote the conversation id and send the exact bodies', async () => {
   const { fetch, calls } = fakeFetch();
   const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch });
-  await api.designSlots('c/1'); await api.saveDesignChanges('c/1', { version: 4, texts: {}, images: {}, tweaks: {} }); await api.restoreDesign('c/1', 2, 5);
+  await api.designSlots('c/1'); await api.saveDesignChanges('c/1', { version: 4, pages: {}, tweaks: {} }); await api.restoreDesign('c/1', 2, 5);
   assert.deepEqual(calls.map(c => `${c.method} ${new URL(c.url).pathname}`), ['GET /conversations/c%2F1/design/slots', 'POST /conversations/c%2F1/design/changes', 'POST /conversations/c%2F1/design/restore']);
-  assert.deepEqual(calls[1].body, { version: 4, texts: {}, images: {}, tweaks: {} });
+  assert.deepEqual(calls[1].body, { version: 4, pages: {}, tweaks: {} });
   assert.deepEqual(calls[2].body, { version: 2, newest: 5 });
   assert.equal(api.designZipUrl('c/1'), 'http://127.0.0.1:8765/conversations/c%2F1/design/export.zip');
 });
@@ -563,4 +563,23 @@ test('api.speak cancels the response body when the consumer stops early', async 
   const fetch = async () => new Response(stream, { status: 200 });
   for await (const b of apiWith(fetch).speak('Hello')) { assert.equal(b.size, 1); break; }
   assert.equal(cancelled, true);
+});
+
+test('designPageUrl is the signed page route with the design', () => {
+  const { fetch } = fakeFetch();
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch });
+  const u = new URL(api.designPageUrl('c 1', 'site', 4, 'bio.html'));
+  assert.equal(u.pathname, '/conversations/c%201/design/v/4/bio.html');
+  assert.equal(u.searchParams.get('design'), 'site');
+  assert.ok(u.searchParams.get('exp') && u.searchParams.get('sig'));
+});
+test('designSlots asks for one page and startTask sends design_page only when given', async () => {
+  const { fetch, calls } = fakeFetch();
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch });
+  await api.designSlots('c1', 'bio.html');
+  assert.match(calls[0].url, /\/conversations\/c1\/design\/slots\?page=bio\.html$/);
+  await api.designSlots('c1');
+  assert.match(calls[1].url, /\/design\/slots$/);
+  await api.startTask('des', 'hi', { designPage: 'bio.html' }); await api.startTask('des', 'hi');
+  assert.equal(calls[2].body.design_page, 'bio.html'); assert.equal('design_page' in calls[3].body, false);
 });

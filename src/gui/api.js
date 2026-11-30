@@ -255,8 +255,8 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     // A task joins the bot's current conversation (or the one named); a routine passes conversation: false.
     // designComments: notes on elements of the newest design revision, sent only when there are some.
     // uploads: ids of files sent with the message (POST /uploads), sent only when there are some.
-    startTask: (botId, task, { conversationId, conversation = true, protected: block, designComments, route, answersTo, redoOf, uploads } = {}) =>
-      post(`/bots/${enc(botId)}/tasks`, { task, ...(conversationId ? { conversation_id: conversationId } : {}), conversation, ...(block ? { protected: block } : {}), ...(designComments?.length ? { design_comments: designComments } : {}), ...(route ? { route } : {}), ...(answersTo ? { answers_to: answersTo } : {}), ...(redoOf ? { redo_of: redoOf } : {}), ...(uploads?.length ? { uploads } : {}) }),
+    startTask: (botId, task, { conversationId, conversation = true, protected: block, designComments, route, answersTo, redoOf, uploads, designPage } = {}) =>
+      post(`/bots/${enc(botId)}/tasks`, { task, ...(conversationId ? { conversation_id: conversationId } : {}), conversation, ...(block ? { protected: block } : {}), ...(designComments?.length ? { design_comments: designComments } : {}), ...(route ? { route } : {}), ...(answersTo ? { answers_to: answersTo } : {}), ...(redoOf ? { redo_of: redoOf } : {}), ...(uploads?.length ? { uploads } : {}), ...(designPage ? { design_page: designPage } : {}) }),
     // files added to a chat message before it is sent: one request per file, the bytes as base64
     upload: (name, data) => post('/uploads', { name, data }),
     removeUpload: id => del(`/uploads/${enc(id)}`),
@@ -269,7 +269,8 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     newConversation: botId => post(`/bots/${enc(botId)}/conversations`),
     designSystems: async () => (await get('/design-systems'))?.design_systems ?? [],  // [{slug, name, source: 'shipped' | 'yours', summary}]
     setDesignSystem: (convId, slug) => put(`/conversations/${enc(convId)}/design-system`, { slug: slug ?? null }),
-    designSlots: convId => get(`/conversations/${enc(convId)}/design/slots`),
+    designSlots: (convId, page) => get(`/conversations/${enc(convId)}/design/slots${page ? `?page=${enc(page)}` : ''}`),
+    designPageUrl: (convId, design, version, page) => signUrl(`${base}/conversations/${enc(convId)}/design/v/${enc(version)}/${enc(page)}?design=${enc(design)}`),
     saveDesignChanges: (convId, body) => post(`/conversations/${enc(convId)}/design/changes`, body),
     restoreDesign: (convId, version, newest) => post(`/conversations/${enc(convId)}/design/restore`, { version, newest }),
     designZipUrl: convId => signUrl(`${base}/conversations/${enc(convId)}/design/export.zip`),

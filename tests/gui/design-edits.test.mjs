@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DESIGN_CHANGED, EMPTY, HOLD, WAIT_FOR_TASK, body, canChange, compareDefaults, count, cssValue, dropPending, dropStale, exportItems, frameMessages, holdsSend, pendingFor, pictureProblem, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot, withPending } from '../../src/gui/design-edits.js';
+import { DESIGN_CHANGED, EMPTY, HOLD, NOT_IN_VERSION, RESTORE_CONFIRM, WAIT_FOR_TASK, dropMissing, onPage, body, canChange, compareDefaults, count, cssValue, dropPending, dropStale, exportItems, frameMessages, holdsSend, pendingFor, pictureProblem, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot, withPending } from '../../src/gui/design-edits.js';
 
 const slots = { version: 5, texts: [{ id: 'hero', text: 'Hello' }], images: [{ id: 'logo', name: 'logo.png', alt: 'Logo' }],
   tweaks: [{ var: '--accent', label: 'Accent', type: 'color', value: '#2f6feb' }, { var: '--gap', label: 'Gap', type: 'range', min: 0, max: 40, step: 1, unit: 'px', value: 8 }] };
@@ -12,14 +12,16 @@ test('slotFor finds a text or picture slot by element id, else null', () => {
   assert.equal(slotFor(slots, { elementId: '' }), null);
 });
 test('a value equal to the saved one removes the entry', () => {
-  const p = setText(EMPTY, slots, 'hero', 'Hi');
+  const p = setText(EMPTY, 'a.html', 'hero', 'Hi', slots);
   assert.equal(count(p), 1);
-  assert.equal(count(setText(p, slots, 'hero', 'Hello')), 0);
-  const t = setTweak(EMPTY, slots, '--gap', 12);
+  const back = setText(p, 'a.html', 'hero', 'Hello', slots);
+  assert.equal(count(back), 0);
+  assert.deepEqual(back.pages, {});  // a page left empty drops out
+  const t = setTweak(EMPTY, '--gap', 12, slots);
   assert.equal(count(t), 1);
-  assert.equal(count(setTweak(t, slots, '--gap', 8)), 0);
+  assert.equal(count(setTweak(t, '--gap', 8, slots)), 0);
   assert.equal(count(EMPTY), 0);
-  assert.deepEqual(EMPTY, { texts: {}, images: {}, tweaks: {} });
+  assert.deepEqual(EMPTY, { pages: {}, tweaks: {} });
 });
 test('saveLabel names the next version', () => assert.equal(saveLabel(EMPTY, 4), 'Save as Version 5'));
 test('cssValue', () => {
@@ -27,17 +29,17 @@ test('cssValue', () => {
   assert.equal(cssValue({ type: 'range', unit: 'px' }, 12), '12px');
 });
 test('frameMessages starts with reset and sends every tweak in one vars message', () => {
-  let p = setText(EMPTY, slots, 'hero', 'Hi');
-  p = setImage(p, 'logo', { name: 'a.png', dataUrl: 'data:image/png;base64,QUJD', alt: 'A' });
-  p = setTweak(setTweak(p, slots, '--accent', '#c2410c'), slots, '--gap', 12);
-  assert.deepEqual(frameMessages(p, slots), [{ zen: 'reset' }, { zen: 'text', elementId: 'hero', text: 'Hi' },
-    { zen: 'image', elementId: 'logo', src: 'data:image/png;base64,QUJD', alt: 'A' }, { zen: 'vars', vars: { '--accent': '#c2410c', '--gap': '12px' } }]);
-  assert.deepEqual(frameMessages(EMPTY, slots), [{ zen: 'reset' }]);
+  let p = setText(EMPTY, 'a.html', 'hero', 'Hi', slots);
+  p = setImage(p, 'a.html', 'logo', { name: 'a.png', dataUrl: 'data:image/png;base64,QUJD', alt: 'A' });
+  p = setTweak(setTweak(p, '--accent', '#c2410c', slots), '--gap', 12, slots);
+  assert.deepEqual(frameMessages(p, 'a.html', slots), [{ zen: 'reset' }, { zen: 'text', id: 'hero', elementId: 'hero', text: 'Hi' },
+    { zen: 'image', id: 'logo', elementId: 'logo', src: 'data:image/png;base64,QUJD', alt: 'A' }, { zen: 'vars', vars: { '--accent': '#c2410c', '--gap': '12px' } }]);
+  assert.deepEqual(frameMessages(EMPTY, 'a.html', slots), [{ zen: 'reset' }]);
 });
 test('body splits a picture to bare base64 and never carries a dataUrl', () => {
-  const p = setTweak(setImage(setText(EMPTY, slots, 'hero', 'Hi'), 'logo', { name: 'a.png', dataUrl: 'data:image/png;base64,QUJD' }), slots, '--gap', 12);
-  const b = body(p, 4);
-  assert.deepEqual(b, { version: 4, texts: { hero: 'Hi' }, images: { logo: { name: 'a.png', data: 'QUJD', alt: null } }, tweaks: { '--gap': 12 } });
+  const p = setTweak(setImage(setText(EMPTY, 'a.html', 'hero', 'Hi', slots), 'a.html', 'logo', { name: 'a.png', dataUrl: 'data:image/png;base64,QUJD' }), '--gap', 12, slots);
+  const b = body(p, 4, 'a.html');
+  assert.deepEqual(b, { version: 4, pages: { 'a.html': { texts: { hero: 'Hi' }, images: { logo: { name: 'a.png', data: 'QUJD', alt: null } } } }, tweaks: { '--gap': 12 } });
   assert.equal(JSON.stringify(b).includes('dataUrl'), false);
 });
 test('canChange, whyNot and the send hold', () => {
@@ -56,7 +58,7 @@ test('canChange, whyNot and the send hold', () => {
   assert.equal(whyNot({ ...ok, onNewest: false, newestLabel: 'Version 3' }), 'Changes go on the newest version. Switch to Version 3 to change it.');
   assert.equal(whyNot(ok), '');
   assert.equal(holdsSend(EMPTY), false);
-  assert.equal(holdsSend(setText(EMPTY, slots, 'hero', 'Hi')), true);
+  assert.equal(holdsSend(setText(EMPTY, 'a.html', 'hero', 'Hi', slots)), true);
   assert.equal(HOLD, 'Save or discard your changes first.');
 });
 test('pictureProblem', () => {
@@ -72,20 +74,20 @@ test('compareDefaults is previous and newest of the newest design', () => {
 });
 test('a colour picked back to the saved one, in any case, removes the entry', () => {
   const upper = { ...slots, tweaks: [{ var: '--accent', label: 'Accent', type: 'color', value: '#2F6FEB' }] };
-  const t = setTweak(EMPTY, upper, '--accent', '#c2410c');
+  const t = setTweak(EMPTY, '--accent', '#c2410c', upper);
   assert.equal(count(t), 1);
-  assert.equal(count(setTweak(t, upper, '--accent', '#2f6feb')), 0);
-  assert.equal(count(setTweak(t, slots, '--accent', '#2F6FEB')), 0);
+  assert.equal(count(setTweak(t, '--accent', '#2f6feb', upper)), 0);
+  assert.equal(count(setTweak(t, '--accent', '#2F6FEB', slots)), 0);
 });
-test('restorable: an older version of the same file, outside Compare', () => {
-  const v3 = { attId: 'c', design: 'site', name: 'index.html', version: 3 };
-  const v1 = { attId: 'a', design: 'site', name: 'index.html', version: 1 };
-  assert.equal(restorable(v1, v3, false), true);
-  assert.equal(restorable(v3, v3, false), false);
-  assert.equal(restorable(v1, v3, true), false);
-  assert.equal(restorable({ ...v1, design: 'other' }, v3, false), false);
-  // two files in one design: the details page's version 1 is not the index page's
-  assert.equal(restorable({ attId: 'd', design: 'site', name: 'details.html', version: 1 }, v3, false), false);
+test('restorable: an older version of the same design, outside Compare', () => {
+  assert.equal(restorable({ design: 's', version: 2 }, { design: 's', version: 4 }, false), true);
+  assert.equal(restorable({ design: 's', version: 4 }, { design: 's', version: 4 }, false), false);
+  assert.equal(restorable({ design: 't', version: 1 }, { design: 's', version: 4 }, false), false);
+  assert.equal(restorable({ design: 's', version: 2 }, { design: 's', version: 4 }, true), false);
+});
+test('restore confirm and the missing-page sentence', () => {
+  assert.equal(RESTORE_CONFIRM(2), 'Make Version 2 the newest version? Every page goes back to how it was then.');
+  assert.equal(NOT_IN_VERSION(3), 'This page is not in Version 3.');
 });
 test('slotsBehind: the slots name another version than the newest the pane holds', () => {
   const newest = { attId: 'c', version: 3 };
@@ -101,12 +103,12 @@ test('exportItems: HTML always, ZIP on the newest version only, PDF and PNG only
   assert.deepEqual(kinds({ isNewest: true, hasBridge: false }), ['html', 'zip']);
   assert.deepEqual(kinds({ isNewest: false, hasBridge: false }), ['html']);
   assert.deepEqual(exportItems({ isNewest: true, hasBridge: true, title: 'Bakery' }).map(i => [i.label, i.name]),
-    [['HTML', 'Bakery.html'], ['ZIP (page and pictures)', 'Bakery.zip'], ['PDF', 'Bakery'], ['PNG', 'Bakery']]);
+    [['HTML', 'Bakery.html'], ['ZIP (every page and picture)', 'Bakery.zip'], ['PDF', 'Bakery'], ['PNG', 'Bakery']]);
 });
 
 test('exportItems: ZIP waits while a task runs, and an empty title names the files "design"', () => {
   const zip = disabled => exportItems({ isNewest: true, hasBridge: false, disabled, title: '' }).find(i => i.kind === 'zip');
-  assert.deepEqual(zip(true), { kind: 'zip', label: 'ZIP (page and pictures)', name: 'design.zip', why: WAIT_FOR_TASK });
+  assert.deepEqual(zip(true), { kind: 'zip', label: 'ZIP (every page and picture)', name: 'design.zip', why: WAIT_FOR_TASK });
   assert.equal(WAIT_FOR_TASK, 'Wait for the task to finish.');
   assert.equal(zip(false).why, undefined);
   assert.equal(exportItems({ title: '  ' })[0].name, 'design.html');
@@ -122,7 +124,7 @@ test('exportItems: a title that is a file name loses its .html or .htm, in any c
 });
 
 test('pending changes are kept per conversation, on the revision they were made on', () => {
-  const a = setText(EMPTY, slots, 'hero', 'Hi'), b = setTweak(EMPTY, slots, '--gap', 12);
+  const a = setText(EMPTY, 'a.html', 'hero', 'Hi', slots), b = setTweak(EMPTY, '--gap', 12, slots);
   let map = withPending({}, 'c1', 'att1', a);
   map = withPending(map, 'c2', 'att9', b);
   // switching away and back shows the same changes; another conversation has its own
@@ -147,7 +149,7 @@ test('pending changes are kept per conversation, on the revision they were made 
 });
 
 test('an empty update clears the changes made on its own revision, never those made since on a newer one', () => {
-  const newer = setText(EMPTY, slots, 'hero', 'Made on the new version');
+  const newer = setText(EMPTY, 'a.html', 'hero', 'Made on the new version', slots);
   const map = withPending({}, 'c1', 'att2', newer);
   // a save or restore answer that was sent from att1 lands after edits on att2: they stay
   assert.equal(withPending(map, 'c1', 'att1', EMPTY), map);
@@ -171,4 +173,49 @@ test('saveWhy: Save waits for a task, and is refused while the slots name a newe
   assert.equal(saveWhy({ disabled: false, slots: { version: 4 }, newest }), DESIGN_CHANGED);
   assert.equal(DESIGN_CHANGED, 'The design has changed. Reload and try again.');
   assert.equal(saveWhy({ disabled: false, slots: null, newest }), '');
+});
+
+const slotsBio = { version: 4, page: 'bio.html', texts: [{ id: 'bio-title', text: 'Bio' }], images: [], tweaks: [{ var: '--accent', label: 'Accent', type: 'color', value: '#2f6feb' }] };
+const slotsIndex = { version: 4, page: 'index.html', texts: [], images: [{ id: 'hero', name: 'h.png', alt: '' }], tweaks: [] };
+const pic = { name: 'a.png', dataUrl: 'data:image/png;base64,QUJD' };
+let p;
+test('changes are kept per page and counted across pages', () => {
+  p = setText(EMPTY, 'bio.html', 'bio-title', 'Hi', slotsBio);
+  p = setImage(p, 'index.html', 'hero', pic, slotsIndex);
+  p = setTweak(p, '--accent', '#c2410c');
+  assert.deepEqual(Object.keys(p.pages).sort(), ['bio.html', 'index.html']);
+  assert.equal(count(p), 3);
+  assert.deepEqual(onPage(p, 'bio.html').texts, { 'bio-title': 'Hi' });
+  assert.deepEqual(onPage(p, 'work.html'), { texts: {}, images: {} });
+});
+test("the frame gets only the shown page's changes, and every tweak", () => {
+  const msgs = frameMessages(p, 'bio.html', slotsBio);
+  assert.ok(msgs.some(m => m.zen === 'text' && m.id === 'bio-title'));
+  assert.equal(msgs.some(m => m.zen === 'image'), false);
+  assert.ok(msgs.some(m => m.zen === 'vars'));
+});
+test('switching page keeps every change; a newer version or Discard ends them all', () => {
+  const m = withPending({}, 'c1', 'a4', p);
+  assert.equal(count(pendingFor(m, 'c1', 'a4')), 3);
+  assert.deepEqual(pendingFor(dropStale(m, 'c1', 'a5'), 'c1', 'a5'), EMPTY);
+  assert.deepEqual(pendingFor(dropPending(m, 'c1'), 'c1', 'a4'), EMPTY);
+});
+test('a page gone from the newest version drops its changes', () => {
+  assert.deepEqual(Object.keys(dropMissing(p, ['index.html']).pages), ['index.html']);
+  assert.deepEqual(dropMissing(p, ['index.html']).tweaks, p.tweaks);
+});
+test('body sends every page, the shown one first, and the tweaks', () => {
+  const b = body(p, 4, 'index.html');
+  assert.equal(b.version, 4);
+  assert.deepEqual(Object.keys(b.pages), ['index.html', 'bio.html']);
+  assert.deepEqual(b.pages['bio.html'], { texts: { 'bio-title': 'Hi' }, images: {} });
+  assert.deepEqual(b.tweaks, { '--accent': '#c2410c' });
+  assert.equal('page' in b, false);
+});
+test('exportItems names the page on a site of several pages', () => {
+  const items = exportItems({ isNewest: true, hasBridge: true, disabled: false, title: 'Karina Mott', page: 'biography.html', pages: ['index.html', 'biography.html'] });
+  assert.deepEqual(items.map(i => i.label), ['HTML', 'ZIP (every page and picture)', 'PDF', 'PNG']);
+  assert.equal(items.find(i => i.kind === 'html').name, 'Karina Mott-biography.html');
+  assert.equal(items.find(i => i.kind === 'pdf').name, 'Karina Mott-biography');
+  assert.equal(items.find(i => i.kind === 'zip').name, 'Karina Mott.zip');
 });

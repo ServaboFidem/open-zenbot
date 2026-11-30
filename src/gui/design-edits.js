@@ -1,7 +1,8 @@
 // The design pane's unsaved changes ("pending"): text, pictures and tweaks the user has set directly. Pure
 // decisions only; the pane holds the state, the frame shows it, and nothing is saved until the user saves.
 
-export const EMPTY = { texts: {}, images: {}, tweaks: {} };
+// Changes are kept per page (`pages`: page name -> { texts, images }); tweaks belong to the whole site.
+export const EMPTY = { pages: {}, tweaks: {} };
 export const HOLD = 'Save or discard your changes first.';
 export const MAX_PICTURE_BYTES = 1500000;
 const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -19,17 +20,33 @@ export function slotFor(slots, pick) {
 
 const without = (map, key) => { const { [key]: _, ...rest } = map; return rest; };
 
-export function setText(pending, slots, id, text) {
+const NONE = { texts: {}, images: {} };
+export const onPage = (pending, page) => pending?.pages?.[page] ?? NONE;
+
+// A page left with neither texts nor pictures drops out of `pages`.
+function withPage(pending, page, next) {
+  const pages = { ...pending.pages };
+  if (Object.keys(next.texts).length || Object.keys(next.images).length) pages[page] = next; else delete pages[page];
+  return { ...pending, pages };
+}
+
+// `slots` is the page's slots answer: a value equal to the saved one drops the entry.
+export function setText(pending, page, id, text, slots) {
   const saved = (slots?.texts || []).find(t => t.id === id)?.text;
-  return { ...pending, texts: text === saved ? without(pending.texts, id) : { ...pending.texts, [id]: text } };
+  const cur = onPage(pending, page);
+  return withPage(pending, page, { ...cur, texts: text === saved ? without(cur.texts, id) : { ...cur.texts, [id]: text } });
 }
 
-export function setImage(pending, id, { name, dataUrl, alt }) {
-  return { ...pending, images: { ...pending.images, [id]: { name, dataUrl, alt: alt ?? null } } };
+export function setImage(pending, page, id, { name, dataUrl, alt }) {
+  const cur = onPage(pending, page);
+  return withPage(pending, page, { ...cur, images: { ...cur.images, [id]: { name, dataUrl, alt: alt ?? null } } });
 }
 
+// setTweak(pending, name, value, slots?). The older order (pending, slots, name, value) is still read.
 // A colour equal to the saved one in any case (the colour input answers lower-case) is no change.
-export function setTweak(pending, slots, name, value) {
+export function setTweak(pending, a, b, c, d) {
+  const [name, value, slots] = typeof a === 'string' ? [a, b, c] : [b, c, a];
+  void d;
   const knob = (slots?.tweaks || []).find(k => k.var === name);
   const colour = knob?.type === 'color' && typeof value === 'string' && typeof knob.value === 'string';
   const same = knob !== undefined && (colour ? value.toLowerCase() === knob.value.toLowerCase() : value === knob.value);
@@ -37,18 +54,27 @@ export function setTweak(pending, slots, name, value) {
 }
 
 export const count = pending =>
-  Object.keys(pending.texts).length + Object.keys(pending.images).length + Object.keys(pending.tweaks).length;
+  Object.values(pending.pages).reduce((n, p) => n + Object.keys(p.texts).length + Object.keys(p.images).length, 0)
+  + Object.keys(pending.tweaks).length;
+
+// A renamed or removed page is no longer in the newest version: its changes are dropped.
+export function dropMissing(pending, pages) {
+  const keep = {};
+  for (const [page, v] of Object.entries(pending.pages)) if (pages.includes(page)) keep[page] = v;
+  return { ...pending, pages: keep };
+}
 
 // `version` is the newest saved version; a save makes the next one.
 export const saveLabel = (pending, version) => `Save as Version ${version + 1}`;
 
 export const cssValue = (knob, value) => knob.type === 'range' ? `${value}${knob.unit || ''}` : String(value);
 
-// The bridge messages that show the whole pending state, after a reset to the saved design.
-export function frameMessages(pending, slots) {
+// The bridge messages that show the shown page's pending changes (and every tweak), after a reset to the saved design.
+export function frameMessages(pending, page, slots) {
   const out = [{ zen: 'reset' }];
-  for (const [elementId, text] of Object.entries(pending.texts)) out.push({ zen: 'text', elementId, text });
-  for (const [elementId, p] of Object.entries(pending.images)) out.push({ zen: 'image', elementId, src: p.dataUrl, alt: p.alt ?? '' });
+  const on = onPage(pending, page);
+  for (const [id, text] of Object.entries(on.texts)) out.push({ zen: 'text', id, elementId: id, text });
+  for (const [id, p] of Object.entries(on.images)) out.push({ zen: 'image', id, elementId: id, src: p.dataUrl, alt: p.alt ?? '' });
   const vars = {};
   for (const [name, value] of Object.entries(pending.tweaks)) {
     const knob = (slots?.tweaks || []).find(k => k.var === name);
@@ -58,12 +84,17 @@ export function frameMessages(pending, slots) {
   return out;
 }
 
-// The POST /changes body: a picture goes as bare base64, never as a data: URL.
-export function body(pending, version) {
-  const images = {};
-  for (const [id, p] of Object.entries(pending.images))
-    images[id] = { name: p.name, data: p.dataUrl.slice(p.dataUrl.indexOf(',') + 1), alt: p.alt ?? null };
-  return { version, texts: { ...pending.texts }, images, tweaks: { ...pending.tweaks } };
+// The POST /changes body: every page with changes (the shown one first), a picture as bare base64, never a data: URL.
+export function body(pending, version, shownPage) {
+  const names = Object.keys(pending.pages).sort((x, y) => (y === shownPage) - (x === shownPage));
+  const pages = {};
+  for (const page of names) {
+    const { texts, images } = pending.pages[page];
+    const out = {};
+    for (const [id, p] of Object.entries(images)) out[id] = { name: p.name, data: p.dataUrl.slice(p.dataUrl.indexOf(',') + 1), alt: p.alt ?? null };
+    if (Object.keys(texts).length || Object.keys(out).length) pages[page] = { texts: { ...texts }, images: out };
+  }
+  return { version, pages, tweaks: { ...pending.tweaks } };
 }
 
 export const canChange = ({ onNewest, ready, disabled, comparing }) => Boolean(onNewest && ready && !disabled && !comparing);
@@ -116,10 +147,11 @@ export function pictureProblem(file) {
   return '';
 }
 
-// Restore acts on the newest revision's file, so it is offered only on an older version of that same file (design and
-// file name: one design can hold two files), and not while comparing.
+// Restore puts the whole site back to an older version of the same design, outside Compare.
 export const restorable = (shown, newest, comparing) =>
-  !comparing && !!shown && !!newest && shown.attId !== newest.attId && shown.design === newest.design && shown.name === newest.name;
+  !comparing && !!shown && !!newest && shown.design === newest.design && shown.version < newest.version;
+export const RESTORE_CONFIRM = n => `Make Version ${n} the newest version? Every page goes back to how it was then.`;
+export const NOT_IN_VERSION = n => `This page is not in Version ${n}.`;
 
 // The slots answer names another version than the newest the pane holds: the harness made one the pane has not seen.
 export const slotsBehind = (slots, newest) => !!slots && !!newest && slots.version !== newest.version;
@@ -133,16 +165,18 @@ export function compareDefaults(revisions) {
   return [previous.attId, newest.attId];
 }
 
-// The Export menu on the version shown: HTML always; ZIP (the working file and its pictures) only on the newest
+// The Export menu on the version shown: HTML always (the page shown); ZIP (every page and its pictures) only on the newest
 // version, and not while a task runs (the harness answers 409 then); PDF and PNG only in the desktop app. `name` is the
 // suggested file name (for PDF and PNG the main process adds the extension to the title); a title that is a file name
 // loses its `.html` or `.htm` first, so no name ends in two extensions.
 export const WAIT_FOR_TASK = 'Wait for the task to finish.';
-export function exportItems({ isNewest, hasBridge, disabled, title }) {
+export function exportItems({ isNewest, hasBridge, disabled, title, page, pages }) {
   const base = String(title || '').trim().replace(/\.html?$/i, '').trim() || 'design';
+  const stem = String(page || '').replace(/\.html?$/i, '');
+  const named = (pages?.length || 0) > 1 && stem ? `${base}-${stem}` : base;
   return [
-    { kind: 'html', label: 'HTML', name: `${base}.html` },
-    ...(isNewest ? [{ kind: 'zip', label: 'ZIP (page and pictures)', name: `${base}.zip`, ...(disabled ? { why: WAIT_FOR_TASK } : {}) }] : []),
-    ...(hasBridge ? [{ kind: 'pdf', label: 'PDF', name: base }, { kind: 'png', label: 'PNG', name: base }] : []),
+    { kind: 'html', label: 'HTML', name: `${named}.html` },
+    ...(isNewest ? [{ kind: 'zip', label: 'ZIP (every page and picture)', name: `${base}.zip`, ...(disabled ? { why: WAIT_FOR_TASK } : {}) }] : []),
+    ...(hasBridge ? [{ kind: 'pdf', label: 'PDF', name: named }, { kind: 'png', label: 'PNG', name: named }] : []),
   ];
 }
