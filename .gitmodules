@@ -4,3 +4,4 @@
 [submodule "apps/zenbot-mobile"]
 	path = apps/zenbot-mobile
 	url = https://github.com/ServaboFidem/zenbot-mobile.git
+	branch = main

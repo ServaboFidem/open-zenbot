@@ -1,0 +1,12 @@
+# Keeps the phone app's submodule on the newest commit of its main branch: Dependabot opens a pull request
+# whenever ServaboFidem/zenbot-mobile's main moves past the commit pinned here.
+version: 2
+updates:
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: daily
+    allow:
+      - dependency-name: apps/zenbot-mobile
+    commit-message:
+      prefix: "Bump"
