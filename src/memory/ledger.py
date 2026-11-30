@@ -72,6 +72,8 @@ class Kind(StrEnum):
     speakers = "speakers"
     briefing = "briefing"
     telnyx = "telnyx"
+    phones = "phones"
+    tailscale = "tailscale"
 
 
 def _on_loop(loop: asyncio.AbstractEventLoop) -> bool:

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import types
 from urllib.parse import quote, quote_plus, urlencode
 import time
 from pathlib import Path
 
 import httpx
 from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 
 from src.harness import auth
@@ -21,6 +23,9 @@ from src.harness.auth import (
     AuthMiddleware,
     new_token,
 )
+from src.harness.phones import PhoneStore
+
+from .conftest import TEST_TOKEN
 
 TOKEN = "t" * 43
 NOW = 1_800_000_000
@@ -105,7 +110,7 @@ def _client(token: str = TOKEN) -> httpx.AsyncClient:
     async def ok(request):
         return PlainTextResponse("ok")
 
-    paths = ["/protected", "/uploads/x", "/health", "/calendar/google/callback", "/intake/facebook"]
+    paths = ["/protected", "/uploads/x", "/health", "/calendar/google/callback", "/intake/facebook", "/phones/pair"]
     app = Starlette(routes=[Route(p, ok, methods=["GET", "POST", "HEAD"]) for p in paths])
     wrapped = AuthMiddleware(app, lambda: ApiAuth(token))
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://t")
@@ -252,3 +257,231 @@ def test_ready_proof_is_the_shared_vector():
     assert auth.ready_proof("abc_DEF-123", 8765) == "foVfogfhId8L3xKKr-kDQA6ICy74GDPXfwc1ZP1smkk"
     assert "abc_DEF-123" not in auth.ready_proof("abc_DEF-123", 8765)
     assert auth.ready_proof("abc_DEF-123", 8766) != auth.ready_proof("abc_DEF-123", 8765)
+
+
+def test_new_token_never_starts_with_the_phone_prefix(monkeypatch):
+    # a run token that looked like a phone's credential would only ever be checked as one
+    drawn = iter(["ozp_" + "a" * 39, "ozp_" + "b" * 39, "c" * 43])
+    monkeypatch.setattr(auth, "secrets", types.SimpleNamespace(token_urlsafe=lambda n: next(drawn)))
+    assert new_token() == "c" * 43
+    from src.harness import phones
+
+    assert auth.PHONE_PREFIX == phones.PREFIX  # kept twice so auth.py imports nothing of the store
+
+
+def test_exempt_is_four_routes():
+    assert auth.EXEMPT == {
+        ("GET", "/health"),
+        ("GET", "/calendar/google/callback"),
+        ("POST", "/intake/facebook"),
+        ("POST", "/phones/pair"),
+    }
+
+
+def _paired(tmp_path: Path, *names: str) -> tuple[PhoneStore, list[tuple[str, str]]]:
+    store = PhoneStore(tmp_path / "vault")
+    phones = []
+    for name in names or ("Pixel",):
+        entry, cred = store.pair(name)
+        phones.append((entry["id"], cred))
+    return store, phones
+
+
+def _with_phones(store: PhoneStore, token: str = TOKEN) -> ApiAuth:
+    a = ApiAuth(token)
+    a.phones = store
+    return a
+
+
+def test_who_tells_run_from_phone(tmp_path):
+    store, [(pid, cred)] = _paired(tmp_path)
+    a = _with_phones(store, TEST_TOKEN)
+    assert a.who("Bearer " + TEST_TOKEN) == "run"
+    assert a.who("Bearer " + cred) == pid
+    assert a.who("Bearer ozp_nope") is None
+    assert a.who(None) is None
+    assert a.who("") is None
+    assert a.who(cred) is None  # no "Bearer "
+    assert a.bearer_ok("Bearer " + cred) is True
+    assert ApiAuth(TEST_TOKEN).who("Bearer " + cred) is None  # no phone store: no phone signs in
+    store.revoke(pid)
+    assert a.who("Bearer " + cred) is None
+    assert a.bearer_ok("Bearer " + cred) is False
+
+
+def test_a_phone_prefixed_run_token_still_signs_in_as_run(tmp_path):
+    # the run token is compared first whatever it starts with; only a bearer that is not it goes to the phone store
+    store, [(pid, cred)] = _paired(tmp_path)
+    odd = "ozp_" + "z" * 39
+    assert _with_phones(store, odd).who("Bearer " + odd) == "run"
+    assert ApiAuth(odd).who("Bearer " + odd) == "run"
+    assert _with_phones(store, odd).who("Bearer " + cred) == pid
+    assert _with_phones(store, odd).who("Bearer ozp_" + "y" * 39) is None
+
+
+async def test_a_paired_phone_passes(tmp_path):
+    store, [(pid, cred)] = _paired(tmp_path)
+    a = _with_phones(store)
+    app = Starlette(routes=[Route("/x", _ok, methods=["GET"])])
+    wrapped = AuthMiddleware(app, lambda: a)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://t") as c:
+        r = await c.get("/x", headers={"Authorization": "Bearer " + cred})
+        assert r.status_code == 200
+        assert store.revoke(pid)
+        r = await c.get("/x", headers={"Authorization": "Bearer " + cred})
+        assert r.status_code == 401
+        assert r.json() == {"detail": "Sign in required."}
+        assert (await c.get("/x", headers={"Authorization": "Bearer " + TOKEN})).status_code == 200
+
+
+async def test_phone_websocket_passes_and_revoked_does_not(tmp_path):
+    store, [(pid, cred)] = _paired(tmp_path)
+    seen, sent = [], []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    async def send(message):
+        sent.append(message)
+
+    mw = AuthMiddleware(app, lambda: _with_phones(store))
+    scope = {"type": "websocket", "path": "/ws", "headers": [(b"authorization", f"Bearer {cred}".encode())],
+             "query_string": b""}
+    await mw(scope, None, send)
+    assert seen == ["websocket"] and sent == []
+    store.revoke(pid)
+    await mw(scope, None, send)
+    assert seen == ["websocket"]
+    assert sent == [{"type": "websocket.close", "code": 1008}]
+
+
+async def test_a_revoke_closes_an_open_phone_websocket(tmp_path):
+    store, [(pid, cred)] = _paired(tmp_path)
+    got, sent = [], []
+    accepted = asyncio.Event()
+
+    async def app(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        accepted.set()
+        got.append(await receive())
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    mw = AuthMiddleware(app, lambda: _with_phones(store))
+    scope = {"type": "websocket", "path": "/ws", "headers": [(b"authorization", f"Bearer {cred}".encode())],
+             "query_string": b""}
+    task = asyncio.create_task(mw(scope, receive, send))
+    await asyncio.wait_for(accepted.wait(), 1)
+    store.revoke(pid)
+    await asyncio.wait_for(task, 1)
+    assert got == [{"type": "websocket.disconnect", "code": 1008}]
+    assert sent == [{"type": "websocket.accept"}, {"type": "websocket.close", "code": 1008}]
+
+
+def _stream_scope(header: str) -> dict:
+    return {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+        "method": "GET", "scheme": "http", "path": "/s", "raw_path": b"/s", "query_string": b"", "root_path": "",
+        "headers": [(b"host", b"t"), (b"authorization", header.encode("latin-1"))],
+        "client": ("127.0.0.1", 50000), "server": ("t", 80),
+    }
+
+
+async def _open_stream(a: ApiAuth, header: str):
+    """Drive a streaming response as a server would, with a client that stays connected until `leave` is set."""
+    ended: list[bool] = []
+
+    async def gen():
+        try:
+            while True:
+                yield b"tick\n"
+                await asyncio.sleep(0.02)
+        finally:
+            ended.append(True)
+
+    async def stream(request):
+        return StreamingResponse(gen(), media_type="text/plain")
+
+    app = Starlette(routes=[Route("/s", stream)])
+    mw = AuthMiddleware(app, lambda: a)
+    sent: list[dict] = []
+    two = asyncio.Event()
+    leave = asyncio.Event()
+    asked = 0
+
+    async def receive():
+        nonlocal asked
+        asked += 1
+        if asked == 1:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await leave.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+        if sum(1 for m in sent if m["type"] == "http.response.body" and m.get("body")) >= 2:
+            two.set()
+
+    task = asyncio.create_task(mw(_stream_scope(header), receive, send))
+    await asyncio.wait_for(two.wait(), 1)
+    return task, sent, ended, leave
+
+
+async def test_revoke_ends_an_open_stream(tmp_path):
+    store, [(pid, cred), (other, _)] = _paired(tmp_path, "Pixel", "Tablet")
+    a = _with_phones(store)
+
+    task, sent, ended, leave = await _open_stream(a, "Bearer " + cred)
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 200
+    assert store.revoke(pid)
+    await asyncio.wait_for(task, 1)
+    assert ended == [True]  # the generator's finally ran: Starlette cancelled the body
+    assert sent[-1] == {"type": "http.response.body", "body": b"", "more_body": False}
+    assert sum(1 for m in sent if m["type"] == "http.response.body" and not m.get("more_body", False)) == 1
+    assert pid not in store._watch
+
+    # the same stream under the run token is not ended by revoking a phone
+    task, sent, ended, leave = await _open_stream(a, "Bearer " + TOKEN)
+    assert store.revoke(other)
+    before = len(sent)
+    await asyncio.sleep(0.15)
+    assert not task.done() and ended == []
+    assert len(sent) > before
+    leave.set()
+    await asyncio.wait_for(task, 1)
+    assert ended == [True]
+
+
+async def test_a_revoke_before_the_response_starts_answers_sign_in_required(tmp_path):
+    store, [(pid, cred)] = _paired(tmp_path)
+    started = asyncio.Event()
+    go = asyncio.Event()
+
+    async def slow(request):
+        started.set()
+        await go.wait()
+        return PlainTextResponse("secret")
+
+    app = Starlette(routes=[Route("/slow", slow)])
+    mw = AuthMiddleware(app, lambda: _with_phones(store))
+    sent: list[dict] = []
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {**_stream_scope("Bearer " + cred), "path": "/slow", "raw_path": b"/slow"}
+    task = asyncio.create_task(mw(scope, receive, send))
+    await asyncio.wait_for(started.wait(), 1)
+    store.revoke(pid)
+    go.set()
+    await asyncio.wait_for(task, 1)
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 401
+    assert b"".join(m.get("body", b"") for m in sent[1:]) == auth.UNAUTHORIZED
+    assert all(b"secret" not in m.get("body", b"") for m in sent)

@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import Request
 from starlette.background import BackgroundTask
@@ -58,6 +57,13 @@ from src.memory.warmup import Warmup
 import os
 
 from src.harness import auth as api_auth  # the module, so a test can swap new_token
+from src.harness.phone_routes import phones_router
+from src.harness.hosts import HostCheck
+from src.harness.phones import Pairing, PhoneStore
+from src.tailscale.cli import TailscaleCli
+from src.tailscale.routes import tailscale_router
+from src.tailscale.service import TailscaleService
+from src.tailscale.state import State as TailscaleState
 
 import src.decider.adapters.decision_model  # noqa: F401 - registers the built-in scorer kind
 import src.decider.adapters.letter_model  # noqa: F401 - registers the local scorer kind
@@ -269,6 +275,11 @@ class Harness:
     part_turns: dict[str, PartTurn] = field(default_factory=dict)  # session id -> a helper's turn on a design: its worksheet and changes
     summary_context: SummaryContext | None = None  # the summary model's window; made once, kept across a rebind
     auth: api_auth.ApiAuth | None = field(default=None, repr=False)  # the API's token and URL signatures; made once, kept across a rebind
+    phones: PhoneStore | None = field(default=None, repr=False)  # the paired phones; made once, kept across a rebind
+    pairing: Pairing | None = field(default=None, repr=False)  # the one live pairing code; made once, kept across a rebind
+    tailscale: TailscaleService | None = field(default=None, repr=False)  # Tailscale's state and the serve switch; made once
+    # the phone address, None unless serve is on; defaults to the service's (tests may replace it)
+    tailscale_address: Callable[[], str | None] | None = field(default=None, repr=False)
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
@@ -278,6 +289,16 @@ class Harness:
             token = c.api_token or api_auth.new_token()
             exclusion.register_secret_value(token)  # before anything can log it
             self.auth = api_auth.ApiAuth(token)
+        if self.phones is None:
+            self.phones = PhoneStore(c.vault_root)
+        if self.pairing is None:
+            self.pairing = Pairing()
+        if self.tailscale is None:
+            # the default binary lookup only: tests make it find nothing (tests/conftest.py _tailscale_inert)
+            self.tailscale = TailscaleService(TailscaleCli(), c.port, self.ledger, on_change=self._tailscale_changed)
+        if self.tailscale_address is None:
+            self.tailscale_address = lambda: self.tailscale.state.address if self.tailscale.state.state == "on" else None
+        self.auth.phones = self.phones
         self.provider = self.provider or UnboundProvider()
         if self.provider_store is None:
             self.provider_store = ProviderStore(c.vault_root).load()
@@ -709,6 +730,18 @@ class Harness:
         entry = ctx.entry
         if entry is not None and entry.local() and conv_id and self.conversations is not None:
             self.conversations.mark_overrun(conv_id, session_id)
+
+    def phone_upkeep(self) -> None:
+        """The minute's upkeep: sign out phones unused for 90 days (one `expired` entry each), then write the file
+        when it is behind (a failed write before) or a last-seen time is due. Raises when the write fails."""
+        for pid in self.phones.expire():
+            self.ledger.append(Kind.phones, "", "", event="expired", id=pid)
+        self.phones.flush()
+
+    def _tailscale_changed(self, st: TailscaleState) -> None:
+        """A pairing code names the phone address: once serve is not on, the code is void."""
+        if st.state != "on" and self.pairing is not None:
+            self.pairing.void()
 
     def _compaction_overrun(self, bot_id: str, session_id: str, o: Any) -> None:
         session = self.sessions.get(session_id)
@@ -1958,7 +1991,8 @@ def create_app(h: Harness) -> FastAPI:
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
-                   briefing_router(h.briefing), upload_router(h), skilltuner_router(h)]
+                   briefing_router(h.briefing), upload_router(h), skilltuner_router(h), phones_router(h),
+                   tailscale_router(h.tailscale)]
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -2020,11 +2054,32 @@ def create_app(h: Harness) -> FastAPI:
                 await asyncio.sleep(3600)
 
         sweeping = asyncio.create_task(sweep_uploads())
+
+        async def keep_phones() -> None:
+            while True:  # phones unused for 90 days are signed out; last-seen times reach the file
+                try:
+                    h.phone_upkeep()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logging.getLogger(__name__).warning("phones upkeep failed: %s", type(e).__name__)
+                await asyncio.sleep(60)
+
+        if h.phones.read_only:  # the damaged file was kept as phones.json.bad-<time>; no path or contents here
+            h.ledger.append(Kind.phones, "", "", event="read_only")
+        keeping_phones = asyncio.create_task(keep_phones())
+        tailscaling = asyncio.create_task(h.tailscale.run(stop))  # Tailscale's state now and every 60 s
         try:
             yield
         finally:
             sweeping.cancel()
-            await asyncio.gather(sweeping, return_exceptions=True)
+            keeping_phones.cancel()
+            tailscaling.cancel()
+            await asyncio.gather(sweeping, keeping_phones, tailscaling, return_exceptions=True)
+            try:
+                h.phones.flush(force=True)
+            except Exception as e:
+                logging.getLogger(__name__).warning("phones flush failed: %s", type(e).__name__)
             morning_mail.cancel()
             texting.cancel()
             briefing.cancel()
@@ -2071,7 +2126,8 @@ def create_app(h: Harness) -> FastAPI:
     app.add_middleware(api_auth.AuthMiddleware, auth=lambda: h.auth)
     app.add_middleware(CORSMiddleware, allow_origins=list(h.config.gui_origins), allow_methods=["*"], allow_headers=["*"])
     # a page that rebinds DNS to 127.0.0.1 is same-origin to the browser, so CORS never applies; the Host header still names the attacker
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[h.config.host, "127.0.0.1", "localhost"])
+    # the tailnet names come from the service, read on every request; a name seen under Funnel is never served
+    app.add_middleware(HostCheck, allowed=lambda: {h.config.host, "127.0.0.1", "localhost", *h.tailscale.allowed_names()})
 
     # settings: the GUI binds provider and key over localhost; the key lives in this process only
 

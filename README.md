@@ -266,8 +266,8 @@ when you press Refresh.
 Good to know:
 
 - **Not tried against AgentMail itself yet.** The tests use a stand-in; the first key you save is the first real check.
-- **Bots and the mail.** No bot has a mail tool. But like the calendar, the harness's local API has no login, so a bot
-  allowed to run shell commands or drive the browser could read the mail through it. See `AGENTS.md`, `### AgentMail`.
+- **Bots and the mail.** No bot has a mail tool, and the harness's local API needs the run's token or a paired phone's
+  credential, which a bot's shell commands and browser are not given. See `AGENTS.md`, `### AgentMail`.
 
 ## Text reminders
 
@@ -315,9 +315,10 @@ Good to know:
   tools, regrouping speakers and the morning routine have only run in tests. On Windows the firewall may ask whether
   the harness may use the network the first time it looks.
 - **Bots in a room never get the Sonos tools.** Talk to ZenBot one to one, or set up a routine for it.
-- **No login on the speakers.** Anything on your home network can control Sonos speakers, and the harness's local
-  API has no login either, so a bot allowed to run shell commands or drive the browser could play music or change the
-  volume. See `AGENTS.md`, `### Sonos`.
+- **No login on the speakers.** Anything on your home network can control Sonos speakers, a bot allowed to run shell
+  commands or drive the browser included: it could play music or change the volume on the speakers directly. The
+  harness's local API needs the run's token or a paired phone's credential, which a bot's shell commands and browser
+  are not given. See `AGENTS.md`, `### Sonos`.
 
 ## Spoken morning briefing
 
@@ -416,7 +417,7 @@ On first launch, with nothing in memory yet, the Overview offers to introduce yo
 
 ### HTTP API
 
-The app is a client of the harness's HTTP API. Every call needs the run's sign-in token, so you can call it directly only when running from source:
+The app is a client of the harness's HTTP API. Every call needs a credential: the run's sign-in token, which you can see only when running from source, or a paired phone's sign-in (see [From your phone](#from-your-phone)), which also works against the installed app. With the run's token:
 
 ```sh
 curl -s localhost:8765/bots -H "Authorization: Bearer $TOKEN"
@@ -427,10 +428,37 @@ curl -s 'localhost:8765/approvals?state=pending' -H "Authorization: Bearer $TOKE
 curl -s 'localhost:8765/ledger?n=20' -H "Authorization: Bearer $TOKEN"
 ```
 
-`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except three: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, and the Facebook helper's. The installed app's harness takes no curl, for the owner either: its token is never printed.
+`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except four: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, the Facebook helper's, and pairing a phone (see [From your phone](#from-your-phone)). The installed app's harness takes curl only with a paired phone's sign-in: its own token is never printed.
 
 The ledger is JSONL in a directory next to the vault (default
 `~/.zen-agents/vault-ledger/`). Set `ZEN_VAULT` to move it.
+
+## From your phone
+
+New, and not yet tried with a real Tailscale or a real phone. If you use [Tailscale](https://tailscale.com), ZenBot can
+be reached from your phone over your own tailnet at `https://<computer>.<tailnet>.ts.net/`. It is not reachable from
+your home network or the internet: ZenBot still listens on this computer only, and Tailscale forwards to it. There is
+no phone app yet, so for now this is for checking by hand with `curl`.
+
+1. In the Tailscale admin console, on the DNS page, turn on **MagicDNS** and **HTTPS certificates** for your tailnet.
+2. With Tailscale running and signed in on this computer, open Settings > **Phone** and turn on **Reach ZenBot from
+   your phone**. On Linux, if Tailscale refuses, the page shows the one command to run first
+   (`sudo tailscale set --operator=$USER`).
+3. Press **Make a pairing code**. The page shows a QR code (for the phone app, later) and a `curl` line. The line
+   has no Copy button, so the code reaches the clipboard only if you select and copy it yourself. The code works
+   once, for 10 minutes. Run the line on a device on your tailnet (in a POSIX shell: its single-quoted JSON does not
+   work in Windows PowerShell 5.1): it answers once with that phone's sign-in, which goes in an
+   `Authorization: Bearer ...` header on every later call. Opening
+   `https://<computer>.<tailnet>.ts.net/health` in the phone's browser should answer `{"ok": true}`.
+
+The paired phones are listed under the code, each with **Revoke**, and **Sign out all phones** signs every one out at
+once. A phone that is not used for 90 days is signed out on its own and must pair again. A paired phone can do what the
+desktop app can, Settings included, so revoke a lost one at once. ZenBot answers at that address only while **Reach
+ZenBot from your phone** is on. If Tailscale Funnel is ever turned on for this computer, ZenBot stops answering there
+until Funnel is off and the switch is on again. ZenBot reads Tailscale's state once a minute, so a Funnel turned on
+after the last read can go unseen for up to 60 seconds (longer while those reads fail); until then the four routes
+that need no sign-in still answer at the address, and everything else still needs a credential. See `AGENTS.md`,
+`### Reaching ZenBot from a phone`.
 
 ## Test
 

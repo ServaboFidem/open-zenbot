@@ -11,6 +11,7 @@ import { FACEBOOK_LOGIN_LOSS } from './discovery-settings.js';
 import { MAIL_LINE } from './mail.js';
 import { HELP_LINE as SONOS_LINE } from './sonos.js';
 import { TELNYX_LINE } from './telnyx.js';
+import { SECTION_NOTE } from './phone.js';
 import { NETWORK_LINE as SPEAKERS_LINE } from './wifi-speakers.js';
 
 // The Learn from your files section of Settings > Memory (drawn in app.jsx), kept here so the search finds it.
@@ -30,6 +31,7 @@ export const PANELS = [
   { id: 'notifications', name: 'Notifications', description: 'What ZenBot sends you and when: the spoken morning briefing on your speakers, the morning digest email and text reminders.' },
   { id: 'apps', name: 'Connected apps', description: 'Outside services ZenBot works through: AgentMail, its own email address, and Telnyx, the number it texts you from.' },
   { id: 'speakers', name: 'Speakers', description: 'Sonos speakers, and the AirPlay, Chromecast and DLNA speakers on your network with the default speaker ZenBot will use.' },
+  { id: 'phone', name: 'Phone', description: 'Reach ZenBot from your phone over Tailscale: pair a phone, see the paired phones and sign them out.' },
   { id: 'about', name: 'About', description: 'The harness and its status, the version, what this app does, and its license.' },
 ];
 
@@ -154,6 +156,7 @@ export const SECTIONS = [
   onNotifications('texts', 'Text reminders', ['text reminders', 'text messages', 'SMS', 'reminders', 'phone number', 'before each event', 'evening rundown', 'Send a test text']),
   section('apps', 'AgentMail', ['AgentMail', 'email', 'inbox', 'address', 'API key', 'newsletter', MAIL_LINE]),
   section('apps', 'Telnyx', ['Telnyx', 'API key', 'sending number', 'messaging profile', '10DLC', TELNYX_LINE]),
+  section('phone', 'Reach ZenBot from your phone', [SECTION_NOTE, 'Tailscale', 'Pair a phone', 'QR code', 'Revoke', 'Sign out all phones']),
   section('speakers', 'Sonos', ['Sonos', 'speakers', 'play music', 'Favorites', 'playlists', 'volume', 'volume limit', 'Highest volume ZenBot may set', 'Look again', SONOS_LINE]),
   section('speakers', 'Wi-Fi speakers', ['AirPlay', 'Chromecast', 'DLNA', 'speakers', 'default speaker', 'No default', 'Look again', SPEAKERS_LINE]),
   section('about', 'Harness', ['Harness address and status: online or offline', 'Scorer', 'Memory']),

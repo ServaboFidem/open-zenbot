@@ -26,6 +26,7 @@ import { ProgramsPage } from './AgentSettings';
 import { CalendarSettings } from './CalendarSettings';
 import { MailSettings } from './MailSettings';
 import { TelnyxSettings } from './TelnyxSettings';
+import { PhoneSettings } from './PhoneSettings';
 import { TextReminders } from './TextReminders';
 import { NotificationsPage } from './NotificationsPage';
 import { SonosSettings } from './SonosSettings';
@@ -1134,6 +1135,7 @@ function App() {
               briefing={<BriefingsSection api={api} online={online} notify={setNotice} openSettings={(panel, title) => openSettings(panel, title ? anchorId(panel, title) : '')}/>}
               digest={<MorningSettings api={api} online={online} notify={setNotice}/>}
               texts={<TextReminders api={api} online={online} notify={setNotice} openSettings={openSettings}/>}/>}
+            {settingsTab === 'phone' && <PhoneSettings api={api} online={online} notify={setNotice}/>}
             {settingsTab === 'apps' && <><MailSettings api={api} online={online} notify={setNotice} onChange={refreshMail}/><TelnyxSettings api={api} online={online} notify={setNotice} openSettings={openSettings}/></>}
             {settingsTab === 'speakers' && <><SonosSettings api={api} online={online} notify={setNotice} onChange={refreshSonos}/><WifiSpeakers api={api} online={online} notify={setNotice}/></>}
             {settingsTab === 'about' && <><div className="resource-row od-row"><div className="od-field od-fill"><h3 id={anchorId('about', 'Harness')}>Harness</h3><p>{api.baseUrl} · {statusLabel}{harness.settings ? ` · scorer ${harness.settings.scorer || 'none'} · memory ${harness.settings.memory || '?'}` : ''}</p></div><Badge appearance="outline" color={online ? 'success' : 'danger'}>{online ? 'Online' : 'Offline'}</Badge></div><VersionSection/><div className="resource-row"><h3 id={anchorId('about', 'What this app does')}>What this app does</h3><p>Bots, skills, approvals, rooms, memory, and the ledger come from the zen-agents harness on localhost. Bot colours stay in this browser or Electron profile. Routines are scheduled by the harness.</p></div><div className="resource-row"><h3 id={anchorId('about', 'Open source')}>Open source</h3><p>Authored source is MIT licensed. See README.md for setup, source locations, and dependency licenses.</p></div></>}</div></>}

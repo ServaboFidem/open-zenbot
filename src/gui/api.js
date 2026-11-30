@@ -5,6 +5,7 @@ import { createMusicApi } from './music-api.js';
 import { createCalendarApi } from './calendar-api.js';
 import { createDiscoverApi } from './discover-api.js';
 import { createMailApi } from './mail-api.js';
+import { createPhoneApi } from './phone-api.js';
 import { createTelnyxApi } from './telnyx-api.js';
 import { createSonosApi } from './sonos-api.js';
 import { createBriefingsApi } from './briefings-api.js';
@@ -171,6 +172,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     discover: createDiscoverApi(call),
     mail: createMailApi(call),
     telnyx: createTelnyxApi(call),
+    phones: createPhoneApi(call),
     sonos: createSonosApi(call),
     briefings: createBriefingsApi(call),
     speakers: createSpeakersApi(call),

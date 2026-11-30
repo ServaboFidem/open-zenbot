@@ -152,12 +152,16 @@ async def test_a_rebind_keeps_the_token_and_the_signatures(vault: Path, tmp_path
     cfg = HarnessConfig(vault_root=vault, skills_dir=example_skill_dir.parent, shell_cwd=tmp_path / "work")
     cfg.validate()
     h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
-    before = h.auth
+    before, phones = h.auth, h.phones
+    assert phones is not None and before.phones is phones
+    _, cred = phones.pair("Pixel")
     signed = before.sign("/uploads/x", {}, time.time())
     h.rebind(ScriptedProvider(), None)
     assert h.auth is before
+    assert h.phones is phones and h.auth.phones is phones  # a paired phone stays signed in across a rebind
     app = create_app(h)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
         assert (await c.get("/bots", headers={"Authorization": "Bearer run-token-0-" + "y" * 32})).status_code == 200
+        assert (await c.get("/bots", headers={"Authorization": "Bearer " + cred})).status_code == 200
         r = await c.get("/uploads/x", params=signed, extensions=BARE)
         assert r.status_code != 401
