@@ -213,17 +213,17 @@ def test_the_designer_bot_file_is_a_studio_bot():
     assert "When `design_add_image` is not among your tools (in a room), save the picture into the design's `images/` folder" in p.instructions
 
 
-def test_the_designers_tweaks_example_parses():
-    """The block the Designer is shown is one the harness reads: at least 3 knobs, the most it keeps at most."""
+def test_the_designers_tweaks_example_parses_as_a_style_sheet_and_a_manifest():
     p = parse(Path("bot-prompts/designer.md").read_text(encoding="utf-8"), "designer")
-    assert "data-zen-tweaks" in p.instructions
-    blocks = [b for b in re.findall(r"```html\n(.*?)```", p.instructions, re.S) if "data-zen-tweaks" in b]
-    assert len(blocks) == 1
-    found = design_tweaks.knobs(blocks[0])
-    assert 3 <= len(found) <= design_tweaks.MAX_KNOBS
-    assert {k.type for k in found} == {"color", "range"}
+    (css,) = re.findall(r"```css\n(.*?)```", p.instructions, re.S)
+    (manifest,) = re.findall(r"```json\n(.*?)```", p.instructions, re.S)
+    found = design_tweaks.knobs_of(css, manifest)
+    assert 3 <= len(found) <= design_tweaks.MAX_KNOBS and {k.type for k in found} == {"color", "range"}
+    for must in ("styles.css", "tweaks.json", '<link rel="stylesheet" href="styles.css">', "index.html", "about.html"):
+        assert must in p.instructions
+    assert "single HTML file" not in p.instructions and "one self-contained HTML file" not in p.instructions
     skill = Path("skills/design-studio/SKILL.md").read_text(encoding="utf-8")
-    assert "data-zen-tweaks" in skill
+    assert "styles.css" in skill and "single HTML file" not in skill
 
 
 def test_the_copywriter_bot_file_works_from_the_conversation_alone():
