@@ -315,9 +315,10 @@ Good to know:
   tools, regrouping speakers and the morning routine have only run in tests. On Windows the firewall may ask whether
   the harness may use the network the first time it looks.
 - **Bots in a room never get the Sonos tools.** Talk to ZenBot one to one, or set up a routine for it.
-- **No login on the speakers.** Anything on your home network can control Sonos speakers, and the harness's local
-  API has no login either, so a bot allowed to run shell commands or drive the browser could play music or change the
-  volume. See `AGENTS.md`, `### Sonos`.
+- **No login on the speakers.** Anything on your home network can control Sonos speakers, a bot allowed to run shell
+  commands or drive the browser included: it could play music or change the volume on the speakers directly. The
+  harness's local API needs the run's token or a paired phone's credential, which a bot's shell commands and browser
+  are not given. See `AGENTS.md`, `### Sonos`.
 
 ## Spoken morning briefing
 
@@ -443,15 +444,18 @@ no phone app yet, so for now this is for checking by hand with `curl`.
 2. With Tailscale running and signed in on this computer, open Settings > **Phone** and turn on **Reach ZenBot from
    your phone**. On Linux, if Tailscale refuses, the page shows the one command to run first
    (`sudo tailscale set --operator=$USER`).
-3. Press **Make a pairing code**. The page shows a QR code (for the phone app, later) and a `curl` line to copy. The
-   code works once, for 10 minutes. Run the line on a device on your tailnet: it answers once with that phone's
-   sign-in, which goes in an `Authorization: Bearer ...` header on every later call. Opening
+3. Press **Make a pairing code**. The page shows a QR code (for the phone app, later) and a `curl` line. The line
+   has no Copy button, so the code reaches the clipboard only if you select and copy it yourself. The code works
+   once, for 10 minutes. Run the line on a device on your tailnet (in a POSIX shell: its single-quoted JSON does not
+   work in Windows PowerShell 5.1): it answers once with that phone's sign-in, which goes in an
+   `Authorization: Bearer ...` header on every later call. Opening
    `https://<computer>.<tailnet>.ts.net/health` in the phone's browser should answer `{"ok": true}`.
 
 The paired phones are listed under the code, each with **Revoke**, and **Sign out all phones** signs every one out at
 once. A phone that is not used for 90 days is signed out on its own and must pair again. A paired phone can do what the
-desktop app can, Settings included, so revoke a lost one at once. If Tailscale Funnel is ever turned on for this
-computer, ZenBot stops answering at that address until Funnel is off again. See `AGENTS.md`,
+desktop app can, Settings included, so revoke a lost one at once. ZenBot answers at that address only while **Reach
+ZenBot from your phone** is on. If Tailscale Funnel is ever turned on for this computer, ZenBot stops answering there
+until Funnel is off and the switch is on again. See `AGENTS.md`,
 `### Reaching ZenBot from a phone`.
 
 ## Test

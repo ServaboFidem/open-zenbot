@@ -449,9 +449,12 @@ only in tests, against a fake CLI (see Unverified).
   and `Harness.tailscale` are made once in `__post_init__` and kept across a rebind, and `Harness.auth.phones` is the
   same store, so a paired phone stays signed in across a provider or model save.
 - **Tailscale on this computer** (`src/tailscale/cli.py` `TailscaleCli`, the only code that runs the program). The
-  program is found at each call (`find_binary`): on PATH, else the first of the usual install places that holds it
-  (`tool_paths.TAILSCALE.candidates()`: `%ProgramW6432%` and `%ProgramFiles%` `\Tailscale\tailscale.exe` on Windows;
+  program is found at each call (`find_binary`): in an absolute folder on PATH (`_on_path`; never the working folder,
+  and not `shutil.which`, which on Windows looks in the working folder first even when given a path, unless
+  `NoDefaultCurrentDirectoryInExePath` is set), else the first of the usual install places that holds it
+  (`cli.candidates()`: `%ProgramW6432%` and `%ProgramFiles%` `\Tailscale\tailscale.exe` on Windows;
   `/usr/bin/tailscale`, `/usr/sbin/tailscale`, `/usr/local/bin/tailscale`, `/opt/homebrew/bin/tailscale` elsewhere).
+  It is not a Programs setting: `tool_paths.PROGRAMS` has no `tailscale`, so Settings > Programs offers no path.
   Each call runs from an argument array, no shell, stdin closed, output read as UTF-8 with bad bytes replaced, with a
   10 s timeout (`TIMEOUT_S`; `CREATE_NO_WINDOW` on Windows). Four commands, nothing else: `tailscale status --json`,
   `tailscale serve status --json`, `tailscale serve --bg --https=443 http://127.0.0.1:<port>` (on) and
@@ -467,13 +470,17 @@ only in tests, against a fake CLI (see Unverified).
     check by hand).
   - `unknown`: "Tailscale answered in a way ZenBot does not understand." Any other CLI error, an answer not in the
     expected shape, or a `Self.DNSName` that (trailing dot removed, lower-cased) is not a name ending `.ts.net` made of
-    `a-z 0-9 -` labels. A newer CLI that changes the shapes lands here, never on `on`.
+    `a-z 0-9 -` labels, or a `Web`, `TCP`, `AllowFunnel` or `Foreground` in `serve status` that is present (not null)
+    but not a map, or a `Foreground` session that is not a map or holds such a part. `Services` is not read. A newer
+    CLI that changes the shapes lands here, never on `on`.
   - `stopped`: "Tailscale is not running or not signed in. Open Tailscale and sign in." (`BackendState` not
     `Running`).
   - `no_https`: "Turn on MagicDNS and HTTPS certificates for your tailnet." (`CurrentTailnet.MagicDNSEnabled` false
     or `CertDomains` empty or null). Fix: `https://login.tailscale.com/admin/dns`.
   - `funnel`: "ZenBot is open to the internet through Tailscale Funnel. Turn Funnel off for this computer." Any
-    `AllowFunnel` entry `true` for this machine's name, on any port, whatever serves that port. Fix: the command
+    `AllowFunnel` value that is truthy (not only `true`) for a `<this machine's name>:<port>` key, on any port,
+    whatever serves that port, at the top level or in any session of the `Foreground` map (each a serve config of its
+    own, as `tailscale serve` or `funnel` without `--bg` makes). Fix: the command
     `tailscale funnel --https=<port> off` for the lowest such port. The harness never runs `funnel`, on or off.
   - `on`: "ZenBot can be reached from your tailnet." Port 443 of this machine's name is ZenBot's handler (`ours`:
     `Web["<name>:443"].Handlers` is exactly `{"/": {"Proxy": "http://127.0.0.1:<this harness's port>"}}`). Its
@@ -492,20 +499,23 @@ only in tests, against a fake CLI (see Unverified).
   setup itself across restarts; while ZenBot is not running the address answers Tailscale's own error.
 - **The host check** (`src/harness/hosts.py` `HostCheck`, pure ASGI, added last so it is outermost, in place of
   Starlette's `TrustedHostMiddleware`). It is the wall against DNS rebinding: the allowed names are `ZEN_HOST`,
-  `127.0.0.1`, `localhost` and every tailnet name a read gave, read on every request. The `Host` header is
+  `127.0.0.1`, `localhost` and, only while the last good read's state is `on`, this machine's tailnet name
+  (`TailscaleService.allowed_names`), read on every request. The `Host` header is
   lower-cased and compared exactly, with a trailing `:<digits>` removed; a name ending `.ts.net` counts only bare or
   with `:443`, any other port on it is refused. No wildcard: `*.ts.net` is not allowed. A refused http request gets
   400 `Invalid host header`, a websocket is closed with 1008 before accept, `lifespan` passes, and any other scope
-  type is not served. A tailnet name stays allowed until the harness stops, except that a read in state `funnel` drops
-  it at once and it comes back only when a later read names it under another state (a failed read names nothing, so
-  it stays out); while it is out every request through the address gets the 400, the tailnet's too. CORS does not
+  type is not served. A read in `on` admits the name it gives (and only that one); any good read in another state
+  (`off`, `taken`, `no_https`, `stopped`, `funnel`) takes it out at once; a failed read (`missing`, `not_allowed`,
+  `unknown`: a timeout, a failed or refused call, an answer not understood) keeps the last decision. While it is out
+  every request through the address gets the 400, the tailnet's too. CORS does not
   change: `curl` and a native app send no `Origin`.
 - **Phone credentials.** `ozp_` (`phones.PREFIX`, `auth.PHONE_PREFIX`) plus 32 random bytes as URL-safe base64, made at
   pairing, registered with the exclusion filter, and shown once, in the pairing answer. `ApiAuth.who` reads the
-  bearer: a value starting `ozp_` goes only to the phone store (`PhoneStore.match`: the SHA-256 compared with every
-  stored hash in constant time), anything else only to the run token's compare. So a request passes the check with the
-  run token or a paired phone's credential, and a websocket likewise. `auth.new_token()` draws again any run token
-  that starts `ozp_`. A phone that is revoked, expired, or unknown, or any phone while the store is read-only, is 401
+  bearer: it is compared with the run token first, in constant time, whatever it starts with; only when that fails
+  and it starts `ozp_` does it go to the phone store (`PhoneStore.match`: the SHA-256 compared with every stored hash
+  in constant time). So a request passes the check with the run token or a paired phone's credential, and a websocket
+  likewise, and a run token handed over on stdin that happens to start `ozp_` still signs in as the run.
+  `auth.new_token()` still draws again any run token it makes that starts `ozp_`. A phone that is revoked, expired, or unknown, or any phone while the store is read-only, is 401
   `Sign in required.`, from its very next request. A request through serve arrives from `127.0.0.1` like a local one,
   so the harness tells a phone only by its credential; Tailscale's identity headers are not read (anything on this
   computer could send them). A phone sends the bearer and needs no signed URL: every signed route accepts the bearer.
@@ -513,14 +523,20 @@ only in tests, against a fake CLI (see Unverified).
   phone at pairing, has control and format characters (U+2028 and U+2029 too) removed and is trimmed; it must then
   be 1 to 60 characters (422 "A phone's name must be 1 to 60 characters."), and is shown as plain text.
 - **Last seen and expiry.** Each accepted phone request sets that phone's last-seen time in memory. A minute's upkeep in
-  the `lifespan` (`keep_phones`, every 60 s) writes it when it was never written or is at least 10 minutes
-  (`SEEN_WRITE_S`) newer than what the file holds, and shutdown writes it whatever its age. A phone whose last-seen
+  the `lifespan` (`keep_phones`, every 60 s, running `Harness.phone_upkeep`: the expiry, then `PhoneStore.flush`)
+  writes the file whenever an earlier write failed (the store is dirty), else when a last-seen time was never written
+  or is at least 10 minutes (`SEEN_WRITE_S`) newer than what the file holds; shutdown writes it whatever its age. A
+  flush that fails leaves the store dirty and is tried again the next minute. A phone whose last-seen
   time (or pairing time, if never seen) is more than 90 days old (`UNUSED_DAYS`) is refused by the check, and the
   upkeep removes it with a ledger `expired` entry; it must pair again. Any accepted request starts the 90 days again.
   `GET /phones` gives each phone's `expires_at`.
 - **Revoke.** `DELETE /phones/{id}` and `POST /phones/revoke-all` (which also voids a live code) take effect on the
   very next request. A phone may revoke itself or another; a phone that revokes itself gets 401 `Sign in required.`
-  on that request (the revoke happened). For a request a phone's credential let in, `AuthMiddleware` serves the app
+  on that request (the revoke happened). A revoke whose file write fails still holds in memory (the phone is signed
+  out at once, and the ledger records `revoked`); the store is left dirty, so the next upkeep writes the file, and
+  the route answers 500 "The phone is signed out, but the list of phones could not be saved. ZenBot will keep trying
+  to save it." (`REVOKE_UNSAVED`, `no-store`), the same for revoke-all. An expiry whose write fails just leaves the
+  store dirty. For a request a phone's credential let in, `AuthMiddleware` serves the app
   through `_UntilRevoked`, which watches that phone (`PhoneStore.watch`): once it is revoked or expired, receive
   answers a disconnect and send drops what the app sends; a response under way is ended with one empty last body, one
   not yet started is answered with the 401, and a websocket is closed with 1008. Under ASGI spec 2.3, which uvicorn
@@ -530,14 +546,18 @@ only in tests, against a fake CLI (see Unverified).
 - **Damaged file.** A `phones.json` that cannot be read whole (bad JSON, a malformed entry) is copied to
   `phones.json.bad-<unix seconds>` and the store goes read-only: no phone signs in, nothing is written over the file,
   and `GET /phones` carries `error`, "The list of paired phones could not be read. No phone can sign in until it is
-  fixed." (`DAMAGED`). Making a code and pairing are 409 with that sentence; a revoke there is 404.
+  fixed." (`DAMAGED`). Making a code and pairing are 409 with that sentence; a revoke there is 404. At start the
+  harness writes one ledger entry, kind `phones` event `read_only`, with no path and no contents.
 - **Pairing** (`Pairing`, `src/harness/phone_routes.py`). One live code at a time: `secrets.token_urlsafe(32)`, in
   memory only, registered with the exclusion filter, valid 10 minutes (`CODE_TTL_S`, 600 s), single use; a new code
   voids the old. A wrong code counts against the live code, and after 5 wrong tries (`MAX_WRONG`) it is void and
-  `GET /phones` says `voided: true`. `POST /phones/pair` checks the code and pairs with no `await` between, so one code
-  pairs once. Every refusal (no live code, a wrong or spent or expired code, serve not on) is 401 "That pairing code is
-  not valid. Make a new one in Settings." (`BAD_CODE`): never `Sign in required.`, so it never signs a page out, and
-  it says nothing more of why. The route reads only its own body.
+  `GET /phones` says `voided: true`. `POST /phones/pair` checks, in order: serve is on, then the name, the list's room
+  and that the store is not read-only (`PhoneStore.ready_to_pair`), so those refusals (422, 409) leave the code live
+  and count no try, then the code (`Pairing.try_code`), then pairs, with no `await` anywhere between, so one code
+  pairs once and the checks still hold when it is taken. Only a failed write after the code matched spends it. Every
+  code refusal (no live code, a wrong or spent or expired code, serve not on) is 401 "That pairing code is not valid.
+  Make a new one in Settings." (`BAD_CODE`): never `Sign in required.`, so it never signs a page out, and it says
+  nothing more of why. The route reads only its own body.
 - **Routes.**
   - `/phones` (`phones_router`; every answer `Cache-Control: no-store`; none carries a hash, and only the pairing
     answer a credential): `GET ""` answers `phones` (each `id`, `name`, `paired_at`, `last_seen_at`, `expires_at`, and
@@ -546,8 +566,9 @@ only in tests, against a fake CLI (see Unverified).
     "Turn on Reach ZenBot from your phone first." unless the state is `on`, 409 `DAMAGED` while read-only.
     `DELETE /pairing` voids the code (204). `POST /pair` `{code, name}` (each 1 to 200 characters, else 422; the
     fourth exempt route) answers `{id, name, credential}` once, 422 for the name, 409 for the eleventh phone or a
-    read-only store, 500 "The phone could not be saved." when the file cannot be written (the phone is not added).
-    `POST /revoke-all` (`NothingIn`) answers `{revoked: n}`. `DELETE /{id}` answers 204, 404 "No such phone.".
+    read-only store (each before the code is tried), 500 "The phone could not be saved." when the file cannot be
+    written (the phone is not added). `POST /revoke-all` (`NothingIn`) answers `{revoked: n}`. `DELETE /{id}` answers
+    204, 404 "No such phone.". Either revoke answers 500 `REVOKE_UNSAVED` when the write failed (the revoke holds).
   - `/tailscale` (`tailscale_router`): `GET /status` answers `{state, address, sentence, fix, name}` (`address`
     only when `on`; `name` the machine's tailnet name or empty; never a path or the program's output) from the last
     read, or a fresh one with `?fresh=1`. `PUT /serve` `{on}` (a strict boolean, else 422) answers the state after the
@@ -558,24 +579,26 @@ only in tests, against a fake CLI (see Unverified).
   `api.phones`; the `phone` panel and the `Reach ZenBot from your phone` section in `settings-index.js`, its tile
   icon in `SettingsHome.jsx`). The state's sentence and its fix (a link when it is an `https://` address, else the
   command with Copy); the switch "Reach ZenBot from your phone", offered in `off`, `on` and `funnel` (`canSwitch`;
-  the harness refuses what it cannot do, with a sentence); the address when on; "Any device signed in to your tailnet
+  the harness refuses what it cannot do, with a sentence) and shown on in `on` and `funnel` (`switchedOn`), so in
+  `funnel` a click switches serve off; the address when on; "Any device signed in to your tailnet
   can reach this address. It still needs a paired phone's sign-in." (`SECTION_NOTE`). While on, "Pair a phone": Make
   a pairing code, then a QR code of `openzenbot-pair:v1?host=<name>&code=<code>` (`pairLink`; a scheme the future app
-  will register; drawn from `qrcode-generator` 2.0.4, MIT, on the page), the code as text, a `curl` line with Copy
-  (`curlLine`), the time left ("9:58 left", `countdown`) and Cancel this code; an expired code says so, and a code
+  will register; drawn from `qrcode-generator` 2.0.4, MIT, on the page), the code as text, a `curl` line as
+  selectable text with no Copy button (`curlLine`; the code reaches the clipboard only if the owner copies it by
+  hand), the time left ("9:58 left", `countdown`) and Cancel this code; an expired code says so, and a code
   voided by wrong tries says "The last code was cancelled after too many wrong tries.". "Paired phones": each name
   (plain text, "(this device)" on the caller's own), "Signs out if unused after <date>" (`expiresLine`), Revoke after
   "Sign out <name>?", then "Sign out all phones" after "Sign out all phones?". Last: "The desktop app's own sign-in
   ends when ZenBot quits: restart ZenBot to end it." (`DESKTOP_LINE`). It reads `/tailscale/status` and `/phones`
   when opened, then every 3 s while a code is live and every 30 s otherwise (`pollMs`; the next read is armed after
   each read, failed or not, and only the newest read is applied, `createLatest`); leaving the section voids a code it
-  made. It stores no code or credential in `localStorage` or `sessionStorage`.
-- **Ledger.** Kind `phones`: `code_made`, `pair_refused` (written only when `POST /phones/pair` gets past the serve
-  check and `Pairing.take` refuses the code; a malformed body (422), a refusal while serve is not on, and a refusal
-  after the code matched (a bad name, the eleventh phone, a read-only store, a failed write) write none; it carries
-  only `reason`: `voided` for every refusal from the fifth wrong try against a live code until the next code is made,
-  else `wrong`, for a wrong code and equally for no live code, an expired code or a spent code; wrong tries are
-  counted only against a live code), `paired` (id), `revoked` (id; one per phone for revoke-all) and `expired` (id). Kind `tailscale`: `serve` (`on` true or false, `ok`, `error`: empty, `refused` with the `state`, or the CLI's
+  made, and a code whose answer arrives after the section has gone is voided at once. It stores no code or credential in `localStorage` or `sessionStorage`.
+- **Ledger.** Kind `phones`: `code_made`, `pair_refused` (written only for a wrong try a live code counted, so at
+  most five a code; it carries only `reason`: `wrong`, or `voided` on the fifth, the try that voids the code; no
+  entry when no code is live, it is expired, spent or voided, for a malformed body (422), while serve is not on, or
+  for a bad name, a full list or a read-only store, which are refused before the code is tried), `paired` (id),
+  `revoked` (id; one per phone for revoke-all, also when the write failed), `expired` (id) and `read_only` (at start,
+  when `phones.json` could not be read; nothing else). Kind `tailscale`: `serve` (`on` true or false, `ok`, `error`: empty, `refused` with the `state`, or the CLI's
   error kind). Never a name, a code, a credential, a hash, an address or the program's output. A read writes no entry.
 - **Logs and error reports.** `src/tailscale/` and `phones.py` log an exception's class name only. The access log
   keeps no query and never a body; the harness's Sentry sends no request bodies (`max_request_body_size="never"`) and
@@ -592,22 +615,21 @@ only in tests, against a fake CLI (see Unverified).
     the list at once with Revoke, and the ledger records the pairing.
   - A stolen, unlocked phone with its credential has the desktop's rights until revoked, `shell` approvals included.
     The phone side (keeping the credential in secure storage, a lock) is not built.
-  - A pair refused after its code matched (a bad name, the eleventh phone, a read-only store, a failed write) has
-    spent the code: make a new one.
-  - A revoke or an expiry whose file write fails holds in memory only (logged by class name), and that phone signs in
-    again after a restart.
+  - A pair whose file write fails after its code matched has spent the code: make a new one.
+  - Because the name, the list's room and the store are checked before the code, anyone who can reach
+    `POST /phones/pair` while serve is on learns, without a code, whether the list is full or the file is damaged.
+  - A revoke or an expiry whose file write fails holds in memory and is written by a later upkeep; if ZenBot stops
+    before any write works (the shutdown flush fails too), that phone signs in again after a restart.
+  - The `curl` line has no Copy button, so the code reaches the clipboard only if copied by hand; the code is still
+    on screen, as text and in the QR code, while it is live.
   - Funnel turned on behind ZenBot's back goes unseen until the next read, up to 60 s, and the pairing routes go by
     the last read too.
   - `not_allowed` is told from stderr's English words; a message worded otherwise reads as `failed`, shown as
     `unknown`. On Windows `not_allowed` has no fix text until the check by hand.
-  - `tool_paths.TAILSCALE` is in `PROGRAMS` (its install folders are what `cli.py` searches), but a path saved for it
-    through `PUT /settings/tools/programs/tailscale` is not used (tests would otherwise reach a real Tailscale), and
-    Settings > Programs shows no section for it.
-  - A run token handed over on stdin is not drawn again: in about 1 run in 16.7 million, a token starting `ozp_`
-    would only ever be checked as a phone's credential, and that app run's calls would get 401.
-  - A clock set far ahead expires phones early (fails closed). A machine renamed mid-run keeps its old name allowed
-    until restart (the credential still decides), and the served address follows the machine's Tailscale name, so a
-    paired phone must be told a new one.
+  - Tailscale is found only on PATH or in its usual install places; no path can be saved for it.
+  - A clock set far ahead expires phones early (fails closed). The served address follows the machine's Tailscale
+    name: a machine renamed mid-run is admitted under its new name from the next `on` read (the old one is dropped),
+    so a paired phone must be told the new address.
   - A server announcing ASGI spec 2.4 or later would end a revoked phone's stream only at the stream's next message.
 - **Unverified.**
   - No `tailscale` command has run against a real Tailscale, on Windows or Linux: the command shapes and JSON fields
@@ -616,6 +638,12 @@ only in tests, against a fake CLI (see Unverified).
     written to that shape, not recorded. Not checked: whether a standard Windows user can run `tailscale serve`
     without admin, what Linux answers without operator rights, and how funnel shows in `serve status --json`.
   - No phone has paired, reached `https://<machine>.<tailnet>.ts.net/health`, or called an authorized route.
+  - The host check and the drop of the name under Funnel assume `tailscale serve` passes the client's `Host` header
+    through unchanged (the ts.net name, bare or with `:443`).
+  - `tailscale serve --bg` on a tailnet where Serve is not enabled may print a link to enable it and wait; that would
+    end at the 10 s timeout as `unknown`, with no fix shown.
+  - The `curl` line's single-quoted JSON works in a POSIX shell, not in Windows PowerShell 5.1.
+  - How a `Foreground` session and a non-boolean `AllowFunnel` value look in a real `serve status --json`.
   - The Settings section has not been seen on screen: only `npm test` and the build have run it, and
     `PhoneSettings.jsx` has no unit tests.
 
@@ -3686,9 +3714,9 @@ runtime) declares it in its `mcp.json` entry as `requires`, a list of objects.
   version banner, minimum version and usual install folders). It gets a section on
   Settings > Programs (`ProgramPathSection`) and
   `GET/PUT/DELETE /settings/tools/programs/{key}`: a save runs the file once to check
-  the banner and version, and reconnects the servers that require it. `tailscale` is the
-  exception: it is in `PROGRAMS` for its install folders only, has no section, and a path
-  saved for it is not used (see `### Reaching ZenBot from a phone`).
+  the banner and version, and reconnects the servers that require it. Tailscale is not one:
+  `src/tailscale/cli.py` finds it itself and no path can be saved for it (see
+  `### Reaching ZenBot from a phone`).
 - A `not_on_path` requirement (installed, but its directory is not on PATH) needs
   a harness restart on Linux and macOS once PATH is fixed; on Windows Recheck is enough.
 - macOS and Windows install paths are untested on a real host.
