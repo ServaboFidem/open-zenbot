@@ -1,3 +1,6 @@
 [submodule "docs/open-zenbot.wiki"]
 	path = docs/open-zenbot.wiki
 	url = https://github.com/ServaboFidem/open-zenbot.wiki.git
+[submodule "apps/zenbot-mobile"]
+	path = apps/zenbot-mobile
+	url = https://github.com/ServaboFidem/zenbot-mobile.git
