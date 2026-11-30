@@ -2789,7 +2789,8 @@ design folder with one shared style sheet (a single screen is a site of one page
 docked pane beside the chat (`src/gui/DesignPane.jsx`), one page at a time, and one version covers the whole site.
 The harness side is `src/harness/design_studio.py` (the numbered copies of single files), `src/harness/design_sites.py`
 (the site, its versions and its history) and `src/harness/design_systems.py`. Design:
-`.superpowers/sdd/2026-11-30-design-studio-sites/spec.md` (git-ignored, on the computer the work was done on).
+`docs/superpowers/specs/2026-11-30-design-studio-sites-design.md` and the plan
+`docs/superpowers/plans/2026-11-30-design-studio-sites.md` (both git-ignored, on the computer the work was done on).
 
 - **Where things live.** A design is a folder `<vault>/designs/<slug>/` holding pages, written by the bot through
   the `files` server (so inside the vault, where bots may write). The harness keeps its own numbered copies
@@ -3053,7 +3054,7 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   pictures and values are typed in the GUI's own controls and saved by the harness (`src/harness/studio_edits.py`,
   `design_tweaks.py`). Told and checked at the routes, not walled, as with the helpers. Design:
   `docs/superpowers/specs/2026-11-21-studio-direct-changes-design.md` (git-ignored, on the computer the work was done
-  on), and for sites `.superpowers/sdd/2026-11-30-design-studio-sites/spec.md`. Handing a design to Claude Code
+  on), and for sites `docs/superpowers/specs/2026-11-30-design-studio-sites-design.md` (same note). Handing a design to Claude Code
   ("Build as code") is not built; it is the next piece.
   - *Who may call.* Four routes in `api.py`, each for a studio bot's own one-to-one conversation (`kind == "bot"`)
     that has a design (`design_sites.designs_of`), else 404 "no such design", and with no pending exchange,
@@ -3061,8 +3062,9 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     version of the design the conversation attached last (`design_sites.newest`), and version numbers are site
     versions. A page under an old name (`Landing.HTML`, `index.htm`) is no page of a site (`pages_of` skips it): a design
     whose pages all have old names opens and shows in the pane, but the catch-up cannot take a version of it, so
-    every route below answers 409 "Ask the Designer to show the design again." until the Designer saves its pages
-    under the page rule; in a design that also has pages under the rule, the first catch-up takes a version without
+    slots, changes and `export.zip` answer 409 "Ask the Designer to show the design again." and restore answers 409
+    "This version cannot be restored." (so the pane's Edit and Tweaks are unavailable, the slots read being refused)
+    until the Designer saves its pages under the page rule; in a design that also has pages under the rule, the first catch-up takes a version without
     the old-named page, which then shows as removed, and a restore never writes or removes an old-named file. No route holds an `await` between its first check and its
     last write to the design or the conversation: three have no `await` at all, and the ZIP route's only one comes
     after its checks and its catch-up, building the archive (which reads files only) off the event loop
