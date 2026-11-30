@@ -8,7 +8,7 @@ import json
 import os
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -259,6 +259,7 @@ def snapshot_site(vault_root: Path, slug: str, conv: Any | None, by: str, restor
         raise SiteRefused(str(e)) from None
     except OSError:
         raise SiteRefused("the design could not be copied") from None
+    _build_records(vault_root, slug, folder, vdir, conv)
     old = read_records(folder)
     prev = old[-1] if old else None
     if prev and (prev.pages, prev.styles, prev.tweaks) == (page_copies, s_copy, t_copy):
@@ -277,6 +278,11 @@ def snapshot_site(vault_root: Path, slug: str, conv: Any | None, by: str, restor
             changed.append(shared)
     v = SiteVersion(next_version(folder), page_copies, s_copy, t_copy, tuple(sorted(changed)), tuple(sorted(added)),
                     tuple(sorted(removed)), entry_of(names), by, restored)
+    _write_record(vdir, v)
+    return v
+
+
+def _write_record(vdir: Path, v: SiteVersion) -> None:
     try:
         with open(vdir / f"site-{v.version}.json", "xb") as out:  # exclusive: never overwrites or follows
             out.write(json.dumps(v.record(), indent=1).encode("utf-8"))
@@ -284,7 +290,131 @@ def snapshot_site(vault_root: Path, slug: str, conv: Any | None, by: str, restor
         raise SiteRefused(f"Version {v.version} is already there; try again") from None
     except OSError:
         raise SiteRefused("the version could not be recorded") from None
-    return v
+
+
+def _build_records(vault_root: Path, slug: str, folder: Path, vdir: Path, conv: Any | None) -> None:
+    """Once, when the folder has no `site-*.json` at all: write the versions old attachments make as records, so
+    the numbers `history` already answered stay. Nothing is written unless every derived version is a valid
+    record (an old upper-case page name is not), so the numbering is never half built."""
+    if conv is None or _record_files(folder):
+        return
+    versions = derive(vault_root, slug, conv)
+    if not all(_shape_ok(v.version, v.record()) is not None for v in versions):
+        return
+    for v in versions:
+        _write_record(vdir, v)
+
+
+# ---- history of a conversation's design ---------------------------------------------------------------
+
+
+def _site_ref(a: Any) -> tuple[str, int, str] | None:
+    """(design, version, page) of an attachment a site version made (`{"site": true, "version": n, "design": slug,
+    "page": p}`; an older shape has the number in `site`), else None."""
+    if not isinstance(a, dict) or not a.get("site"):
+        return None
+    n = a.get("version")
+    if isinstance(n, bool) or not isinstance(n, int):
+        n = a.get("site")
+    design, page = a.get("design"), a.get("page")
+    if isinstance(n, bool) or not isinstance(n, int) or not isinstance(design, str) or not isinstance(page, str):
+        return None
+    return design, n, page
+
+
+def _old_rev(vault_root: Path, a: Any) -> tuple[str, int, str] | None:
+    if not isinstance(a, dict) or a.get("site") or not isinstance(a.get("path"), str):
+        return None
+    return design_studio.revision_of(vault_root, Path(a["path"]))
+
+
+def _attachments(conv: Any | None):
+    for ei, ex in enumerate(getattr(conv, "exchanges", None) or []):
+        for ai, a in enumerate(ex.attachments):
+            yield ei, ai, ex, a
+
+
+def designs_of(vault_root: Path, conv: Any) -> list[str]:
+    """The design slugs the conversation's design attachments name, the one attached last coming last."""
+    last: dict[str, None] = {}
+    for _ei, _ai, _ex, a in _attachments(conv):
+        ref = _site_ref(a)
+        slug = ref[0] if ref else (rev[0] if (rev := _old_rev(vault_root, a)) else "")
+        if slug and not slug.startswith(".") and "/" not in slug and "\\" not in slug:
+            last.pop(slug, None)
+            last[slug] = None
+    return list(last)
+
+
+def _by(ex: Any) -> str:
+    if ex.bot:
+        return ex.bot
+    if ex.outcome == "edit":
+        if ex.reply.startswith("Changes the Designer had not shown"):
+            return BY_CATCH_UP
+        return BY_RESTORE if ex.reply.startswith("You restored") else BY_YOU
+    return BY_DESIGNER
+
+
+def _derive(vault_root: Path, slug: str, conv: Any | None) -> tuple[list[SiteVersion], dict[tuple[int, int], tuple[int, str]]]:
+    """The versions old per-file attachments make, and where each attachment landed: (exchange, attachment)
+    to (version, page)."""
+    rows: list[dict[str, Any]] = []
+    placed: dict[tuple[int, int], tuple[int, str]] = {}
+    for ei, ai, ex, a in _attachments(conv):
+        rev = _old_rev(vault_root, a)
+        if rev is None or rev[0] != slug:
+            continue
+        name, copy = rev[2], f"{rev[1]}.{rev[2]}"
+        cur = rows[-1]["pages"] if rows else {}
+        att_id = str(a.get("id", ""))
+        if cur.get(name) == copy:  # the copy the newest version already holds
+            rows[-1]["atts"].append(att_id)
+            rows[-1]["page"] = name
+        else:
+            rows.append({"pages": {**cur, name: copy}, "changed": [name] if name in cur else [],
+                         "added": [] if name in cur else [name], "by": _by(ex), "atts": [att_id], "page": name})
+        placed[(ei, ai)] = (len(rows), name)
+    out = [SiteVersion(i, r["pages"], None, None, tuple(r["changed"]), tuple(r["added"]), (), entry_of(list(r["pages"])),
+                       r["by"], None, tuple(r["atts"]), r["page"]) for i, r in enumerate(rows, 1)]
+    return out, placed
+
+
+def derive(vault_root: Path, slug: str, conv: Any | None) -> list[SiteVersion]:
+    """The site versions old per-file attachments of design `slug` make, in conversation order."""
+    return _derive(vault_root, slug, conv)[0]
+
+
+def history(vault_root: Path, slug: str, conv: Any | None) -> list[SiteVersion]:
+    """The design's site versions: its records when any exist, else what `derive` makes. Each version names the
+    attachments of this conversation that show it. Reads only."""
+    try:
+        records = read_records(_folder(vault_root, slug))
+    except SiteRefused:
+        records = []
+    derived, placed = _derive(vault_root, slug, conv)
+    if not records:
+        return derived
+    atts: dict[int, list[tuple[str, str]]] = {v.version: [] for v in records}
+    for ei, ai, _ex, a in _attachments(conv):
+        ref = _site_ref(a)
+        if ref is not None:
+            where = (ref[1], ref[2]) if ref[0] == slug else None
+        else:
+            where = placed.get((ei, ai))
+        if where is not None and where[0] in atts:
+            atts[where[0]].append((str(a.get("id", "")), where[1]))
+    return [replace(v, att_ids=tuple(i for i, _ in atts[v.version]), page=atts[v.version][-1][1] if atts[v.version] else "")
+            for v in records]
+
+
+def newest(vault_root: Path, conv: Any) -> tuple[str, SiteVersion] | None:
+    """The design attached last and its newest version."""
+    slugs = designs_of(vault_root, conv)
+    if not slugs:
+        return None
+    hist = history(vault_root, slugs[-1], conv)
+    return (slugs[-1], hist[-1]) if hist else None
 
 
 def is_current(vault_root: Path, slug: str, v: SiteVersion) -> bool:

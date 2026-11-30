@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from src.harness import design_sites
+from src.harness import design_sites, design_studio
+from src.harness.conversations import Conversation, Exchange
 
 
 def _site(vault: Path, pages: dict[str, str], styles: str | None = None, tweaks: str | None = None, slug="site") -> Path:
@@ -218,3 +219,149 @@ def test_odd_record_names_are_ignored(vault):
     assert design_sites.next_version(f) == 2
     (f / "index.html").write_text("b")
     assert design_sites.snapshot_site(vault, "site", None, "you").version == 2
+
+
+# ---- history: old per-file attachments become site versions -------------------------------------------
+
+
+def _att(vault: Path, slug: str, name: str, text: str, att_id: str) -> dict:
+    """Write designs/<slug>/<name> and attach it as the old per-file way did: a numbered copy."""
+    f = vault / "designs" / slug
+    f.mkdir(parents=True, exist_ok=True)
+    (f / name).write_text(text, encoding="utf-8")
+    copy = design_studio.snapshot(vault, f / name)
+    assert copy is not None
+    return {"id": att_id, "title": name, "path": str(copy)}
+
+
+def _ex(*atts: dict, bot: str = "", outcome: str = "done", reply: str = "") -> Exchange:
+    return Exchange(user="", outcome=outcome, bot=bot, reply=reply, attachments=list(atts))
+
+
+def _conv(*exchanges: Exchange) -> Conversation:
+    return Conversation(owner="designer", exchanges=list(exchanges))
+
+
+def _owners_example(vault: Path) -> Conversation:
+    return _conv(_ex(_att(vault, "site", "index.html", "one", "a1")),
+                 _ex(_att(vault, "site", "index.html", "two", "a2")),
+                 _ex(_att(vault, "site", "index.html", "three", "a3")),
+                 _ex(_att(vault, "site", "biography.html", "bio", "a4")))
+
+
+def test_the_owners_example_becomes_four_site_versions_and_the_next_change_is_five(vault):
+    conv = _owners_example(vault)
+    hist = design_sites.history(vault, "site", conv)
+    assert [v.version for v in hist] == [1, 2, 3, 4]
+    assert hist[3].pages == {"index.html": "3.index.html", "biography.html": "1.biography.html"}
+    assert design_sites.change_line(hist[3]) == "added biography.html" and hist[3].page == "biography.html"
+    assert design_sites.change_line(hist[1]) == "changed index.html"
+    assert [v.att_id for v in hist] == ["a1", "a2", "a3", "a4"]
+    assert not list((vault / "designs/site/.versions").glob("site-*.json"))  # reading wrote nothing
+    (vault / "designs/site/index.html").write_text("changed")
+    v = design_sites.snapshot_site(vault, "site", conv, "you")
+    assert v.version == 5 and len(design_sites.read_records(vault / "designs/site")) == 5
+
+
+def test_the_numbers_history_answers_are_the_same_before_and_after_the_records_are_built(vault):
+    conv = _owners_example(vault)
+    before = design_sites.history(vault, "site", conv)
+    (vault / "designs/site/index.html").write_text("changed")
+    design_sites.snapshot_site(vault, "site", conv, "you")
+    after = design_sites.history(vault, "site", conv)
+    assert [v.version for v in after] == [1, 2, 3, 4, 5]
+    for b, a in zip(before, after):
+        assert (b.version, b.pages, b.changed, b.added, b.entry, b.by, b.att_ids, b.page) == \
+               (a.version, a.pages, a.changed, a.added, a.entry, a.by, a.att_ids, a.page)
+
+
+def test_a_first_attachment_of_biography_alone_is_a_version_with_only_it(vault):
+    f = vault / "designs/site"
+    f.mkdir(parents=True)
+    (f / "index.html").write_text("never attached")
+    conv = _conv(_ex(_att(vault, "site", "biography.html", "bio", "a1")))
+    assert design_sites.history(vault, "site", conv)[0].pages == {"biography.html": "1.biography.html"}
+
+
+def test_a_page_never_attached_first_shows_as_added_in_the_next_version_taken(vault):
+    f = vault / "designs/site"
+    f.mkdir(parents=True)
+    (f / "index.html").write_text("never attached")
+    conv = _conv(_ex(_att(vault, "site", "biography.html", "bio", "a1")))
+    v = design_sites.snapshot_site(vault, "site", conv, "catch_up")
+    assert v.version == 2 and "index.html" in v.added and "biography.html" not in v.added
+
+
+def test_the_same_copy_attached_again_is_the_same_version_under_its_latest_attachment(vault):
+    a1 = _att(vault, "site", "index.html", "one", "a1")
+    a2 = _att(vault, "site", "index.html", "one", "a2")
+    assert a1["path"] == a2["path"]
+    hist = design_sites.history(vault, "site", _conv(_ex(a1), _ex(a2)))
+    assert len(hist) == 1 and hist[0].att_ids == ("a1", "a2") and hist[0].att_id == "a2"
+
+
+def test_a_redo_that_goes_back_to_an_earlier_copy_is_a_new_version(vault):
+    conv = _conv(_ex(_att(vault, "site", "index.html", "one", "a1")),
+                 _ex(_att(vault, "site", "index.html", "two", "a2"), bot="copywriter"),
+                 _ex(_att(vault, "site", "index.html", "one", "a3")))
+    hist = design_sites.history(vault, "site", conv)
+    assert [v.by for v in hist] == ["designer", "copywriter", "designer"]
+    assert [v.pages["index.html"] for v in hist] == ["1.index.html", "2.index.html", "3.index.html"]
+
+
+def test_who_made_each_old_version(vault):
+    conv = _conv(_ex(_att(vault, "site", "index.html", "1", "a1")),
+                 _ex(_att(vault, "site", "index.html", "2", "a2"), bot="copywriter"),
+                 _ex(_att(vault, "site", "index.html", "3", "a3"), outcome="edit", reply="You changed 1 text."),
+                 _ex(_att(vault, "site", "index.html", "4", "a4"), outcome="edit",
+                     reply="Changes the Designer had not shown are now Version 4."),
+                 _ex(_att(vault, "site", "index.html", "5", "a5"), outcome="edit", reply="You restored Version 1 as Version 5."))
+    assert [v.by for v in design_sites.history(vault, "site", conv)] == ["designer", "copywriter", "you", "catch_up", "restore"]
+
+
+def test_an_old_upper_case_page_still_has_its_history(vault):
+    conv = _conv(_ex(_att(vault, "site", "Landing.HTML", "1", "a1")), _ex(_att(vault, "site", "Landing.HTML", "2", "a2")))
+    hist = design_sites.history(vault, "site", conv)
+    assert [v.pages for v in hist] == [{"Landing.HTML": "1.Landing.HTML"}, {"Landing.HTML": "2.Landing.HTML"}]
+
+
+def test_two_designs_in_one_old_conversation_keep_their_own_numbers(vault):
+    conv = _conv(_ex(_att(vault, "a", "index.html", "1", "a1")), _ex(_att(vault, "a", "index.html", "2", "a2")),
+                 _ex(_att(vault, "b", "index.html", "1", "b1")))
+    assert design_sites.designs_of(vault, conv) == ["a", "b"]
+    assert [v.version for v in design_sites.history(vault, "a", conv)] == [1, 2]
+    slug, v = design_sites.newest(vault, conv)
+    assert (slug, v.version) == ("b", 1)
+    conv.exchanges.append(_ex(_att(vault, "a", "index.html", "3", "a3")))  # attaching a again moves it last
+    assert design_sites.designs_of(vault, conv) == ["b", "a"]
+    assert design_sites.newest(vault, conv)[0] == "a"
+
+
+def test_records_win_once_written_and_site_attachments_name_their_version(vault):
+    conv = _conv(_ex(_att(vault, "site", "index.html", "one", "a1")))
+    (vault / "designs/site/about.html").write_text("about")
+    v = design_sites.snapshot_site(vault, "site", conv, "designer")
+    assert v.version == 2
+    copy = vault / "designs/site/.versions" / v.pages["about.html"]
+    conv.exchanges.append(_ex({"id": "s2", "title": "about.html", "path": str(copy),
+                               "site": True, "version": 2, "design": "site", "page": "about.html"}))
+    hist = design_sites.history(vault, "site", conv)
+    assert [x.version for x in hist] == [1, 2]
+    assert hist[0].att_ids == ("a1",)
+    assert hist[1].att_id == "s2" and hist[1].page == "about.html"
+    assert design_sites.designs_of(vault, conv) == ["site"]
+    assert design_sites.newest(vault, conv)[1].version == 2
+
+
+def test_a_site_attachment_of_another_design_or_an_unknown_version_names_nothing(vault):
+    conv = _conv(_ex(_att(vault, "site", "index.html", "one", "a1")))
+    conv.exchanges.append(_ex({"id": "x", "title": "t", "path": "p", "site": True, "version": 9, "design": "site", "page": "index.html"},
+                              {"id": "y", "title": "t", "path": "p", "site": True, "version": 1, "design": "other", "page": "index.html"}))
+    hist = design_sites.history(vault, "site", conv)
+    assert [v.att_ids for v in hist] == [("a1",)]
+
+
+def test_a_history_with_no_conversation_or_no_attachments_is_empty(vault):
+    assert design_sites.derive(vault, "site", None) == []
+    assert design_sites.designs_of(vault, _conv(_ex())) == []
+    assert design_sites.newest(vault, _conv(_ex())) is None
