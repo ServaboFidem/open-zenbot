@@ -3380,7 +3380,7 @@ def create_app(h: Harness) -> FastAPI:
             raise HTTPException(404, "no such attachment")
         return {"token": open_tokens.issue(("conversation", conv_id, attachment_id))}
 
-    def site_page(slug: str, n: int, page: str, studio: bool, conv: Any) -> Response:
+    def site_page(slug: str, n: int, page: str, studio: bool, conv: Any, policy: str = PREVIEW_CSP) -> Response:
         """One page of a site version as served: its style sheet inlined, closed, the bridge only for the pane."""
         root = h.config.vault_root
         v = next((x for x in design_sites.history(root, slug, conv) if x.version == n), None)
@@ -3393,12 +3393,12 @@ def create_app(h: Harness) -> FastAPI:
         except design_sites.SiteRefused:
             raise HTTPException(409, "This page cannot be shown.") from None
         return Response(data, media_type="text/html", headers={
-            "Content-Security-Policy": PREVIEW_CSP, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
+            "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
 
     @app.get("/conversations/{conv_id}/design/v/{n}/{page}")
     async def conversation_design_page(conv_id: str, n: str, page: str, design: str = "", studio: str = "") -> Response:
         conv = h.conversations.get(conv_id)
-        if conv is None or not n.isascii() or not n.isdigit():
+        if conv is None or not n.isascii() or not n.isdigit() or len(n) > 9:
             raise HTTPException(404, "no such design")
         slugs = design_sites.designs_of(h.config.vault_root, conv)
         slug = design or (slugs[-1] if slugs else "")
@@ -3417,7 +3417,9 @@ def create_app(h: Harness) -> FastAPI:
             conv = h.conversations.get(conv_id)
             if ref is None or conv is None:
                 raise HTTPException(404, "no such attachment")
-            return site_page(ref[0], ref[1], ref[2], studio == "1", conv)
+            opened = bool(open_) and open_tokens.redeem(open_, ("conversation", conv_id, attachment_id))
+            opened = opened and studio != "1"
+            return site_page(ref[0], ref[1], ref[2], studio == "1", conv, OPEN_POLICY if opened else PREVIEW_CSP)
         if w and not studio and not open_:
             return await attachment_thumbnail(att["path"], w)
         # a token is spent by the first GET that shows it, even one it does not open (wrong file, studio)

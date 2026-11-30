@@ -134,3 +134,18 @@ async def test_a_site_attachment_serves_its_page_with_the_style_sheet(client, si
     assert r.status_code == 200 and r.headers["content-security-policy"] == PREVIEW_CSP
     assert "<style data-zen-site>" in r.text and "A1" in r.text and "data-zen-bridge" not in r.text
     assert "data-zen-bridge" in (await client.get(f"/conversations/{cid}/attachments/a2?studio=1")).text
+
+
+async def test_a_site_attachment_opened_with_a_token_gets_the_open_policy_once(client, site):
+    from src.harness.api import OPEN_POLICY
+    cid, _ = site
+    token = (await client.post(f"/conversations/{cid}/attachments/a1/open")).json()["token"]
+    r = await client.get(f"/conversations/{cid}/attachments/a1?open={token}")
+    assert r.status_code == 200 and r.headers["content-security-policy"] == OPEN_POLICY and "A1" in r.text
+    r2 = await client.get(f"/conversations/{cid}/attachments/a1?open={token}")
+    assert r2.headers["content-security-policy"] == PREVIEW_CSP
+
+
+async def test_a_huge_version_number_is_404_not_500(client, site):
+    cid, _ = site
+    assert (await client.get(f"/conversations/{cid}/design/v/{'9' * 5000}/index.html")).status_code == 404
