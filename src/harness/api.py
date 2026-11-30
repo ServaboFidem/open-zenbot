@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi import Request
 from starlette.background import BackgroundTask
 from uuid import uuid4
-from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
 
 from src.decider.fit import FitConfig, FitEngine
 from src.decider.interface import BandConfig, ConfirmState, Scorer
@@ -1731,10 +1731,18 @@ class DesignPictureIn(BaseModel):
     alt: StrictStr | None = None
 
 
-class DesignChangesIn(BaseModel):
-    version: StrictInt
+class DesignPageChangesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     texts: dict[str, StrictStr] = {}
     images: dict[str, DesignPictureIn] = {}
+
+
+class DesignChangesIn(BaseModel):
+    """One save: the texts and pictures of each page, and the site's tweaks (a range knob's value is a number).
+    `version` is the newest site version. A field of the old one-page shape (`texts` at the top) is refused."""
+    model_config = ConfigDict(extra="forbid")
+    version: StrictInt
+    pages: dict[str, DesignPageChangesIn] = {}
     tweaks: dict[str, StrictStr | StrictInt | StrictFloat] = {}
 
 
@@ -3357,67 +3365,95 @@ def create_app(h: Harness) -> FastAPI:
         conv = h.conversations.get(conv_id)
         owner = h.bots.get(conv.owner) if conv is not None else None
         if (conv is None or owner is None or not owner.studio or conv.kind != "bot"
-                or studio_helpers.newest_revision(h.config.vault_root, conv) is None):
+                or not design_sites.designs_of(h.config.vault_root, conv)):
             raise HTTPException(404, "no such design")
         if any(ex.outcome == "pending" for ex in conv.exchanges):
             raise HTTPException(409, "Wait for the task to finish.")
         return conv
 
+    def _site_version_now(conv: Any) -> int | None:
+        found = design_sites.newest(h.config.vault_root, conv)
+        return found[1].version if found else None
+
     def _edit_refused(conv: Any, action: str, e: studio_edits.EditRefused) -> HTTPException:
-        h.ledger.append(Kind.design_edit, conv.owner, "", event="refused", action=action, reason=e.status)
+        h.ledger.append(Kind.design_edit, conv.owner, "", event="refused", action=action, reason=e.status,
+                        site_version=_site_version_now(conv))
         message = "The design would be too large." if e.message == studio_edits.TOO_LARGE else e.message
         return HTTPException(e.status, message)
 
-    def _record_version(conv: Any, copy: Path, reply: str) -> tuple[Any, int]:
-        """Attach a new numbered copy in a finished `edit` exchange, as a helper's apply attaches one. It keeps the
-        title of the newest revision of the same file (the name the Designer gave the design), else the file name."""
-        slug, version, name = design_studio.revision_of(h.config.vault_root, copy) or ("", 0, copy.name)
-        newest = studio_helpers.newest_revision(h.config.vault_root, conv)
-        title = newest[0].get("title") if newest and newest[1][0] == slug and newest[1][2] == name else ""
-        ex = h.conversations.record_edit(conv.id, reply,
-                                         {"id": uuid4().hex[:10], "title": title or name, "path": str(copy)})
-        return ex, version
+    def _record_version(conv: Any, slug: str, v: design_sites.SiteVersion, page: str, reply: str) -> Any:
+        """Attach a new site version in a finished `edit` exchange, opening on `page`, and write its `version`
+        entry. It keeps the title of the conversation's newest attachment of the same design (the name the
+        Designer gave it), else the page."""
+        root = h.config.vault_root
+        newest = studio_helpers.newest_revision(root, conv)
+        title = newest[0].get("title") if newest and newest[1][0] == slug else ""
+        copy = root.resolve() / "designs" / slug / ".versions" / v.pages[page]
+        ex = h.conversations.record_edit(conv.id, reply, {
+            "id": uuid4().hex[:10], "title": title or page, "path": str(copy), "version": v.version,
+            "design": slug, "page": page, "site": True})
+        h.log_site_version(conv.owner, ex.session_id, v)
+        return ex
+
+    def _slug(conv: Any) -> str:
+        return design_sites.designs_of(h.config.vault_root, conv)[-1]  # the design `studio_edits` worked on
 
     def _catch_up(conv: Any, action: str) -> None:
-        """A working file the Designer changed without attaching it becomes a version first."""
+        """Working files the Designer changed or added without attaching them become a site version first."""
         try:
-            copy = studio_edits.catch_up(h.config.vault_root, conv)
+            v = studio_edits.catch_up(h.config.vault_root, conv)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, action, e) from None
-        if copy is not None:
-            n = design_studio.revision_of(h.config.vault_root, copy)[1]  # catch_up returns only a numbered copy
-            ex, _ = _record_version(conv, copy, f"Changes the Designer had not shown are now Version {n}.")
-            h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="catch_up", version=n)
+        if v is not None:
+            ex = _record_version(conv, _slug(conv), v, v.entry,
+                                 f"Changes the Designer had not shown are now Version {v.version}.")
+            h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="catch_up", version=v.version,
+                            site_version=v.version)
+
+    def _counted(n: int, word: str) -> str:
+        return f"{n} {word}" + ("" if n == 1 else "s")
 
     def _changed_reply(made: studio_edits.Made) -> str:
-        counts = [(len(made.texts), "text"), (len(made.images), "picture"), (len(made.tweaks), "tweak")]
-        parts = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in counts if n]
-        if not parts:
+        """One group per changed page in page-name order, then the tweaks, which change every page."""
+        groups = []
+        for page in sorted(made.pages):
+            texts, images = made.pages[page]
+            parts = [_counted(n, word) for n, word in ((len(texts), "text"), (len(images), "picture")) if n]
+            if parts:
+                groups.append(" and ".join(parts) + f" on {page}")
+        if made.tweaks:
+            groups.append(_counted(len(made.tweaks), "tweak") + " (every page)")
+        if not groups:
             return "You changed the design."
-        return "You changed " + (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]) + "."
+        return "You changed " + (groups[0] if len(groups) == 1 else ", ".join(groups[:-1]) + " and " + groups[-1]) + "."
 
-    def _pictures(body: DesignChangesIn) -> dict[str, studio_edits.Picture]:
-        """The body's pictures decoded, each checked for size before it is decoded; else 422."""
-        if len(body.images) > studio_edits.MAX_IMAGES:
+    def _pictures(body: DesignChangesIn) -> dict[str, dict[str, studio_edits.Picture]]:
+        """Each page's pictures decoded, counted across the pages and each checked for size before any is
+        decoded; else 422."""
+        if sum(len(p.images) for p in body.pages.values()) > studio_edits.MAX_IMAGES:
             raise HTTPException(422, f"At most {studio_edits.MAX_IMAGES} pictures can be saved at once.")
-        out: dict[str, studio_edits.Picture] = {}
-        for sid, pic in body.images.items():
-            padding = len(pic.data) - len(pic.data.rstrip("="))
-            if len(pic.data) // 4 * 3 - padding > design_images.PICTURE_MAX_BYTES:
-                raise HTTPException(422, f"A picture can be at most {design_images.PICTURE_MAX_BYTES:,} bytes.")
-            try:
-                data = base64.b64decode(pic.data, validate=True)
-            except (binascii.Error, ValueError):
-                raise HTTPException(422, "That picture could not be read.") from None
-            out[sid] = studio_edits.Picture(pic.name, data, pic.alt)
+        for p in body.pages.values():
+            for pic in p.images.values():
+                padding = len(pic.data) - len(pic.data.rstrip("="))
+                if len(pic.data) // 4 * 3 - padding > design_images.PICTURE_MAX_BYTES:
+                    raise HTTPException(422, f"A picture can be at most {design_images.PICTURE_MAX_BYTES:,} bytes.")
+        out: dict[str, dict[str, studio_edits.Picture]] = {}
+        for page, p in body.pages.items():
+            out[page] = {}
+            for sid, pic in p.images.items():
+                try:
+                    data = base64.b64decode(pic.data, validate=True)
+                except (binascii.Error, ValueError):
+                    raise HTTPException(422, "That picture could not be read.") from None
+                out[page][sid] = studio_edits.Picture(pic.name, data, pic.alt)
         return out
 
     @app.get("/conversations/{conv_id}/design/slots")
-    async def design_slots(conv_id: str) -> dict[str, Any]:
+    async def design_slots(conv_id: str, page: str | None = None) -> dict[str, Any]:
         conv = _studio_design(conv_id)
         _catch_up(conv, "slots")
         try:
-            view = studio_edits.slots_view(h.config.vault_root, conv)
+            view = studio_edits.slots_view(h.config.vault_root, conv, page)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "slots", e) from None
         out, _ = exclusion.redact_obj(view)
@@ -3429,17 +3465,20 @@ def create_app(h: Harness) -> FastAPI:
         conv = _studio_design(conv_id)
         _catch_up(conv, "changes")
         try:
-            made = studio_edits.save(h.config.vault_root, conv, body.version, dict(body.texts), pictures,
+            made = studio_edits.save(h.config.vault_root, conv, body.version,
+                                     {page: (dict(p.texts), pictures[page]) for page, p in body.pages.items()},
                                      dict(body.tweaks))
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "changes", e) from None
         if made is None:
             return {"version": None, "conversation": _conversation_view(conv)}
-        ex, version = _record_version(conv, made.copy, _changed_reply(made))
-        h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="save", version=version,
-                        texts=len(made.texts), pictures=len(made.images), tweaks=len(made.tweaks),
-                        ids=made.texts + made.images)
-        return {"version": version, "conversation": _conversation_view(conv)}
+        ex = _record_version(conv, _slug(conv), made.site, made.page, _changed_reply(made))
+        ids = [i for page in sorted(made.pages) for i in made.pages[page][0] + made.pages[page][1]]
+        h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="save", version=made.version,
+                        site_version=made.version, pages=sorted(made.pages),
+                        texts=sum(len(t) for t, _ in made.pages.values()),
+                        pictures=sum(len(i) for _, i in made.pages.values()), tweaks=len(made.tweaks), ids=ids)
+        return {"version": made.version, "conversation": _conversation_view(conv)}
 
     @app.post("/conversations/{conv_id}/design/restore")
     async def restore_design_version(conv_id: str, body: DesignRestoreIn) -> dict[str, Any]:
@@ -3451,10 +3490,11 @@ def create_app(h: Harness) -> FastAPI:
             raise _edit_refused(conv, "restore", e) from None
         if made is None:
             return {"version": None, "conversation": _conversation_view(conv)}
-        ex, version = _record_version(conv, made.copy, f"You restored Version {body.version} as Version {made.version}.")
+        ex = _record_version(conv, _slug(conv), made.site, made.page,
+                             f"You restored Version {body.version} as Version {made.version}.")
         h.ledger.append(Kind.design_edit, conv.owner, ex.session_id, event="restore", **{"from": body.version},
-                        to=version)
-        return {"version": version, "conversation": _conversation_view(conv)}
+                        to=made.version)
+        return {"version": made.version, "conversation": _conversation_view(conv)}
 
     @app.get("/conversations/{conv_id}/design/export.zip")
     async def export_design_zip(conv_id: str) -> Response:

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.harness import design_studio, studio_edits
+from src.harness import design_sites, design_studio, studio_edits
 from src.harness.design_images import PICTURE_MAX_BYTES, data_uri, embed
 from src.harness.studio_edits import (CHANGED, NOT_RESTORABLE, EditRefused, Made, Picture, catch_up, restore, save,
                                       slots_view)
@@ -45,14 +45,41 @@ def studio(tmp_path: Path) -> SimpleNamespace:
     return s
 
 
-def _record(s: SimpleNamespace, copy: Path) -> None:
-    """What the routes do with a new copy: attach it in a finished exchange."""
-    att = {"id": f"a{len(s.conv.exchanges)}", "title": "index.html", "path": str(copy)}
-    s.conv.exchanges.append(SimpleNamespace(attachments=[att], outcome="edit"))
+def _record(s: SimpleNamespace, made) -> None:
+    """What the routes do with a new copy or site version: attach it in a finished exchange (a plain copy, as an
+    old Designer task did; a site version as the routes attach it)."""
+    i = f"a{len(s.conv.exchanges)}"
+    if isinstance(made, Path):
+        att = {"id": i, "title": "index.html", "path": str(made)}
+    else:
+        v = made.site if isinstance(made, Made) else made
+        page = made.page if isinstance(made, Made) else v.entry
+        att = {"id": i, "title": "index.html", "path": str(s.folder / ".versions" / v.pages[page]),
+               "version": v.version, "design": "site", "page": page, "site": True}
+    s.conv.exchanges.append(SimpleNamespace(attachments=[att], outcome="edit" if s.conv.exchanges else "done",
+                                            bot="", reply="Here."))
 
 
 def _versions(s: SimpleNamespace) -> dict[str, bytes]:
-    return {p.name: p.read_bytes() for p in (s.folder / ".versions").iterdir()}
+    """The numbered copies (site records left out: `_records`)."""
+    return {p.name: p.read_bytes() for p in (s.folder / ".versions").iterdir() if not p.name.startswith("site-")}
+
+
+def _records(s: SimpleNamespace) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in (s.folder / ".versions").iterdir() if p.name.startswith("site-")}
+
+
+def _page_copy(s: SimpleNamespace, made) -> Path:
+    """The page copy a save or catch-up's site version holds for index.html."""
+    v = made.site if isinstance(made, Made) else made
+    return s.folder / ".versions" / v.pages["index.html"]
+
+
+def _made(made, n: int, texts=(), images=(), tweaks=()) -> bool:
+    """A save or restore on index.html made site version `n` with copy n, changing those ids."""
+    changed = {"index.html": (list(texts), list(images))} if texts or images else {}
+    return (made.version == n and made.page == "index.html" and made.site.pages == {"index.html": f"{n}.index.html"}
+            and made.pages == changed and made.tweaks == list(tweaks))
 
 
 def _images(s: SimpleNamespace) -> dict[str, bytes]:
@@ -64,34 +91,36 @@ def _copy(s: SimpleNamespace, n: int) -> Path:
 
 
 def _save(s: SimpleNamespace, version: int = 1, texts=None, images=None, tweaks=None):
-    return save(s.vault, s.conv, version, texts or {}, images or {}, tweaks or {})
+    return save(s.vault, s.conv, version, {"index.html": (texts or {}, images or {})}, tweaks or {})
 
 
 def _refused(s: SimpleNamespace, status: int, **kw) -> EditRefused:
     """The save is refused with `status` and writes nothing: the working file, the copies and the pictures
     are as they were."""
-    live, versions, images = s.live.read_bytes(), _versions(s), _images(s)
+    live, versions, records, images = s.live.read_bytes(), _versions(s), _records(s), _images(s)
     with pytest.raises(EditRefused) as e:
         _save(s, **kw)
     assert e.value.status == status
     assert s.live.read_bytes() == live and _versions(s) == versions and _images(s) == images
+    assert _records(s) == records
     return e.value
 
 
 def test_a_text_edit_makes_the_next_version(studio):
     made = _save(studio, texts={"title": "Ship faster"})
-    assert made == Made(copy=_copy(studio, 2), version=2, texts=["title"], images=[], tweaks=[])
+    assert _made(made, 2, texts=["title"]) and made.site.by == "you" and made.site.changed == ("index.html",)
     want = PAGE.replace(">Hello<", ">Ship faster<").encode("utf-8")
     assert studio.live.read_bytes() == want
     assert _copy(studio, 2).read_bytes() == embed(want, studio.folder)[0]
     assert studio.copy1.read_bytes() == studio.copy1_bytes
     assert set(_versions(studio)) == {"1.index.html", "2.index.html"}
+    assert set(_records(studio)) == {"site-1.json", "site-2.json"}  # Version 1 built from the old attachment
 
 
 def test_markup_typed_by_the_user_shows_literally(studio):
     made = _save(studio, texts={"title": "<b>Hi</b> & co"})
     assert '<h1 data-zen-id="title">&lt;b&gt;Hi&lt;/b&gt; &amp; co</h1>' in studio.live.read_text("utf-8")
-    _record(studio, made.copy)
+    _record(studio, made)
     made = _save(studio, version=2, texts={"lede": "a\nb"})
     assert made.version == 3
     assert studio.live.read_bytes() == PAGE.replace(">Hello<", ">&lt;b&gt;Hi&lt;/b&gt; &amp; co<").replace(
@@ -99,7 +128,7 @@ def test_markup_typed_by_the_user_shows_literally(studio):
 
 
 def test_a_stale_version_writes_nothing(studio):
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
     e = _refused(studio, 409, version=1, texts={"lede": "Later"})
     assert e.message == CHANGED
 
@@ -112,11 +141,11 @@ def test_a_drifted_working_file_writes_nothing(studio):
 
 def test_a_picture_is_added_and_placed(studio):
     made = _save(studio, images={"photo": Picture(name="Team Photo.png", data=PNG2, alt="The team")})
-    assert made.images == ["photo"] and made.texts == [] and made.tweaks == [] and made.version == 2
+    assert _made(made, 2, images=["photo"])
     assert _images(studio) == {"a.png": PNG, "team-photo.png": PNG2}
     assert studio.live.read_bytes() == PAGE.replace(
         'src="images/a.png" alt="A photo"', 'src="images/team-photo.png" alt="The team"').encode("utf-8")
-    assert data_uri("png", PNG2) in made.copy.read_text("utf-8")
+    assert data_uri("png", PNG2) in _page_copy(studio, made).read_text("utf-8")
 
 
 def test_a_picture_without_a_usable_name_is_named_after_its_slot(studio):
@@ -133,7 +162,7 @@ def test_a_file_that_is_no_picture_is_refused(studio):
 
 def test_tweaks_are_saved_with_the_rest(studio):
     made = _save(studio, texts={"title": "Ship faster"}, tweaks={"--accent": "#C2410C", "--radius": 12})
-    assert made == Made(copy=_copy(studio, 2), version=2, texts=["title"], images=[], tweaks=["--accent", "--radius"])
+    assert _made(made, 2, texts=["title"], tweaks=["--accent", "--radius"])
     assert studio.live.read_bytes() == PAGE.replace(">Hello<", ">Ship faster<").replace(
         "--accent: #2f6feb;", "--accent: #c2410c;").replace("--radius: 8px;", "--radius: 12px;").encode("utf-8")
     assert set(_versions(studio)) == {"1.index.html", "2.index.html"}
@@ -148,7 +177,7 @@ def test_a_text_before_the_tweaks_moves_them_and_both_land(studio):
     _record(studio, catch_up(studio.vault, studio.conv))
     made = _save(studio, version=2, texts={"title": "A much longer title than before"},
                  tweaks={"--accent": "#c2410c", "--radius": 12})
-    assert made.version == 3 and made.texts == ["title"] and made.tweaks == ["--accent", "--radius"]
+    assert _made(made, 3, texts=["title"], tweaks=["--accent", "--radius"])
     assert studio.live.read_bytes() == late.replace(">Hello<", ">A much longer title than before<").replace(
         "--accent: #2f6feb;", "--accent: #c2410c;").replace("--radius: 8px;", "--radius: 12px;").encode("utf-8")
 
@@ -195,6 +224,7 @@ def test_nothing_changed_makes_no_version(studio):
     assert _save(studio, images={"photo": Picture(name="a.png", data=PNG, alt="A photo")}) is None
     assert studio.live.read_bytes() == PAGE.encode("utf-8")
     assert set(_versions(studio)) == {"1.index.html"} and _images(studio) == {"a.png": PNG}
+    assert _records(studio) == {}  # nothing written: not even the records of the old attachments
 
 
 def test_a_copy_that_cannot_be_taken_puts_the_file_back(studio, monkeypatch):
@@ -206,7 +236,7 @@ def test_a_copy_that_cannot_be_taken_puts_the_file_back(studio, monkeypatch):
         _save(studio, texts={"title": "Ship faster"})
     assert e.value.status == 409 and ".versions" not in e.value.message
     assert studio.live.read_bytes() == PAGE.encode("utf-8")
-    assert set(_versions(studio)) == {"1.index.html"}
+    assert set(_versions(studio)) == {"1.index.html"} and _records(studio) == {}
 
 
 def test_a_design_that_would_be_too_large_writes_nothing(studio, monkeypatch):
@@ -218,13 +248,14 @@ def test_a_design_that_would_be_too_large_writes_nothing(studio, monkeypatch):
 def test_catch_up_copies_a_file_the_designer_did_not_show(studio):
     drafted = PAGE.replace("Hello", "Drafted").encode("utf-8")
     studio.live.write_bytes(drafted)
-    copy = catch_up(studio.vault, studio.conv)
-    assert copy == _copy(studio, 2)
-    assert copy.read_bytes() == embed(drafted, studio.folder)[0]
+    v = catch_up(studio.vault, studio.conv)
+    assert (v.version, v.by, v.changed, _page_copy(studio, v)) == (2, "catch_up", ("index.html",), _copy(studio, 2))
+    assert _copy(studio, 2).read_bytes() == embed(drafted, studio.folder)[0]
     assert studio.live.read_bytes() == drafted and studio.copy1.read_bytes() == studio.copy1_bytes
-    _record(studio, copy)
+    _record(studio, v)
     assert catch_up(studio.vault, studio.conv) is None
     assert set(_versions(studio)) == {"1.index.html", "2.index.html"}
+    assert set(_records(studio)) == {"site-1.json", "site-2.json"}
 
 
 def test_catch_up_without_a_design_or_a_copy_is_refused(studio, monkeypatch):
@@ -246,6 +277,7 @@ def test_slots_view_lists_what_can_be_edited(studio):
     view = slots_view(studio.vault, studio.conv)
     assert view == {
         "version": 1,
+        "page": "index.html",
         "texts": [{"id": "title", "text": "Hello"}, {"id": "lede", "text": "First line\nsecond line"}],
         "images": [{"id": "photo", "name": "a.png", "alt": "A photo"}],
         "tweaks": [
@@ -274,32 +306,33 @@ def test_slots_view_of_a_drifted_file_is_refused(studio):
 def _drafted(s: SimpleNamespace, page: str) -> Path:
     """The working file rewritten and caught up as the next version, recorded."""
     s.live.write_bytes(page.encode("utf-8"))
-    copy = catch_up(s.vault, s.conv)
-    _record(s, copy)
-    return copy
+    v = catch_up(s.vault, s.conv)
+    _record(s, v)
+    return _page_copy(s, v)
 
 
 def _restore_refused(s: SimpleNamespace, status: int, version: int, newest: int) -> EditRefused:
     """The restore is refused with `status` and writes nothing."""
-    live, versions, images = s.live.read_bytes(), _versions(s), _images(s)
+    live, versions, records, images = s.live.read_bytes(), _versions(s), _records(s), _images(s)
     with pytest.raises(EditRefused) as e:
         restore(s.vault, s.conv, version, newest)
     assert e.value.status == status
     assert s.live.read_bytes() == live and _versions(s) == versions and _images(s) == images
+    assert _records(s) == records
     return e.value
 
 
 def test_restore_makes_a_new_newest_version_equal_to_the_old_one(studio):
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
     history = _versions(studio)
     made = restore(studio.vault, studio.conv, 1, 2)
-    assert made == Made(copy=_copy(studio, 3), version=3, texts=[], images=[], tweaks=[])
-    assert made.copy.read_bytes() == studio.copy1_bytes
+    assert _made(made, 3) and (made.site.by, made.site.restored) == ("restore", 1)
+    assert _page_copy(studio, made).read_bytes() == studio.copy1_bytes
     assert {k: v for k, v in _versions(studio).items() if k != "3.index.html"} == history  # history only moves forward
     assert b"data:image" not in studio.live.read_bytes()
     assert studio.live.read_bytes() == PAGE.encode("utf-8")  # images/a.png again: the same file, no duplicate
     assert _images(studio) == {"a.png": PNG}
-    _record(studio, made.copy)
+    _record(studio, made)
     assert _save(studio, version=3, texts={"lede": "Editable again"}).version == 4
 
 
@@ -309,8 +342,8 @@ def test_restore_after_a_picture_was_overwritten_in_place(studio):
     assert data_uri("png", PNG2) in _copy(studio, 2).read_text("utf-8")
     history = _versions(studio)
     made = restore(studio.vault, studio.conv, 1, 2)
-    assert made.version == 3 and made.copy.read_bytes() == studio.copy1_bytes
-    assert data_uri("png", PNG2) not in made.copy.read_text("utf-8")  # the old picture, never the new one
+    assert made.version == 3 and _page_copy(studio, made).read_bytes() == studio.copy1_bytes
+    assert data_uri("png", PNG2) not in _page_copy(studio, made).read_text("utf-8")  # the old picture, never the new one
     assert _images(studio) == {"a.png": PNG2, "photo.png": PNG}  # the old bytes written out under a new name
     assert studio.live.read_bytes() == PAGE.replace("images/a.png", "images/photo.png").encode("utf-8")
     assert {k: v for k, v in _versions(studio).items() if k != "3.index.html"} == history
@@ -318,7 +351,7 @@ def test_restore_after_a_picture_was_overwritten_in_place(studio):
 
 def test_restoring_the_newest_version_or_an_unknown_one_is_refused(studio):
     _restore_refused(studio, 422, 1, 1)
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
     for version in (2, 3, 0, -1):
         e = _restore_refused(studio, 422, version, 2)
         assert ".versions" not in e.message and str(studio.vault) not in e.message
@@ -331,7 +364,7 @@ def test_restoring_the_newest_version_or_an_unknown_one_is_refused(studio):
 
 
 def test_restore_with_a_stale_newest_is_refused(studio):
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
     assert _restore_refused(studio, 409, 1, 1).message == CHANGED
     studio.live.write_bytes(PAGE.replace("Hello", "Drafted").encode("utf-8"))  # the working file ahead of its copy
     assert _restore_refused(studio, 409, 1, 2).message == CHANGED
@@ -346,7 +379,7 @@ def test_a_version_that_cannot_round_trip_is_refused(studio):
 
 
 def test_a_version_whose_rebuilt_page_differs_is_refused(studio, monkeypatch):
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
     real = studio_edits.design_images.embed
 
     def drifted(html, folder, budget=studio_edits.design_images.PAGE_MAX_BYTES):
@@ -365,20 +398,20 @@ def test_an_embedded_picture_that_would_not_embed_the_same_is_left_as_written(st
     _drafted(studio, page)
     _drafted(studio, PAGE.replace("Hello", "Third"))
     made = restore(studio.vault, studio.conv, 2, 3)
-    assert made.copy.read_bytes() == _copy(studio, 2).read_bytes()
+    assert _page_copy(studio, made).read_bytes() == _copy(studio, 2).read_bytes()
     assert studio.live.read_bytes() == page.encode("utf-8") and _images(studio) == {"a.png": PNG}
 
 
 def test_restoring_a_version_the_newest_already_shows_makes_none(studio):
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
-    _record(studio, restore(studio.vault, studio.conv, 1, 2).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
+    _record(studio, restore(studio.vault, studio.conv, 1, 2))
     versions, live = _versions(studio), studio.live.read_bytes()
     assert restore(studio.vault, studio.conv, 1, 3) is None
     assert _versions(studio) == versions and studio.live.read_bytes() == live
 
 
 def test_a_restore_whose_copy_cannot_be_taken_puts_the_file_back(studio, monkeypatch):
-    _record(studio, _save(studio, texts={"title": "Ship faster"}).copy)
+    _record(studio, _save(studio, texts={"title": "Ship faster"}))
     live = studio.live.read_bytes()
 
     def refuse(*_a, **_k):
@@ -455,3 +488,134 @@ def test_zip_bytes_without_a_design_is_refused(studio):
     with pytest.raises(EditRefused) as e:
         studio_edits.zip_bytes(studio.vault, studio.conv)
     assert e.value.status == 409
+
+
+# ---- a site of several pages ---------------------------------------------------------------------------
+
+SITE_CSS = ":root {\n  --accent: #2f6feb;\n}\n"
+SITE_MANIFEST = json.dumps({"tweaks": [{"var": "--accent", "label": "Accent", "type": "color"}]})
+
+
+def _inline_page(sid: str, block: str = ":root {\n  --accent: #2f6feb;\n}\n", manifest: str = SITE_MANIFEST) -> str:
+    return (f'<html><head><style data-zen-tweaks>\n{block}</style>\n'
+            f'<script type="application/json" data-zen-tweaks>{manifest}</script></head>'
+            f'<body><h1 data-zen-id="{sid}">Old</h1></body></html>')
+
+
+def _site(tmp_path: Path, pages: dict[str, str], css: str | None = None, manifest: str | None = None) -> SimpleNamespace:
+    """A vault with site `site` of `pages` taken as Version 1 and attached as a site version."""
+    vault = tmp_path / "vault"
+    folder = vault.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    for name, text in pages.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    if css is not None:
+        (folder / "styles.css").write_text(css, encoding="utf-8")
+    if manifest is not None:
+        (folder / "tweaks.json").write_text(manifest, encoding="utf-8")
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    conv = SimpleNamespace(exchanges=[SimpleNamespace(outcome="done", bot="", reply="Here.", attachments=[
+        {"id": "a1", "title": "Site", "path": str(folder / ".versions" / v.pages[v.entry]), "version": v.version,
+         "design": "site", "page": v.entry, "site": True}])])
+    return SimpleNamespace(vault=vault, folder=folder, conv=conv)
+
+
+def _all(s: SimpleNamespace) -> dict[str, bytes]:
+    return {p.relative_to(s.folder).as_posix(): p.read_bytes() for p in s.folder.rglob("*") if p.is_file()}
+
+
+LINKED = '<html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-zen-id="{i}">{t}</h1></body></html>'
+
+
+def test_a_save_across_pages_is_one_site_version_opening_on_the_first_page(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")},
+              SITE_CSS, SITE_MANIFEST)
+    made = save(s.vault, s.conv, 1, {"index.html": ({"home": "Welcome"}, {}), "about.html": ({"ab": "Us"}, {})},
+                {"--accent": "#c2410c"})
+    assert (made.version, made.page, made.tweaks) == (2, "index.html", ["--accent"])
+    assert made.pages == {"index.html": (["home"], []), "about.html": (["ab"], [])}
+    assert sorted(made.site.changed) == ["about.html", "index.html", "styles.css"] and made.site.by == "you"
+    assert (s.folder / "styles.css").read_text(encoding="utf-8") == SITE_CSS.replace("#2f6feb", "#c2410c")
+    assert sorted(p.name for p in (s.folder / ".versions").glob("site-*.json")) == ["site-1.json", "site-2.json"]
+
+
+def test_slots_view_of_a_page_and_a_page_not_in_the_version(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")},
+              SITE_CSS, SITE_MANIFEST)
+    view = slots_view(s.vault, s.conv, "about.html")
+    assert (view["version"], view["page"], view["texts"]) == (1, "about.html", [{"id": "ab", "text": "About"}])
+    assert [k["var"] for k in view["tweaks"]] == ["--accent"]
+    assert slots_view(s.vault, s.conv)["page"] == "index.html"
+    with pytest.raises(EditRefused) as e:
+        slots_view(s.vault, s.conv, "work.html")
+    assert (e.value.status, e.value.message) == (422, "This page is not in Version 1.")
+
+
+def test_a_refusal_on_any_page_writes_nothing(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")},
+              SITE_CSS, SITE_MANIFEST)
+    before = _all(s)
+    for pages, tweaks, status in (
+            ({"index.html": ({"home": "Fine"}, {}), "about.html": ({"ab": "tab\there"}, {})}, {}, 422),
+            ({"index.html": ({"home": "Fine"}, {}), "about.html": ({}, {"ab": Picture("x.png", PNG, None)})}, {}, 422),
+            ({"index.html": ({"home": "Fine"}, {}), "gone.html": ({"x": "y"}, {})}, {}, 422),
+            ({"index.html": ({"home": "Fine"}, {})}, {"--accent": "red"}, 422),
+            ({"index.html": ({"home": "Fine"}, {})}, {"--nope": "#c2410c"}, 422)):
+        with pytest.raises(EditRefused) as e:
+            save(s.vault, s.conv, 1, pages, tweaks)
+        assert e.value.status == status
+        assert _all(s) == before
+
+
+def test_the_limits_count_every_page(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
+    texts = {f"t{i}": "x" for i in range(30)}
+    with pytest.raises(EditRefused) as e:
+        save(s.vault, s.conv, 1, {"index.html": (texts, {}), "about.html": (dict(texts), {})}, {})
+    assert e.value.message == "At most 50 texts can be saved at once."
+    pics = {f"p{i}": Picture("x.png", PNG, None) for i in range(6)}
+    with pytest.raises(EditRefused) as e:
+        save(s.vault, s.conv, 1, {"index.html": ({}, pics), "about.html": ({}, dict(pics))}, {})
+    assert e.value.message == "At most 10 pictures can be saved at once."
+
+
+def test_an_inline_tweak_is_checked_through_each_pages_own_knob(tmp_path):
+    narrow = json.dumps({"tweaks": [{"var": "--gap", "label": "Gap", "type": "range", "min": 0, "max": 10, "unit": "px"}]})
+    wide = json.dumps({"tweaks": [{"var": "--gap", "label": "Gap", "type": "range", "min": 0, "max": 40, "unit": "px"}]})
+    s = _site(tmp_path, {"index.html": _inline_page("home", ":root {\n  --gap: 4px;\n}\n", wide),
+                         "about.html": _inline_page("ab", ":root {\n  --gap: 4px;\n}\n", narrow)})
+    before = _all(s)
+    with pytest.raises(EditRefused) as e:  # 20 is a value the entry page takes, but about.html's knob refuses it
+        save(s.vault, s.conv, 1, {}, {"--gap": 20})
+    assert e.value.status == 422 and _all(s) == before
+    made = save(s.vault, s.conv, 1, {}, {"--gap": 8})
+    assert made.tweaks == ["--gap"] and made.pages == {} and made.page == "index.html"
+    assert "--gap: 8px;" in (s.folder / "index.html").read_text() and "--gap: 8px;" in (s.folder / "about.html").read_text()
+
+
+def test_a_page_under_an_old_name_cannot_be_changed(tmp_path):
+    vault = tmp_path / "vault"
+    folder = vault.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    (folder / "Landing.HTML").write_text('<h1 data-zen-id="t">Old</h1>', encoding="utf-8")
+    copy = design_studio.snapshot(vault, folder / "Landing.HTML")
+    conv = SimpleNamespace(exchanges=[SimpleNamespace(outcome="done", bot="", reply="Here.", attachments=[
+        {"id": "a1", "title": "Landing", "path": str(copy)}])])
+    for call in (lambda: slots_view(vault, conv), lambda: save(vault, conv, 1, {"Landing.HTML": ({"t": "x"}, {})}, {}),
+                 lambda: catch_up(vault, conv)):
+        with pytest.raises(EditRefused) as e:
+            call()
+        assert (e.value.status, e.value.message) == (409, "Ask the Designer to show the design again.")
+    assert not list((folder / ".versions").glob("site-*.json"))
+
+
+def test_catch_up_of_a_hard_linked_page_is_refused(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")})
+    try:
+        (s.folder / "about.html").hardlink_to(s.folder / "index.html")
+    except OSError:
+        pytest.skip("hard links cannot be made here")
+    with pytest.raises(EditRefused) as e:
+        catch_up(s.vault, s.conv)
+    assert (e.value.status, e.value.message) == (409, "Ask the Designer to show the design again.")
+    assert sorted(p.name for p in (s.folder / ".versions").glob("site-*.json")) == ["site-1.json"]

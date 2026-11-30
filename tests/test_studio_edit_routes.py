@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from src.harness import design_studio, studio_edits
+from src.harness import design_sites, design_studio, studio_edits
 from src.harness.api import Harness, create_app
 from src.harness.bot import Bot
 from src.harness.config import HarnessConfig
@@ -89,11 +89,11 @@ def _edits(h: Harness) -> list[dict]:
 
 async def test_a_save_attaches_the_new_version_in_an_edit_exchange(client, harness: Harness):
     cid = _designed(harness)
-    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "texts": {"title": "Ship faster"}})
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {"index.html": {"texts": {"title": "Ship faster"}}}})
     assert r.status_code == 200
     assert r.json()["version"] == 2
     last = r.json()["conversation"]["exchanges"][-1]
-    assert (last["outcome"], last["user"], last["reply"]) == ("edit", "", "You changed 1 text.")
+    assert (last["outcome"], last["user"], last["reply"]) == ("edit", "", "You changed 1 text on index.html.")
     assert [(a["name"], a["version"], a["design"]) for a in last["attachments"]] == [("index.html", 2, "site")]
     assert harness.conversations.get(cid).exchanges[-1].session_id.startswith("edit-")
     assert ">Ship faster<" in _live(harness).read_text(encoding="utf-8")
@@ -105,7 +105,7 @@ async def test_a_save_attaches_the_new_version_in_an_edit_exchange(client, harne
 
 async def test_a_save_that_changes_nothing_makes_no_version(client, harness: Harness):
     cid = _designed(harness)
-    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "texts": {"title": "Hello"}})
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {"index.html": {"texts": {"title": "Hello"}}}})
     assert r.status_code == 200 and r.json()["version"] is None
     assert len(r.json()["conversation"]["exchanges"]) == 1
     assert _edits(harness) == []
@@ -113,12 +113,13 @@ async def test_a_save_that_changes_nothing_makes_no_version(client, harness: Har
 
 async def test_the_reply_counts_each_kind(client, harness: Harness):
     cid = _designed(harness)
-    body = {"version": 1, "texts": {"title": "Ship faster", "lede": "One\ntwo"},
-            "images": {"photo": {"name": "team.png", "data": _b64(PNG2), "alt": "The team"}},
+    body = {"version": 1, "pages": {"index.html": {
+                "texts": {"title": "Ship faster", "lede": "One\ntwo"},
+                "images": {"photo": {"name": "team.png", "data": _b64(PNG2), "alt": "The team"}}}},
             "tweaks": {"--accent": "#c2410c", "--radius": 12, "--gap": 20}}
     r = await client.post(f"/conversations/{cid}/design/changes", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 2 texts, 1 picture and 3 tweaks."
+    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 2 texts and 1 picture on index.html and 3 tweaks (every page)."
     assert r.json()["version"] == 2
     r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
     assert r.status_code == 200, r.text
@@ -132,17 +133,17 @@ async def test_the_reply_counts_each_kind(client, harness: Harness):
 async def test_one_kind_of_change_alone_is_named_alone(client, harness: Harness):
     cid = _designed(harness)
     r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "tweaks": {"--gap": 4}})
-    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 tweak."
+    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 tweak (every page)."
     r = await client.post(f"/conversations/{cid}/design/changes",
-                          json={"version": 2, "images": {"photo": {"name": "b.png", "data": _b64(PNG2), "alt": None}}})
-    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 picture."
+                          json={"version": 2, "pages": {"index.html": {"images": {"photo": {"name": "b.png", "data": _b64(PNG2), "alt": None}}}}})
+    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 picture on index.html."
 
 
 async def test_a_running_task_refuses_every_write(client, harness: Harness):
     cid = _designed(harness)
     harness.conversations.begin("des", "running", session_id="s-pending", conv_id=cid)
     before = _live(harness).read_bytes()
-    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "texts": {"title": "X"}})
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {"index.html": {"texts": {"title": "X"}}}})
     assert r.status_code == 409 and r.json() == {"detail": "Wait for the task to finish."}
     r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 1})
     assert r.status_code == 409 and r.json() == {"detail": "Wait for the task to finish."}
@@ -158,7 +159,7 @@ async def test_only_a_studio_bots_own_conversation_with_a_design(client, harness
     for cid in (other, empty, "nope"):
         for path in ("slots", "export.zip"):
             assert (await client.get(f"/conversations/{cid}/design/{path}")).status_code == 404
-        r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "texts": {"title": "X"}})
+        r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {"index.html": {"texts": {"title": "X"}}}})
         assert r.status_code == 404
         r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 1})
         assert r.status_code == 404
@@ -173,20 +174,21 @@ async def test_a_drifted_file_is_caught_up_first(client, harness: Harness):
     assert r.json()["version"] == 2 and {"id": "title", "text": "Hi there"} in r.json()["texts"]
     last = harness.conversations.get(cid).exchanges[-1]
     assert (last.outcome, last.user, last.reply) == ("edit", "", "Changes the Designer had not shown are now Version 2.")
-    assert _edits(harness) == [{"event": "catch_up", "version": 2}]
+    assert _edits(harness) == [{"event": "version", "version": 2, "changed": 1, "added": 0, "removed": 0, "by": "catch_up"},
+                              {"event": "catch_up", "version": 2, "site_version": 2}]
     # a save on the version the user saw before the catch-up is refused, and the caught-up version stays
     live.write_text(PAGE.replace(">Hello<", ">Again<"), encoding="utf-8")
-    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 2, "texts": {"title": "X"}})
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 2, "pages": {"index.html": {"texts": {"title": "X"}}}})
     assert r.status_code == 409 and r.json() == {"detail": "The design has changed. Reload and try again."}
     assert harness.conversations.get(cid).exchanges[-1].reply == "Changes the Designer had not shown are now Version 3."
-    assert _edits(harness)[-1] == {"event": "refused", "action": "changes", "reason": 409}
+    assert _edits(harness)[-1] == {"event": "refused", "action": "changes", "reason": 409, "site_version": 3}
 
 
 async def test_a_version_the_user_makes_keeps_the_designs_title(client, harness: Harness):
     cid = _designed(harness, title="Landing page")
     _live(harness).write_text(PAGE.replace(">Hello<", ">Hi there<"), encoding="utf-8")
     assert (await client.get(f"/conversations/{cid}/design/slots")).json()["version"] == 2  # a catch-up
-    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 2, "texts": {"title": "Ship"}})
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 2, "pages": {"index.html": {"texts": {"title": "Ship"}}}})
     assert r.json()["version"] == 3
     r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 3})
     assert r.json()["version"] == 4
@@ -218,16 +220,17 @@ async def test_every_post_needs_a_json_body(client, harness: Harness, path: str)
 async def test_bad_base64_or_a_huge_body_is_422(client, harness: Harness):
     cid = _designed(harness)
     url = f"/conversations/{cid}/design/changes"
-    bad = {"version": 1, "images": {"photo": {"name": "x.png", "data": "not base64!", "alt": None}}}
+    bad = {"version": 1, "pages": {"index.html": {"images": {"photo": {"name": "x.png", "data": "not base64!", "alt": None}}}}}
     r = await client.post(url, json=bad)
     assert r.status_code == 422 and r.json() == {"detail": "That picture could not be read."}
-    huge = {"version": 1, "images": {"photo": {"name": "x.png", "data": "A" * 2_000_004, "alt": None}}}
+    huge = {"version": 1, "pages": {"index.html": {"images": {"photo": {"name": "x.png", "data": "A" * 2_000_004, "alt": None}}}}}
     r = await client.post(url, json=huge)
     assert r.status_code == 422 and r.json() == {"detail": "A picture can be at most 1,500,000 bytes."}
-    many = {"version": 1, "images": {f"p{i}": {"name": "x.png", "data": _b64(PNG), "alt": None} for i in range(11)}}
+    many = {"version": 1, "pages": {"index.html": {"images": {f"p{i}": {"name": "x.png", "data": _b64(PNG), "alt": None}
+                                                        for i in range(11)}}}}
     r = await client.post(url, json=many)
     assert r.status_code == 422 and r.json() == {"detail": "At most 10 pictures can be saved at once."}
-    r = await client.post(url, json={"version": True, "texts": {}})
+    r = await client.post(url, json={"version": True, "pages": {}})
     assert r.status_code == 422
     r = await client.post(url, json={"version": 1, "tweaks": {"--gap": True}})
     assert r.status_code == 422
@@ -238,10 +241,10 @@ async def test_bad_base64_or_a_huge_body_is_422(client, harness: Harness):
 async def test_a_refusal_answers_its_sentence(client, harness: Harness, monkeypatch):
     cid = _designed(harness)
     url = f"/conversations/{cid}/design/changes"
-    r = await client.post(url, json={"version": 1, "texts": {"nope": "X"}})
+    r = await client.post(url, json={"version": 1, "pages": {"index.html": {"texts": {"nope": "X"}}}})
     assert r.status_code == 422 and r.json() == {"detail": studio_edits.NOT_TEXT}
     monkeypatch.setattr(studio_edits, "_too_large", lambda *a, **k: True)
-    r = await client.post(url, json={"version": 1, "texts": {"title": "X"}})
+    r = await client.post(url, json={"version": 1, "pages": {"index.html": {"texts": {"title": "X"}}}})
     assert r.status_code == 422 and r.json() == {"detail": "The design would be too large."}
     r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 1})
     assert r.status_code == 422 and r.json() == {"detail": studio_edits.NOT_EARLIER}
@@ -285,9 +288,11 @@ async def test_the_zip_of_a_drifted_file_is_caught_up_first(client, harness: Har
 
 async def test_the_ledger_carries_no_text(client, harness: Harness):
     cid = _designed(harness)
-    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "texts": {"title": "Zebra quokka words"}})
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {"index.html": {"texts": {"title": "Zebra quokka words"}}}})
     assert r.status_code == 200
-    assert _edits(harness) == [{"event": "save", "version": 2, "texts": 1, "pictures": 0, "tweaks": 0, "ids": ["title"]}]
+    assert _edits(harness) == [{"event": "version", "version": 2, "changed": 1, "added": 0, "removed": 0, "by": "you"},
+                              {"event": "save", "version": 2, "site_version": 2, "pages": ["index.html"], "texts": 1,
+                               "pictures": 0, "tweaks": 0, "ids": ["title"]}]
     assert "Zebra quokka" not in harness.ledger.file.read_text(encoding="utf-8")
 
 
@@ -296,14 +301,260 @@ async def test_no_answer_holds_a_disk_path(client, harness: Harness, tmp_path: P
     base = f"/conversations/{cid}/design"
     _live(harness).write_text(PAGE.replace(">Hello<", ">Hi<"), encoding="utf-8")
     answers = [await client.get(f"{base}/slots"),
-               await client.post(f"{base}/changes", json={"version": 2, "texts": {"title": "Ship"},
-                                                          "images": {"photo": {"name": "t.png", "data": _b64(PNG2),
-                                                                               "alt": "x"}}}),
+               await client.post(f"{base}/changes", json={"version": 2, "pages": {"index.html": {
+                   "texts": {"title": "Ship"}, "images": {"photo": {"name": "t.png", "data": _b64(PNG2), "alt": "x"}}}}}),
                await client.post(f"{base}/restore", json={"version": 1, "newest": 3}),
                await client.post(f"{base}/restore", json={"version": 9, "newest": 4}),
-               await client.post(f"{base}/changes", json={"version": 1, "texts": {"title": "X"}})]
+               await client.post(f"{base}/changes", json={"version": 1, "pages": {"index.html": {"texts": {"title": "X"}}}})]
     assert [a.status_code for a in answers] == [200, 200, 200, 422, 409]
     for spelled in {str(tmp_path), tmp_path.as_posix(), json.dumps(str(tmp_path))[1:-1], str(tmp_path.resolve()),
                     tmp_path.resolve().as_posix(), json.dumps(str(tmp_path.resolve()))[1:-1]}:
         for a in answers:
             assert spelled not in a.text
+
+
+# ---- a site of several pages ---------------------------------------------------------------------------
+
+SITE_CSS = ":root {\n  --accent: #2f6feb;\n  --radius: 8px;\n}\nbody { color: #111; }\n"
+SITE_TWEAKS = json.dumps({"tweaks": [
+    {"var": "--accent", "label": "Accent", "type": "color"},
+    {"var": "--radius", "label": "Corner radius", "type": "range", "min": 0, "max": 24, "step": 1, "unit": "px"}]})
+LINK = '<link rel="stylesheet" href="styles.css">'
+INDEX = (f'<!doctype html><html><head>{LINK}</head><body>\n<h1 data-zen-id="title">Welcome</h1>\n'
+         '<img data-zen-id="hero" src="images/a.png" alt="Hero">\n</body></html>\n')
+BIO = (f'<!doctype html><html><head>{LINK}</head><body>\n<h1 data-zen-id="bio-title">Biography</h1>\n'
+       '<p data-zen-id="bio-lead">Born somewhere</p>\n</body></html>\n')
+ABOUT = f'<!doctype html><html><head>{LINK}</head><body>\n<h1 data-zen-id="about-title">About</h1>\n</body></html>\n'
+INLINE_MANIFEST = json.dumps({"tweaks": [{"var": "--accent", "label": "Accent", "type": "color"}]})
+
+
+def _inline(title: str, sid: str) -> str:
+    """An old page with its own inline tweak block declaring --accent."""
+    return ('<!doctype html><html><head>\n<style data-zen-tweaks>\n:root {\n  --accent: #2f6feb;\n}\n</style>\n'
+            f'<script type="application/json" data-zen-tweaks>{INLINE_MANIFEST}</script>\n'
+            f'</head><body>\n<h1 data-zen-id="{sid}">{title}</h1>\n</body></html>\n')
+
+
+def _site_conv(h: Harness, pages: dict[str, str], styles: str | None = None,
+               tweaks: str | None = None) -> tuple[str, Path]:
+    """A conversation whose Designer made site `site` (Version 1) of `pages`, with one site attachment."""
+    root = h.config.vault_root.resolve()
+    folder = root / "designs" / "site"
+    (folder / "images").mkdir(parents=True, exist_ok=True)
+    (folder / "images" / "a.png").write_bytes(PNG)
+    for name, text in pages.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    if styles is not None:
+        (folder / "styles.css").write_text(styles, encoding="utf-8")
+    if tweaks is not None:
+        (folder / "tweaks.json").write_text(tweaks, encoding="utf-8")
+    v = design_sites.snapshot_site(root, "site", None, "designer")
+    conv = h.conversations.start_new("des")
+    h.conversations.begin("des", "make a site", session_id="s1", conv_id=conv.id)
+    h.conversations.finish(conv.id, "s1", "done", "Here it is.", attachments=[
+        {"id": "a1", "title": "My site", "path": str(folder / ".versions" / v.pages[v.entry]), "version": v.version,
+         "design": "site", "page": v.entry, "site": True}])
+    return conv.id, folder
+
+
+def _record_of(folder: Path, n: int) -> dict:
+    return json.loads((folder / ".versions" / f"site-{n}.json").read_text(encoding="utf-8"))
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def _three(h: Harness) -> tuple[str, Path]:
+    return _site_conv(h, {"index.html": INDEX, "biography.html": BIO, "about.html": ABOUT}, SITE_CSS, SITE_TWEAKS)
+
+
+async def test_the_slots_are_those_of_the_page_asked_for(client, harness: Harness):
+    cid, _ = _three(harness)
+    s = (await client.get(f"/conversations/{cid}/design/slots?page=about.html")).json()
+    assert s["version"] == 1 and s["page"] == "about.html" and [t["id"] for t in s["texts"]] == ["about-title"]
+    assert s["images"] == [] and [k["var"] for k in s["tweaks"]] == ["--accent", "--radius"]
+    s = (await client.get(f"/conversations/{cid}/design/slots")).json()
+    assert s["page"] == "index.html" and [t["id"] for t in s["texts"]] == ["title"]
+    assert s["images"] == [{"id": "hero", "name": "a.png", "alt": "Hero"}]
+
+
+async def test_slots_of_a_page_not_in_the_newest_version_are_422(client, harness: Harness):
+    cid, _ = _three(harness)
+    r = await client.get(f"/conversations/{cid}/design/slots?page=gone.html")
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 1."
+    r = await client.get(f"/conversations/{cid}/design/slots", params={"page": "../index.html"})
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 1."
+
+
+async def test_a_text_on_one_page_makes_the_next_site_version(client, harness: Harness):
+    cid, folder = _three(harness)
+    r = await client.post(f"/conversations/{cid}/design/changes",
+                          json={"version": 1, "pages": {"biography.html": {"texts": {"bio-title": "Hi"}}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == 2
+    conv = harness.conversations.get(cid)
+    assert conv.exchanges[-1].reply == "You changed 1 text on biography.html."
+    att = conv.exchanges[-1].attachments[0]
+    assert (att["page"], att["version"], att["design"], att["site"], att["title"]) == ("biography.html", 2, "site",
+                                                                                       True, "My site")
+    assert Path(att["path"]) == folder / ".versions" / _record_of(folder, 2)["pages"]["biography.html"]
+    assert _record_of(folder, 2)["changed"] == ["biography.html"] and _record_of(folder, 2)["by"] == "you"
+    assert ">Hi<" in (folder / "biography.html").read_text(encoding="utf-8")
+    assert (folder / "index.html").read_text(encoding="utf-8") == INDEX
+    s = (await client.get(f"/conversations/{cid}/design/slots?page=biography.html")).json()
+    assert s["version"] == 2 and {"id": "bio-title", "text": "Hi"} in s["texts"]
+
+
+async def test_changes_on_two_pages_are_one_site_version(client, harness: Harness):
+    cid, folder = _three(harness)
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {
+        "biography.html": {"texts": {"bio-title": "Hi", "bio-lead": "There"}},
+        "index.html": {"images": {"hero": {"name": "a.png", "data": _b64(PNG2), "alt": None}}}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == 2 and sorted(_record_of(folder, 2)["changed"]) == ["biography.html", "index.html"]
+    conv = harness.conversations.get(cid)
+    assert conv.exchanges[-1].reply == "You changed 2 texts on biography.html and 1 picture on index.html."
+    assert conv.exchanges[-1].attachments[0]["page"] == "biography.html"  # the first page of the request
+    assert not (folder / ".versions/site-3.json").exists()
+    assert len(conv.exchanges) == 2
+
+
+async def test_a_refusal_on_the_second_page_writes_nothing(client, harness: Harness):
+    cid, folder = _three(harness)
+    before = _tree(folder)
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {
+        "biography.html": {"texts": {"bio-title": "Hi"}}, "index.html": {"texts": {"no-such-slot": "x"}}}})
+    assert r.status_code == 422 and r.json()["detail"] == studio_edits.NOT_TEXT and _tree(folder) == before
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {
+        "biography.html": {"texts": {"bio-title": "Hi"}},
+        "index.html": {"images": {"hero": {"name": "x.png", "data": _b64(b"not a picture"), "alt": None}}}}})
+    assert r.status_code == 422 and r.json()["detail"] == studio_edits.NOT_PICTURE and _tree(folder) == before
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": {
+        "biography.html": {"texts": {"bio-title": "Hi"}}, "gone.html": {"texts": {"t": "x"}}}})
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 1." and _tree(folder) == before
+    assert len(harness.conversations.get(cid).exchanges) == 1
+
+
+async def test_the_limits_count_across_pages(client, harness: Harness):
+    cid, folder = _three(harness)
+    before = _tree(folder)
+    pages = {p: {"texts": {f"t{i}": "x" for i in range(26)}} for p in ("biography.html", "index.html")}
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": pages})
+    assert r.status_code == 422 and r.json()["detail"] == "At most 50 texts can be saved at once."  # 52 texts
+    pics = {p: {"images": {f"p{i}": {"name": "x.png", "data": _b64(PNG), "alt": None} for i in range(6)}}
+            for p in ("biography.html", "index.html")}
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "pages": pics})
+    assert r.status_code == 422 and r.json()["detail"] == "At most 10 pictures can be saved at once."  # 12 pictures
+    assert _tree(folder) == before
+
+
+async def test_an_old_body_with_texts_at_the_top_is_422(client, harness: Harness):
+    cid, folder = _three(harness)
+    before = _tree(folder)
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "texts": {"title": "X"}})
+    assert r.status_code == 422 and _tree(folder) == before
+
+
+async def test_a_tweak_writes_styles_css_and_changes_every_page(client, harness: Harness):
+    cid, folder = _three(harness)
+    pages = {n: (folder / n).read_bytes() for n in ("index.html", "biography.html", "about.html")}
+    r = await client.post(f"/conversations/{cid}/design/changes",
+                          json={"version": 1, "tweaks": {"--accent": "#c2410c", "--radius": 12}})
+    assert r.status_code == 200, r.text
+    css = (folder / "styles.css").read_text(encoding="utf-8")
+    assert "--accent: #c2410c;" in css and "--radius: 12px;" in css
+    assert css == SITE_CSS.replace("#2f6feb", "#c2410c").replace("8px", "12px")
+    assert {n: (folder / n).read_bytes() for n in pages} == pages  # the pages link the sheet: none is rewritten
+    conv = harness.conversations.get(cid)
+    assert conv.exchanges[-1].reply == "You changed 2 tweaks (every page)."
+    assert conv.exchanges[-1].attachments[0]["page"] == "index.html"  # no page in the request: the entry
+    assert _record_of(folder, 2)["changed"] == ["styles.css"]
+    s = (await client.get(f"/conversations/{cid}/design/slots?page=about.html")).json()
+    assert [(k["var"], k["value"]) for k in s["tweaks"]] == [("--accent", "#c2410c"), ("--radius", 12)]
+
+
+async def test_an_old_multi_page_site_writes_a_tweak_into_every_page_that_declares_it(client, harness: Harness):
+    work_page = '<!doctype html><html><body><h1 data-zen-id="work">Work</h1></body></html>\n'
+    cid, folder = _site_conv(harness, {"index.html": _inline("Home", "home"), "about.html": _inline("About", "about"),
+                                       "work.html": work_page})
+    work_before = (folder / "work.html").read_bytes()
+    s = (await client.get(f"/conversations/{cid}/design/slots")).json()
+    assert [k["var"] for k in s["tweaks"]] == ["--accent"]
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "tweaks": {"--accent": "#c2410c"}})
+    assert r.status_code == 200, r.text
+    index = (folder / "index.html").read_text(encoding="utf-8")
+    about = (folder / "about.html").read_text(encoding="utf-8")
+    assert "--accent: #c2410c;" in index and "--accent: #c2410c;" in about and "#2f6feb" not in index + about
+    assert (folder / "work.html").read_bytes() == work_before
+    assert sorted(_record_of(folder, 2)["changed"]) == ["about.html", "index.html"]
+    assert harness.conversations.get(cid).exchanges[-1].reply == "You changed 1 tweak (every page)."
+
+
+async def test_a_failed_write_puts_every_page_back(client, harness: Harness, monkeypatch):
+    cid, folder = _site_conv(harness, {"index.html": _inline("Home", "home"), "about.html": _inline("About", "about")})
+    index_before, about_before = (folder / "index.html").read_bytes(), (folder / "about.html").read_bytes()
+    calls = []
+
+    def failing(live, data):
+        calls.append(live)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        live.write_bytes(data)
+
+    monkeypatch.setattr(studio_edits, "_replace", failing)
+    r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "tweaks": {"--accent": "#c2410c"}})
+    assert r.status_code == 409 and r.json()["detail"] == studio_edits.NOT_SAVED
+    assert len(calls) == 3  # two writes, the second failing, then the first put back
+    assert (folder / "index.html").read_bytes() == index_before
+    assert (folder / "about.html").read_bytes() == about_before and not (folder / ".versions/site-2.json").exists()
+    assert len(harness.conversations.get(cid).exchanges) == 1
+
+
+async def test_a_page_added_behind_the_pane_is_caught_up_as_a_version(client, harness: Harness):
+    cid, folder = _three(harness)
+    (folder / "visit.html").write_text("<p>x</p>", encoding="utf-8")
+    r = await client.get(f"/conversations/{cid}/design/slots")
+    assert r.status_code == 200 and r.json()["version"] == 2
+    conv = harness.conversations.get(cid)
+    assert conv.exchanges[-1].reply == "Changes the Designer had not shown are now Version 2."
+    assert "visit.html" in _record_of(folder, 2)["added"] and _record_of(folder, 2)["by"] == "catch_up"
+    assert conv.exchanges[-1].attachments[0]["version"] == 2 and conv.exchanges[-1].attachments[0]["site"] is True
+    assert [e for e in _edits(harness) if e["event"] == "catch_up"] == [{"event": "catch_up", "version": 2,
+                                                                       "site_version": 2}]
+    # a save on Version 1 after the catch-up is refused: the pane must read Version 2 first
+    r = await client.post(f"/conversations/{cid}/design/changes",
+                          json={"version": 1, "pages": {"index.html": {"texts": {"title": "X"}}}})
+    assert r.status_code == 409 and r.json()["detail"] == studio_edits.CHANGED
+
+
+async def test_an_old_upper_case_page_answers_show_again_not_500(client, harness: Harness):
+    folder = harness.config.vault_root.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    live = folder / "Landing.HTML"
+    live.write_text('<h1 data-zen-id="t">Old</h1>', encoding="utf-8")
+    copy = design_studio.snapshot(harness.config.vault_root, live)
+    conv = harness.conversations.start_new("des")
+    harness.conversations.begin("des", "make it", session_id="s1", conv_id=conv.id)
+    harness.conversations.finish(conv.id, "s1", "done", "Here.",
+                                 attachments=[{"id": "a1", "title": "Landing", "path": str(copy)}])
+    before = _tree(folder)
+    r = await client.get(f"/conversations/{conv.id}/design/slots")
+    assert r.status_code == 409 and r.json()["detail"] == "Ask the Designer to show the design again."
+    r = await client.post(f"/conversations/{conv.id}/design/changes",
+                          json={"version": 1, "pages": {"Landing.HTML": {"texts": {"t": "New"}}}})
+    assert r.status_code == 409 and r.json()["detail"] == "Ask the Designer to show the design again."
+    assert _tree(folder) == before and len(harness.conversations.get(conv.id).exchanges) == 1
+
+
+async def test_the_save_ledger_entry_names_the_page_and_site_version(client, harness: Harness):
+    cid, _ = _three(harness)
+    r = await client.post(f"/conversations/{cid}/design/changes",
+                          json={"version": 1, "pages": {"biography.html": {"texts": {"bio-title": "Quokka words"}}}})
+    assert r.status_code == 200
+    [save_entry] = [e for e in _edits(harness) if e["event"] == "save"]
+    assert {"pages": ["biography.html"], "site_version": 2, "texts": 1, "pictures": 0, "tweaks": 0,
+            "ids": ["bio-title"]}.items() <= save_entry.items()
+    assert [e for e in _edits(harness) if e["event"] == "version"] == [
+        {"event": "version", "version": 2, "changed": 1, "added": 0, "removed": 0, "by": "you"}]
+    assert "Quokka" not in harness.ledger.file.read_text(encoding="utf-8")
