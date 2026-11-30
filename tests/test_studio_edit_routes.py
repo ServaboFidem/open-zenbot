@@ -119,7 +119,7 @@ async def test_the_reply_counts_each_kind(client, harness: Harness):
             "tweaks": {"--accent": "#c2410c", "--radius": 12, "--gap": 20}}
     r = await client.post(f"/conversations/{cid}/design/changes", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 2 texts and 1 picture on index.html and 3 tweaks (every page)."
+    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 2 texts and 1 picture on index.html and 3 tweaks (on index.html)."
     assert r.json()["version"] == 2
     r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
     assert r.status_code == 200, r.text
@@ -133,7 +133,7 @@ async def test_the_reply_counts_each_kind(client, harness: Harness):
 async def test_one_kind_of_change_alone_is_named_alone(client, harness: Harness):
     cid = _designed(harness)
     r = await client.post(f"/conversations/{cid}/design/changes", json={"version": 1, "tweaks": {"--gap": 4}})
-    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 tweak (every page)."
+    assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 tweak (on index.html)."  # its own block
     r = await client.post(f"/conversations/{cid}/design/changes",
                           json={"version": 2, "pages": {"index.html": {"images": {"photo": {"name": "b.png", "data": _b64(PNG2), "alt": None}}}}})
     assert r.json()["conversation"]["exchanges"][-1]["reply"] == "You changed 1 picture on index.html."
@@ -488,7 +488,7 @@ async def test_an_old_multi_page_site_writes_a_tweak_into_every_page_that_declar
     assert "--accent: #c2410c;" in index and "--accent: #c2410c;" in about and "#2f6feb" not in index + about
     assert (folder / "work.html").read_bytes() == work_before
     assert sorted(_record_of(folder, 2)["changed"]) == ["about.html", "index.html"]
-    assert harness.conversations.get(cid).exchanges[-1].reply == "You changed 1 tweak (every page)."
+    assert harness.conversations.get(cid).exchanges[-1].reply == "You changed 1 tweak (on about.html and index.html)."
 
 
 async def test_a_failed_write_puts_every_page_back(client, harness: Harness, monkeypatch):

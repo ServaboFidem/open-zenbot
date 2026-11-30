@@ -110,6 +110,17 @@ def test_numbers_never_go_back_past_a_broken_record(vault):
     assert [v.version for v in design_sites.read_records(vault / "designs/site")] == [1, 8]
 
 
+def test_a_record_name_with_a_leading_zero_is_not_a_record(vault):
+    f = _site(vault, {"index.html": "a"})
+    design_sites.snapshot_site(vault, "site", None, "designer")
+    good = json.loads((f / ".versions/site-1.json").read_text())
+    (f / ".versions/site-01.json").write_text(json.dumps(good))  # a second file for number 1
+    (f / ".versions/site-0.json").write_text(json.dumps({**good, "version": 0}))
+    (f / ".versions/site-09.json").write_text(json.dumps({**good, "version": 9}))
+    assert [v.version for v in design_sites.read_records(f)] == [1]
+    assert design_sites.next_version(f) == 2
+
+
 def test_a_record_already_at_the_name_is_never_overwritten(vault, monkeypatch):
     f = _site(vault, {"index.html": "a"})
     design_sites.snapshot_site(vault, "site", None, "designer")
@@ -129,6 +140,29 @@ def test_records_failing_the_shape_check_are_left_out(vault):
                     (5, {"styles": "1.tweaks.json"}), (6, {"pages": {f"p{i}.html": f"1.p{i}.html" for i in range(21)}, "entry": "p0.html"})):
         (f / f".versions/site-{n}.json").write_text(json.dumps({**good, **edit}))
     assert [v.version for v in design_sites.read_records(f)] == [1]
+
+
+def test_is_current_tells_a_resized_file_without_reading_it_whole(vault, monkeypatch):
+    f = _site(vault, {"index.html": "<p>a</p>"}, styles="p{}")
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    assert design_sites.is_current(vault, "site", v)
+    real = design_sites.read_plain
+    seen: list[tuple[str, int | None]] = []
+
+    def watched(p, limit=None):
+        seen.append((p.parent.name, limit))
+        if p.parent == f and limit is None:
+            raise AssertionError(f"read {p.name} whole")
+        return real(p, limit)
+
+    monkeypatch.setattr(design_sites, "read_plain", watched)
+    (f / "styles.css").write_text("p{}" * 1000)  # a shared file of another size: not read at all
+    assert not design_sites.is_current(vault, "site", v)
+    assert ("site", None) not in seen
+    (f / "styles.css").write_text("p{}")
+    monkeypatch.setattr(design_sites, "BRIDGE_MAX_BYTES", 10)
+    (f / "index.html").write_text("<p>" + "a" * 1000 + "</p>")  # past its copy and the budget: a bounded read only
+    assert not design_sites.is_current(vault, "site", v)
 
 
 def test_styles_over_200000_characters_or_holding_a_style_close_tag_are_refused(vault):

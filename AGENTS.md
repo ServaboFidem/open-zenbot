@@ -2839,7 +2839,9 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   - *Numbers belong to the design folder*, not the conversation (`next_version`: one above the highest `site-<n>.json`
     present, valid or not), and never go back or repeat. A number above 999,999 (`MAX_VERSION`) is refused ("This
     design has too many versions"), and a record named over it (`site-999999999.json`) is not counted by
-    `read_records` or `next_version`, so a planted name cannot stop the numbers. A studio conversation has one folder, so the two are the
+    `read_records` or `next_version`, so a planted name cannot stop the numbers. A record's name is canonical
+    (`_RECORD`: `site-<n>.json` with `n` from 1, no leading zero), so `site-01.json` or `site-0.json` is no record
+    and is not counted. A studio conversation has one folder, so the two are the
     same there; a conversation from before that holds two designs shows each design's versions under its title
     (only the first of two designs in one old conversation is versioned from its history).
   - *Old designs* (`history`, `derive`, `_build_records`). A folder with per-file copies and no `site-*.json` has
@@ -2937,7 +2939,8 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   following a link and checks the open file. `design_studio.is_current` says whether
   a numbered copy still equals what `snapshot` would write now, pictures included; `design_sites.is_current` says
   the same of a whole site version (the same page set, each page equal to its copy, each shared file equal to its
-  copy or absent on both sides). The pictures of every page share the one `images/` folder.
+  copy or absent on both sides); a shared file of another size than its copy is not read, and a page is read no
+  further than its copy's size or `BRIDGE_MAX_BYTES`, whichever is larger. The pictures of every page share the one `images/` folder.
 - **Design systems.** A folder with `DESIGN.md` and optionally `tokens.css`: the shipped ones in
   `design-systems/` (`ZEN_DESIGN_SYSTEMS`), the user's in `<vault>/design-systems/`, which bots can write, so
   the files are untrusted text for a prompt. They grant nothing, so they may live in the vault. A conversation
@@ -3032,7 +3035,9 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     page, takes a numbered copy and then one site version (`take_site_version`, at the task's end, `by` the
     helper's bot id) whose attachment opens on that page and goes to the helper's exchange. The other pages are
     read and recorded as they are. It refuses, tells the user in the
-    exchange and logs it when the file changed during the turn or the copy would pass `BRIDGE_MAX_BYTES`. A
+    exchange and logs it (`refused: "changed"`) when the file changed during the turn, or when any other page or
+    `styles.css` or `tweaks.json` is no longer what the site version the worksheet was read from holds
+    (`PartTurn.site`, `design_sites.is_current(..., skip=page)`), and when the copy would pass `BRIDGE_MAX_BYTES`. A
     change that leaves the page identical attaches nothing and is logged `refused: "no change"`; "identical" is
     judged on the rendered page: when the source is unchanged but a picture file changed in place during the turn
     (the working file no longer `is_current` against the copy the worksheet was read from), the page as it is now
@@ -3110,9 +3115,13 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     written into `images/` (`design_images.write_out`: the user's file name as the stem, else the slot id; a file of
     that name with the same bytes is reused, one with other bytes is never overwritten and the name gets `-2`...),
     texts and pictures go in through `design_parts.apply`, and every changed file (each page, `styles.css`) is
-    written whole and **one** site version taken (`_write_site`, `by` `you`): files are checked unchanged before any
+    written whole and **one** site version taken (`_write_site`, `by` `you`): just before, the whole site is checked
+    again (`design_sites.is_current`; a page the save does not write that changed while the save read is 409 "The
+    design has changed. Reload and try again."), files are checked unchanged before any
     is touched, and any failure (a write or removal, a version that cannot be taken, a bug) puts every file already
-    written back, a page the write made taken out again; a refusal answers 409 "The design could not be saved.", and
+    written back, a page the write made taken out again; a refusal answers 409 "The design could not be saved." (or,
+    when putting a file back failed too, `NOT_PUT_BACK`: "The design could not be saved, and some pages may still hold
+    part of the change. Look at them before saving again."), and
     any other exception is raised again once the files are back. A page over `BRIDGE_MAX_BYTES` once embedded, or a `styles.css` over `STYLES_MAX`, is 422
     "The design would be too large." No `before-<n>` file is kept: undoing a save is Restore of the version before it.
   - *Tweaks of a site* (`design_sites.live_knobs`). When `styles.css` and `tweaks.json` are both there and give at
@@ -3152,7 +3161,9 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     catch-up has run first, so every live page is already in the newest version and nothing is lost. Each page copy's
     embedded `data:` pictures in `<img>` are written back out to `images/` (a file there with the same bytes is
     reused, `design_images.same_bytes`) and their `src` pointed at them, and only when that page, embedded again,
-    equals its copy byte for byte is it written; a shared file is compared by bytes. Anything that cannot be put back
+    equals its copy byte for byte is it written; once every page's pictures are out, every page is embedded again
+    against the final `images/` and compared once more (a picture one page wrote out can change another page); a
+    shared file is compared by bytes. Anything that cannot be put back
     exactly (a version holding a page under an old name, which is never written to the folder; a page that does not come
     back byte for byte; a live file to remove that is a link, not a regular file or has a second hard link, removed by a
     link-safe removal only when it is directly in the folder) answers 409 "This version cannot be restored." with
@@ -3163,7 +3174,8 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   - *The `edit` exchange* (`Conversations.record_edit`). Each new site version (a save, a restore, a catch-up) is
     attached, as one site attachment, to a new finished exchange: `user` empty, outcome `edit`, session id
     `edit-<id>`, and a reply the harness writes, naming the pages ("You changed 1 text on biography.html.", "You changed
-    2 tweaks (every page).", "You restored Version 2 as Version 6."). The pane and `GET /designs` find it as they find
+    2 tweaks (every page)." when the tweaks went to `styles.css`, "You changed 1 tweak (on about.html and index.html)."
+    when they went into pages' own tweak blocks, "You restored Version 2 as Version 6."). The pane and `GET /designs` find it as they find
     any version. The model reads it as one note, `edit_note` ("(The user changed the design in the app, not through
     you: ...)"), and the fixed reply `EDIT_ACK` with the attachment line, in the history and in a fold alike; the
     line names the page and the site version. Dreaming reads only `Exchange.user`, which is empty here, so it reads
@@ -3246,7 +3258,8 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     opens as a working site), `styles.css` and `tweaks.json` when the version has them, and each regular,
     single-link file directly in its `images/` of at most 1,500,000 bytes whose name a design picture may have
     (`design_images.NAME`); no link followed, no subfolder, nothing else. More than 100,000,000 bytes in all (the
-    pages, shared files and pictures, `EXPORT_MAX_BYTES`) is refused with 409 "This design is too large to export as a
+    pages, shared files and pictures, `EXPORT_MAX_BYTES`; each file's size is checked before it is read and every read
+    is bounded by what is left) is refused with 409 "This design is too large to export as a
     ZIP." A title that is a file name loses its `.html`
     or `.htm` before an extension is added, so no suggested name ends in two. The menu is off until the page shown is
     known ("The page shown is not known yet. ..."). In the desktop app both go through Save…

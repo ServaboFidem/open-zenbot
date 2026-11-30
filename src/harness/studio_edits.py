@@ -30,6 +30,8 @@ CHANGED = "The design has changed. Reload and try again."
 SHOW_AGAIN = "Ask the Designer to show the design again."
 TOO_LARGE = design_images.TOO_LARGE  # "the design would be too large"
 NOT_SAVED = "The design could not be saved."
+NOT_PUT_BACK = ("The design could not be saved, and some pages may still hold part of the change. Look at them before "
+                "saving again.")
 NOT_PICTURE = "A picture must be a PNG, JPEG, WebP or GIF file."
 NOT_TEXT = "That is not a text of this design that can be edited."
 NOT_IMAGE = "That is not a picture of this design that can be changed."
@@ -63,6 +65,7 @@ class Made:
     page: str  # the page the new attachment opens on
     pages: dict[str, tuple[list[str], list[str]]]  # per changed page: the text and the picture slot ids changed
     tweaks: list[str]  # the tweak variables changed
+    tweak_pages: list[str] = field(default_factory=list)  # the pages whose own tweak block took them; empty: styles.css
 
     @property
     def version(self) -> int:
@@ -294,6 +297,7 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
 
     files: dict[str, tuple[bytes, bytes]] = {}  # name: (as read, as it will be written)
     tweaked: list[str] = []
+    tweak_pages: list[str] = []
     for page in sorted(set(pages) | (set(d.site.pages) if inline else set())):
         raw, html = _page(d, page)
         try:
@@ -303,6 +307,8 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
                 found, values = _inline_values(html, tweaks)
                 html = design_tweaks.apply(html, found, values)
                 tweaked += [v for v in values if v not in tweaked]
+                if values:
+                    tweak_pages.append(page)
         except PartRefused as e:
             raise EditRefused(422, f"That change cannot be saved: {e}.") from None
         new = html.encode("utf-8")
@@ -327,6 +333,9 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
         tweaked = list(sheet_values)
     if not files:
         return None
+    # the version taken holds every page: one this save does not write must still be what the user saw
+    if not design_sites.is_current(vault_root, d.slug, d.site):
+        raise EditRefused(409, CHANGED)
     v = _write_site(vault_root, d, conv, files, design_sites.BY_YOU)
     if v is None:
         return None
@@ -337,7 +346,8 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
         if texts or images:
             changed[page] = (texts, images)
     first = next(iter(pages), "")
-    return Made(v, first if first in v.pages else v.entry, changed, [t for t in tweaks if t in tweaked])
+    return Made(v, first if first in v.pages else v.entry, changed, [t for t in tweaks if t in tweaked],
+                sorted(tweak_pages) if not sheet_values else [])
 
 
 def _whole(n: object) -> bool:
@@ -446,6 +456,7 @@ def restore(vault_root: Path, conv: Any, version: int, newest: int) -> Made | No
     for name in (design_sites.STYLES, design_sites.TWEAKS):
         if name in copies and (now := _live_bytes(d.folder / name)) != copies[name]:
             files[name] = (now, copies[name])
+    restored: dict[str, bytes] = {}  # each page of the version as it will be written
     for name in sorted(old.pages):  # last: writing a picture out is the only write before the files
         want = copies[name]
         try:
@@ -454,6 +465,12 @@ def restore(vault_root: Path, conv: Any, version: int, newest: int) -> Made | No
             raise EditRefused(409, NOT_RESTORABLE) from None
         new = _unembed(d.folder, page).encode("utf-8")
         if design_images.embed(new, d.folder, design_studio.BRIDGE_MAX_BYTES)[0] != want:
+            raise EditRefused(409, NOT_RESTORABLE)
+        restored[name] = new
+    # a picture one page wrote out can change how a page checked before it renders: every page again, against the
+    # final `images/`, before any page is written
+    for name, new in restored.items():
+        if design_images.embed(new, d.folder, design_studio.BRIDGE_MAX_BYTES)[0] != copies[name]:
             raise EditRefused(409, NOT_RESTORABLE)
         if (now := _live_bytes(d.folder / name)) != new:
             files[name] = (now, new)
@@ -470,8 +487,8 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
     """A ZIP of the newest site version as the folder holds it: every page (its `<link>` to `styles.css` kept),
     `styles.css` and `tweaks.json` when the version has them, and each regular, single-link file directly in
     `images/` whose name a design picture may have (no picture over the picture limit). No link is followed, no
-    subfolder read, nothing else taken. More than EXPORT_MAX_BYTES in all is refused. Reads only: the export
-    route runs it in a thread."""
+    subfolder read, nothing else taken. More than EXPORT_MAX_BYTES in all is refused, a file's size checked before
+    it is read and every read bounded. Reads only: the export route runs it in a thread."""
     found = _design(vault_root, conv)
     if found is None:
         raise EditRefused(409, SHOW_AGAIN)
@@ -486,9 +503,19 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
             raise EditRefused(409, EXPORT_TOO_LARGE)
         entries.append((name, data))
 
+    def size(p: Path) -> int | None:
+        try:
+            return p.lstat().st_size
+        except OSError:
+            return None
+
     shared = [n for n, copy in ((design_sites.STYLES, v.styles), (design_sites.TWEAKS, v.tweaks)) if copy is not None]
     for name in [*sorted(v.pages), *shared]:
-        data = read_plain(folder / name)
+        left = EXPORT_MAX_BYTES - total
+        n = size(folder / name)
+        if n is not None and n > left:  # past the budget: refused before a byte of it is read
+            raise EditRefused(409, EXPORT_TOO_LARGE)
+        data = read_plain(folder / name, left)
         if data is None:
             raise EditRefused(409, SHOW_AGAIN)
         add(name, data)
@@ -500,6 +527,9 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
     for name in names:
         if not design_images.NAME.fullmatch(name):
             continue
+        n = size(d / name)
+        if n is not None and n <= design_images.PICTURE_MAX_BYTES and n > EXPORT_MAX_BYTES - total:
+            raise EditRefused(409, EXPORT_TOO_LARGE)
         data = read_plain(d / name, design_images.PICTURE_MAX_BYTES)
         if data is not None:
             add(f"{design_images.IMAGES}/{name}", data)
@@ -541,6 +571,7 @@ def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[by
             done.append(name)
         return design_sites.snapshot_site(vault_root, d.slug, conv, by, restored)
     except Exception as e:  # noqa: BLE001 - any failure puts the files back; a bug is raised again after
+        stuck = False
         for name in reversed(done):
             old = files[name][0]
             try:
@@ -549,7 +580,7 @@ def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[by
                 else:
                     _replace(d.folder / name, old)
             except OSError:
-                pass  # that file keeps the change with no version: the next request catches it up as a version
+                stuck = True  # that file keeps the change with no version: the next request catches it up as a version
         if not isinstance(e, (OSError, SiteRefused, design_studio.SnapshotRefused)):
             raise
-        raise EditRefused(409, NOT_SAVED) from None
+        raise EditRefused(409, NOT_PUT_BACK if stuck else NOT_SAVED) from None

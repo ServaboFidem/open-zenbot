@@ -42,7 +42,7 @@ def page_name_ok(name: Any) -> bool:
         return False
     stem = name[: name.rindex(".")]
     return not stem.endswith((" ", ".")) and not _RESERVED.fullmatch(stem.split(".")[0].rstrip(" "))
-_RECORD = re.compile(r"site-([0-9]{1,9})\.json")
+_RECORD = re.compile(r"site-([1-9][0-9]{0,8})\.json")  # one name per number: no leading zero, no 0
 MAX_VERSION = 999_999  # a record named over it is not counted, and no version is taken above it
 TOO_MANY = "This design has too many versions"
 
@@ -455,27 +455,40 @@ def newest(vault_root: Path, conv: Any) -> tuple[str, SiteVersion] | None:
     return (slugs[-1], hist[-1]) if hist else None
 
 
-def is_current(vault_root: Path, slug: str, v: SiteVersion) -> bool:
+def is_current(vault_root: Path, slug: str, v: SiteVersion, skip: str = "") -> bool:
     """True when the working files are exactly what `v` recorded: the same page set, each page (its pictures
-    embedded) equal to its copy, and each shared file equal to its copy (absent on both counts as equal)."""
+    embedded) equal to its copy, and each shared file equal to its copy (absent on both counts as equal). With
+    `skip`, that one page is left to the caller (a helper's page, which it checks itself). A file
+    that cannot match its copy for its size is not read whole: a shared file of another size than its copy is not
+    read at all, and a page is read no further than its copy's size or BRIDGE_MAX_BYTES, whichever is larger
+    (`embed` leaves a page past that budget as written, so it cannot match a smaller copy)."""
     try:
         folder = _folder(vault_root, slug)
         vdir = design_studio.versions_dir(folder)
         if pages_of(folder) != sorted(v.pages):
             return False
         for name, copy in v.pages.items():
-            live = read_plain(folder / name)
+            if name == skip:
+                continue
             kept = read_plain(vdir / copy)
-            if live is None or kept is None:
+            if kept is None:
+                return False
+            live = read_plain(folder / name, max(len(kept), BRIDGE_MAX_BYTES))
+            if live is None:
                 return False
             if design_images.embed(live, folder, BRIDGE_MAX_BYTES)[0] != kept:
                 return False
         for shared, copy in ((STYLES, v.styles), (TWEAKS, v.tweaks)):
             p = folder / shared
-            live = read_plain(p) if (p.exists() or p.is_symlink()) else None
-            if (live is None) != (copy is None):
+            here = p.exists() or p.is_symlink()
+            if here != (copy is not None):
                 return False
-            if copy is not None and read_plain(vdir / copy) != live:
+            if copy is None:
+                continue
+            if p.lstat().st_size != (vdir / copy).lstat().st_size:  # byte for byte, so the sizes must agree first
+                return False
+            live = read_plain(p)
+            if live is None or read_plain(vdir / copy) != live:
                 return False
     except (SiteRefused, SnapshotRefused, OSError):
         return False

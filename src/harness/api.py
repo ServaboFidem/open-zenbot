@@ -2045,9 +2045,11 @@ def create_app(h: Harness) -> FastAPI:
             c["page"] = c.get("page") or v.entry
         return design_studio.comment_block(slug, v.version, comments)
 
-    def _check_design_page(bot: Bot, body: TaskIn) -> None:
-        """422 unless the task's `design_page` is a page of the newest site version of the conversation it joins."""
-        conv = _task_conv(bot, body) if body.conversation else None
+    def _check_design_page(bot: Bot, body: TaskIn, conv: Any = None) -> None:
+        """422 unless the task's `design_page` is a page of the newest site version of the conversation it joins
+        (`conv`, the one the route already resolved, else looked up now). Checked before the route's first await
+        and again after each, so the last check comes after the last await."""
+        conv = conv if conv is not None else (_task_conv(bot, body) if body.conversation else None)
         found = design_sites.newest(h.config.vault_root, conv) if conv is not None and conv.owner == bot.id else None
         if found is None:
             raise HTTPException(422, "this conversation has no design")
@@ -3476,7 +3478,8 @@ def create_app(h: Harness) -> FastAPI:
         return f"{n} {word}" + ("" if n == 1 else "s")
 
     def _changed_reply(made: studio_edits.Made) -> str:
-        """One group per changed page in page-name order, then the tweaks, which change every page."""
+        """One group per changed page in page-name order, then the tweaks: "(every page)" when they went to
+        `styles.css`, else the pages whose own tweak block took them."""
         groups = []
         for page in sorted(made.pages):
             texts, images = made.pages[page]
@@ -3484,7 +3487,10 @@ def create_app(h: Harness) -> FastAPI:
             if parts:
                 groups.append(" and ".join(parts) + f" on {page}")
         if made.tweaks:
-            groups.append(_counted(len(made.tweaks), "tweak") + " (every page)")
+            where = made.tweak_pages
+            on = ("every page" if not where else "on " + (where[0] if len(where) == 1
+                                                         else ", ".join(where[:-1]) + " and " + where[-1]))
+            groups.append(_counted(len(made.tweaks), "tweak") + f" ({on})")
         if not groups:
             return "You changed the design."
         return "You changed " + (groups[0] if len(groups) == 1 else ", ".join(groups[:-1]) + " and " + groups[-1]) + "."
@@ -3791,6 +3797,8 @@ def create_app(h: Harness) -> FastAPI:
         chosen = await studio_help.pick(h.scorer, h.ledger, bot, helpers, task, comments)
         # the scorer call is an await: another task may have started (or ended, adding a revision) meanwhile
         _require_idle(bot, body, conv)
+        if body.design_page:
+            _check_design_page(bot, body, conv)  # the newest version may no longer hold the page
         if comments:
             _comment_addendum(bot, body, comments, conv=conv)  # still the newest revision, or the same 422
         if chosen is None:
@@ -3847,6 +3855,8 @@ def create_app(h: Harness) -> FastAPI:
                 raise HTTPException(422, str(e)) from None
         if sum(up.kind == "image" for up, _ in files) > MAX_PICTURES:
             raise HTTPException(422, TOO_MANY_PICTURES)
+        if body.design_page:  # again after the reads: a version made meanwhile may lack the page
+            _check_design_page(bot, body)
         _require_idle(bot, body)
         comments = [c.model_dump() for c in body.design_comments]
         redo = _redo_target(bot, body) if body.redo_of else None
@@ -3862,6 +3872,8 @@ def create_app(h: Harness) -> FastAPI:
             if helped is not None:
                 return {"session_id": helped.id, "state": str(helped.state)}
             _require_idle(bot, body, conv)  # the routing await may have let another task start
+            if body.design_page:
+                _check_design_page(bot, body, conv)  # or made a version without the page
             looking = _looking(bot, body, conv)
         else:
             # everything is checked; from here no await until the task starts, so nothing else can start

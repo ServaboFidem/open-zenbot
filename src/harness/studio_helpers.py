@@ -37,6 +37,7 @@ class PartTurn:
     page: str  # the one page of the site the turn works on
     copy: str  # the page copy (`.versions/<copy>`) the worksheet was read from
     changes: dict[str, Change] = field(default_factory=dict)
+    site: design_sites.SiteVersion | None = None  # the site version the worksheet was read from: every other file must still be it
 
 
 @dataclass
@@ -154,7 +155,7 @@ def prepare(vault_root: Path, conv: Any, places: list[str], comments: list[dict[
             break
     else:
         return None
-    turn = PartTurn(kind, slug, name, version, source, all_slots, [s.id for s in sheet], page=name, copy=copy)
+    turn = PartTurn(kind, slug, name, version, source, all_slots, [s.id for s in sheet], page=name, copy=copy, site=v)
     return turn, design_parts.block(f"designs/{slug}/{name}", version, sheet, kind, sizes)
 
 
@@ -203,14 +204,17 @@ def restore(vault_root: Path, copy: Path, earlier: Path | None = None) -> str | 
 
 def apply(vault_root: Path, turn: PartTurn) -> Applied:
     """Splice the turn's changes into the working file, keep the source it replaced, and take a numbered
-    copy. Writes nothing unless the working file is still the one the worksheet was read from and the copy
-    stays within BRIDGE_MAX_BYTES; a failure part-way puts the working file back."""
+    copy. Writes nothing unless the working file is still the one the worksheet was read from, every other page
+    and shared file is still what the site version it was read from holds (the site version the task's end takes
+    holds them all), and the copy stays within BRIDGE_MAX_BYTES; a failure part-way puts the working file back."""
     folder = design_dir(vault_root, turn.slug)
     if folder is None:
         return Applied(None, "folder", "My changes were not applied: the design folder is not a plain folder.")
     live = folder / turn.name
     raw = _read_source(live)
     if raw is None or raw != turn.source.encode("utf-8"):
+        return Applied(None, "changed", CHANGED)
+    if turn.site is not None and not design_sites.is_current(vault_root, turn.slug, turn.site, skip=turn.page):
         return Applied(None, "changed", CHANGED)
     try:
         new = design_parts.apply(turn.source, turn.slots, turn.changes).encode("utf-8")

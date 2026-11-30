@@ -576,6 +576,24 @@ def test_a_refusal_on_any_page_writes_nothing(tmp_path):
         assert _all(s) == before
 
 
+def test_a_page_changed_while_the_save_reads_refuses_it(tmp_path, monkeypatch):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
+    real = studio_edits.read_plain
+
+    def drifting(p, limit=None):
+        out = real(p, limit)
+        if p.name == "index.html":  # another working file changes between the check and the write
+            (s.folder / "about.html").write_text(LINKED.format(i="ab", t="Drifted"), encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(studio_edits, "read_plain", drifting)
+    with pytest.raises(EditRefused) as e:
+        save(s.vault, s.conv, 1, {"index.html": ({"home": "New"}, {})}, {})
+    assert (e.value.status, e.value.message) == (409, CHANGED)
+    assert (s.folder / "index.html").read_text(encoding="utf-8") == LINKED.format(i="home", t="Home")
+    assert sorted(p.name for p in (s.folder / ".versions").iterdir()) == ["1.about.html", "1.index.html", "site-1.json"]
+
+
 def test_the_limits_count_every_page(tmp_path):
     s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
     texts = {f"t{i}": "x" for i in range(30)}
@@ -764,6 +782,32 @@ def test_a_version_holding_a_page_under_an_old_name_is_not_restored(tmp_path):
     assert _all(s) == before and not (folder / "Landing.HTML").exists()
 
 
+def test_a_picture_one_page_writes_out_that_changes_another_page_refuses_the_restore(tmp_path):
+    # Version 1: about.html shows images/photo.png, missing then; index.html embeds a picture whose slot is "photo".
+    # Restoring writes that picture out as images/photo.png, so about.html would no longer render as it did.
+    vault = tmp_path / "vault"
+    folder = vault.resolve() / "designs" / "site"
+    (folder / "images").mkdir(parents=True)
+    (folder / "images" / "x.png").write_bytes(PNG)
+    (folder / "about.html").write_text('<html><body><img src="images/photo.png" alt="Gone"></body></html>', encoding="utf-8")
+    (folder / "index.html").write_text('<html><body><img data-zen-id="photo" src="images/x.png" alt="X"></body></html>',
+                                       encoding="utf-8")
+    v1 = design_sites.snapshot_site(vault, "site", None, "designer")
+    assert data_uri("png", PNG) in (folder / ".versions" / v1.pages["index.html"]).read_text("utf-8")
+    s = SimpleNamespace(vault=vault, folder=folder, conv=SimpleNamespace(exchanges=[]))
+    _attach(s, v1, "index.html")
+    (folder / "images" / "x.png").unlink()
+    (folder / "index.html").write_text("<html><body><p>Later</p></body></html>", encoding="utf-8")
+    _attach(s, catch_up(vault, s.conv), "index.html")
+    pages = {n: (folder / n).read_bytes() for n in ("about.html", "index.html")}
+    records = sorted(p.name for p in (folder / ".versions").glob("site-*.json"))
+    with pytest.raises(EditRefused) as e:
+        restore(vault, s.conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, NOT_RESTORABLE)
+    assert {n: (folder / n).read_bytes() for n in ("about.html", "index.html")} == pages  # no page written
+    assert sorted(p.name for p in (folder / ".versions").glob("site-*.json")) == records
+
+
 def test_a_failed_write_part_way_puts_every_file_back_and_records_nothing(tmp_path, monkeypatch):
     s = _two(tmp_path)
     before = _all(s)
@@ -782,6 +826,26 @@ def test_a_failed_write_part_way_puts_every_file_back_and_records_nothing(tmp_pa
     assert (e.value.status, e.value.message) == (409, studio_edits.NOT_SAVED)
     assert _all(s) == before  # biography.html written back, index.html put back, no copy or record
     assert len(calls) > 2
+
+
+def test_a_put_back_that_fails_too_has_its_own_sentence(tmp_path, monkeypatch):
+    s = _two(tmp_path)
+    calls: list[Path] = []
+    real = studio_edits._replace
+
+    def failing(live, data):
+        calls.append(live)
+        if len(calls) >= 2:  # the second write fails, and so does putting the first back
+            raise OSError("disk full")
+        real(live, data)
+
+    monkeypatch.setattr(studio_edits, "_replace", failing)
+    with pytest.raises(EditRefused) as e:
+        restore(s.vault, s.conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, studio_edits.NOT_PUT_BACK)
+    assert studio_edits.NOT_PUT_BACK == ("The design could not be saved, and some pages may still hold part of the "
+                                         "change. Look at them before saving again.")
+    assert sorted(p.name for p in (s.folder / ".versions").glob("site-*.json")) == ["site-1.json", "site-2.json"]
 
 
 def test_a_site_restore_whose_version_cannot_be_taken_puts_every_file_back(tmp_path, monkeypatch):
@@ -825,6 +889,28 @@ def test_zip_bytes_counts_the_shared_files_in_the_cap(tmp_path, monkeypatch):
     import zipfile
     assert sorted(zipfile.ZipFile(io.BytesIO(studio_edits.zip_bytes(s.vault, s.conv))).namelist()) == [
         "index.html", "styles.css"]
+
+
+def test_zip_bytes_refuses_a_page_past_the_budget_before_reading_it(tmp_path, monkeypatch):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")}, SITE_CSS)
+    page, css = (len((s.folder / n).read_bytes()) for n in ("index.html", "styles.css"))
+    real = studio_edits.read_plain
+    limits: dict[str, int | None] = {}
+
+    def watched(p, limit=None):
+        limits[p.name] = limit
+        if p.name == "index.html" and studio_edits.EXPORT_MAX_BYTES < page:
+            raise AssertionError("read a page past the budget")
+        return real(p, limit)
+
+    monkeypatch.setattr(studio_edits, "read_plain", watched)
+    monkeypatch.setattr(studio_edits, "EXPORT_MAX_BYTES", page - 1)
+    with pytest.raises(EditRefused) as e:
+        studio_edits.zip_bytes(s.vault, s.conv)
+    assert (e.value.status, e.value.message) == (409, "This design is too large to export as a ZIP.")
+    monkeypatch.setattr(studio_edits, "EXPORT_MAX_BYTES", page + css)  # exactly at the budget: every read bounded
+    assert studio_edits.zip_bytes(s.vault, s.conv)
+    assert limits == {"index.html": page + css, "styles.css": css}
 
 
 def test_zip_bytes_of_a_page_gone_from_the_folder_is_refused(tmp_path):

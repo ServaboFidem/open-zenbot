@@ -996,6 +996,28 @@ async def test_a_helpers_change_makes_one_site_version_by_the_helper(harness: Ha
     assert "New bio" not in json.dumps(apply_entry)
 
 
+async def test_another_page_changed_during_a_helpers_turn_refuses_the_change(harness: Harness, monkeypatch):
+    conv, _, _ = _site(harness)
+    _script(harness, _favour(copywriter=0.9))  # the helper changes the lede on index.html
+    folder = _folder(harness)
+    real = studio_helpers.apply
+
+    def drifted(root, turn):
+        (folder / "about.html").write_text(ABOUT.replace("Old bio", "Hand edit"), encoding="utf-8")
+        return real(root, turn)
+
+    monkeypatch.setattr(studio_helpers, "apply", drifted)
+    sid = (await _post(harness, "designer", conversation_id=conv.id)).json()["session_id"]
+    assert harness.sessions[sid].bot_id == "copywriter"
+    await harness.tasks[sid]
+    assert (folder / "index.html").read_bytes() == PAGE.encode()  # nothing written
+    assert not (folder / ".versions" / "site-3.json").exists()
+    ex = conv.exchanges[-1]
+    assert ex.attachments == [] and studio_helpers.CHANGED in ex.reply
+    apply_entry = next(e for e in reversed(_parts(harness, sid)) if e["event"] == "apply")
+    assert apply_entry["refused"] == "changed" and apply_entry["site_version"] == 2
+
+
 async def test_a_refused_apply_names_the_page_and_the_site_version_it_started_from(harness: Harness):
     conv, _, _ = _site(harness)
     about = _folder(harness) / "about.html"
@@ -1103,6 +1125,51 @@ async def test_the_designer_is_told_the_page_the_user_is_looking_at(harness: Har
     assert "The user is looking at" not in harness.sessions[sid].design
     prompt = "\n".join(m.content for m in harness.provider.calls[0] if isinstance(m.content, str))
     assert "The user is looking at" not in prompt
+
+
+def _drop_about(h: Harness, conv) -> None:
+    """about.html leaves the design: a new site version (3) without it, attached in its own exchange."""
+    (_folder(h) / "about.html").unlink()
+    v = design_sites.snapshot_site(h.config.vault_root, "site", conv, design_sites.BY_DESIGNER)
+    sid = uuid4().hex[:12]
+    att = {"id": sid[:10], "title": "Site", "path": str(_folder(h) / ".versions" / v.pages["index.html"]),
+           "version": v.version, "design": "site", "page": "index.html", "site": True}
+    h.conversations.begin("designer", "drop it", session_id=sid, conv_id=conv.id)
+    h.conversations.finish(conv.id, sid, "done", "Dropped.", attachments=[att])
+
+
+@pytest.mark.parametrize("chosen", ["copywriter", None])
+async def test_a_page_gone_during_the_routing_await_starts_nothing(harness: Harness, monkeypatch, chosen):
+    from src.harness import studio_help
+    conv, _, _ = _site(harness)
+    _script(harness, _favour(copywriter=0.9), _bio_changed())
+
+    async def pick(*_a, **_k):
+        _drop_about(harness, conv)  # meanwhile, another version without the page
+        return chosen
+
+    monkeypatch.setattr(studio_help, "pick", pick)
+    sessions, exchanges = len(harness.sessions), len(conv.exchanges)
+    r = await _post(harness, "designer", conversation_id=conv.id, design_page="about.html")
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 3."
+    assert len(harness.sessions) == sessions and len(conv.exchanges) == exchanges + 1  # only the drop's
+
+
+async def test_a_page_gone_while_the_uploads_are_read_starts_nothing(harness: Harness, monkeypatch):
+    from src.harness import chat_files
+    conv, _, _ = _site(harness)
+    _script(harness, _favour(copywriter=0.9))
+
+    def read(_root, upload_id):
+        _drop_about(harness, conv)
+        return chat_files.Upload(upload_id, "notes.txt", "document", _folder(harness) / "notes.txt", 2), b"hi"
+
+    monkeypatch.setattr(chat_files, "read", read)
+    sessions, exchanges = len(harness.sessions), len(conv.exchanges)
+    r = await _post(harness, "designer", conversation_id=conv.id, design_page="about.html",
+                    uploads=["0123456789abcdef0123456789abcdef"])
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 3."
+    assert len(harness.sessions) == sessions and len(conv.exchanges) == exchanges + 1  # only the drop's
 
 
 async def test_a_design_page_in_a_conversation_with_no_design_is_refused(harness: Harness):
