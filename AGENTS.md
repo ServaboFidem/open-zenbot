@@ -486,7 +486,8 @@ only in tests, against a fake CLI (see Unverified).
     `Web["<name>:443"].Handlers` is exactly `{"/": {"Proxy": "http://127.0.0.1:<this harness's port>"}}`). Its
     address is `https://<name>/`.
   - `taken`: "Tailscale already serves something on this computer's HTTPS port. Remove it to use ZenBot from your
-    phone." (`TCP` has `443` or `Web` has `<name>:443`, not ZenBot's). A harness on another port (a developer's) sees
+    phone." (the top-level `TCP` has `443` or `Web` has `<name>:443`, not ZenBot's; a `Foreground` session, from a
+    serve run without `--bg`, is read only for its `AllowFunnel`, so its 443 handler is not `taken`). A harness on another port (a developer's) sees
     the installed app's handler as `taken`, and the other way round.
   - `off`: "ZenBot is not reachable from your tailnet."
 - **The read and the switch** (`src/tailscale/service.py` `TailscaleService`). Every CLI call runs in a worker thread
@@ -551,8 +552,8 @@ only in tests, against a fake CLI (see Unverified).
 - **Pairing** (`Pairing`, `src/harness/phone_routes.py`). One live code at a time: `secrets.token_urlsafe(32)`, in
   memory only, registered with the exclusion filter, valid 10 minutes (`CODE_TTL_S`, 600 s), single use; a new code
   voids the old. A wrong code counts against the live code, and after 5 wrong tries (`MAX_WRONG`) it is void and
-  `GET /phones` says `voided: true`. `POST /phones/pair` checks, in order: serve is on, then the name, the list's room
-  and that the store is not read-only (`PhoneStore.ready_to_pair`), so those refusals (422, 409) leave the code live
+  `GET /phones` says `voided: true`. `POST /phones/pair` checks, in order: serve is on, then that the store is not
+  read-only, the name and the list's room (`PhoneStore.ready_to_pair`), so those refusals (422, 409) leave the code live
   and count no try, then the code (`Pairing.try_code`), then pairs, with no `await` anywhere between, so one code
   pairs once and the checks still hold when it is taken. Only a failed write after the code matched spends it. Every
   code refusal (no live code, a wrong or spent or expired code, serve not on) is 401 "That pairing code is not valid.

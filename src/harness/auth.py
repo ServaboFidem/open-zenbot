@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 WINDOW_S = 21600
 MAX_AHEAD_S = 2 * WINDOW_S + 60
-PHONE_PREFIX = "ozp_"  # src.harness.phones.PREFIX: a credential that starts so is a paired phone's, never the run token
+PHONE_PREFIX = "ozp_"  # src.harness.phones.PREFIX: a bearer that starts so and is not the run token is asked of the phone store
 
 EXEMPT: frozenset[tuple[str, str]] = frozenset(
     {
