@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><meta name="design_doc_mode" content="canvas"><style>body{margin:0;background:#ecebe8;font-family:'Segoe UI',system-ui,sans-serif;color:#242424}a{color:#0f6cbd}a:hover{color:#115ea3}.dv-turn{padding:40px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);scroll-margin-top:16px}.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 20px}.dv-tid{font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1a1a1a;color:#fff;border-radius:4px;text-decoration:none}.dv-tname{font:600 13px/1.2 system-ui,sans-serif;color:#1a1a1a}.dv-opts{display:flex;flex-wrap:wrap;gap:36px;align-items:flex-start}.dv-opt{flex:none;display:flex;flex-direction:column;gap:9px;scroll-margin-top:16px}.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:rgba(0,0,0,.08);color:#1a1a1a;border-radius:5px;text-decoration:none}.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 12px/1.3 system-ui,sans-serif;color:rgba(0,0,0,.6)}.dv-opt:target .dv-oid{background:#2a78d6;color:#fff}.dv-next{margin:28px 0 0;font:12px/1.5 system-ui,sans-serif;color:rgba(0,0,0,.5)}</style></helmet>
+<section class="dv-turn" id="t1">
+<div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">OpenZenBot phone companion · first pass</span></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;max-width:1500px;margin:0 0 40px">
+<div style="background:#fff;border:1px solid #e5e5e5;border-radius:8px;padding:24px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.5">
+<img src="assets/enso.png" style="width:44px;height:44px">
+<div style="font-size:22px;font-weight:600;line-height:1.2">Decisions</div>
+<div><b>Navigation.</b> Bottom tabs: Home, Chat, Approvals (red count), Events, More. More holds Music, Routines, Rooms, Knowledge, Settings. Tabs hide inside a chat, an approval and editors so the bottom edge belongs to the composer or the decision.</div>
+<div><b>Approvals.</b> The command or path is shown in full, monospaced and wrapping. Reject is one tap. Approve is a press-and-hold (0.9 s) so a stray tap can't run anything. After a decision, "Next request" moves straight on.</div>
+<div><b>Long tasks.</b> A "working" strip sits above the tabs while ZenBot replies or a routine runs. Tap it to go back.</div>
+<div><b>New approvals.</b> No push yet, so the app polls while it's open: badge on the tab, a banner from the top, and a card at the top of Home.</div>
+<div><b>Attachments.</b> Bot-made pages are file cards, closed on the phone. Designs get a still preview and "Edit it on your computer".</div>
+<div><b>Settings.</b> Phone, Models, Notifications and toggles are fully editable. Folders and Programs are read-only with "Change these on your computer". The Reach-from-phone switch is shown read-only: turning it off from a phone would cut that phone off.</div>
+</div>
+<div style="background:#fff;border:1px solid #e5e5e5;border-radius:8px;padding:24px;display:flex;flex-direction:column;gap:12px;font-size:14px;line-height:1.5">
+<div style="font-size:22px;font-weight:600;line-height:1.2">Dark tokens (proposed)</div>
+<div style="color:#525252">Fluent v9 dark ramps. Brand splits in two: a fill for buttons, a lighter tone for text and links.</div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font:11px/1.3 'Cascadia Mono',Consolas,ui-monospace,monospace">
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#141414"></div>canvas<br>#141414</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#1f1f1f"></div>surface<br>#1f1f1f</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#262626"></div>subtle<br>#262626</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#424242"></div>border<br>#424242</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#f0f0f0;border:1px solid #e5e5e5"></div>ink<br>#f0f0f0</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#adadad"></div>muted<br>#adadad</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#115ea3"></div>brand fill<br>#115ea3</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#479ef5"></div>brand text<br>#479ef5</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#54b054"></div>success<br>#54b054</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#f2c661"></div>warning<br>#f2c661</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#e37d86"></div>danger text<br>#e37d86</div>
+<div style="display:flex;flex-direction:column;gap:4px"><div style="height:44px;border-radius:6px;background:#107c10"></div>approve fill<br>#107c10</div>
+</div>
+<div style="color:#525252">The ensō sits on a light plate (#ececec) in dark, since its ink is near-black.</div>
+</div>
+<div style="background:#fff;border:1px solid #e5e5e5;border-radius:8px;padding:24px;display:flex;flex-direction:column;gap:12px;font-size:14px;line-height:1.5">
+<div style="display:flex;align-items:center;gap:8px"><div style="font-size:22px;font-weight:600;line-height:1.2">Push, later</div><span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:#fff8e6;color:#835b00">Not buildable yet</span></div>
+<div style="color:#525252">The harness has no push channel. If it gets one, a lock-screen notice would name the bot and the kind of action, never the command:</div>
+<div style="background:#2b2b2b;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px;color:#fff">
+<div style="display:flex;gap:10px;align-items:flex-start;background:rgba(255,255,255,.12);border-radius:14px;padding:12px"><div style="width:28px;height:28px;border-radius:7px;background:#ececec;display:grid;place-items:center;flex:none"><img src="assets/enso.png" style="width:24px;height:24px"></div><div style="flex:1;font-size:13px;line-height:1.35"><div style="display:flex;justify-content:space-between"><b>OpenZenBot</b><span style="opacity:.7">now</span></div>EventScout wants to run a command. A task is waiting on you.</div></div>
+<div style="display:flex;gap:8px"><span style="flex:1;text-align:center;padding:8px;border-radius:10px;background:rgba(255,255,255,.12);font-size:13px">Review</span><span style="flex:1;text-align:center;padding:8px;border-radius:10px;background:rgba(255,255,255,.12);font-size:13px">Reject</span></div></div>
+<div style="color:#525252">Reject is fine from the lock screen. Review opens the full request after the phone's own unlock. Approve only happens in the app, where the whole command is visible.</div>
+</div>
+</div>
+<div style="font:600 13px system-ui,sans-serif;margin:0 0 16px">Interactive: click through everything</div>
+<div class="dv-opts" style="margin-bottom:48px">
+<div class="dv-opt" id="1a"><div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a>Light · starts at first run (pair → warm-up → Home). A new approval arrives after ~14 s.</div><dc-import name="ZenPhone" theme="light" start="welcome" live="{{ true }}" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1b"><div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a>Dark · starts at Home. Try an approval (hold), the chat (send, stop) and More.</div><dc-import name="ZenPhone" theme="dark" start="home" live="{{ true }}" hint-size="410px,864px"></dc-import></div>
+</div>
+<div style="font:600 13px system-ui,sans-serif;margin:0 0 16px">Approvals and chat</div>
+<div class="dv-opts" style="margin-bottom:48px">
+<div class="dv-opt" id="1c"><div class="dv-olabel"><a class="dv-oid" href="#1c">1c</a>Approval detail · command in full</div><dc-import name="ZenPhone" theme="light" start="approval" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1d"><div class="dv-olabel"><a class="dv-oid" href="#1d">1d</a>Approval · coding-agent hand-off, dark</div><dc-import name="ZenPhone" theme="dark" start="approval-path" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1e"><div class="dv-olabel"><a class="dv-oid" href="#1e">1e</a>In-app banner while open</div><dc-import name="ZenPhone" theme="light" start="home-banner" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1f"><div class="dv-olabel"><a class="dv-oid" href="#1f">1f</a>Approvals · empty</div><dc-import name="ZenPhone" theme="dark" start="approvals-empty" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1g"><div class="dv-olabel"><a class="dv-oid" href="#1g">1g</a>ZenBot chat · steps, question form, cards</div><dc-import name="ZenPhone" theme="light" start="thread" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1h"><div class="dv-olabel"><a class="dv-oid" href="#1h">1h</a>Reply streaming · Stop</div><dc-import name="ZenPhone" theme="dark" start="thread-streaming" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1i"><div class="dv-olabel"><a class="dv-oid" href="#1i">1i</a>Chat list</div><dc-import name="ZenPhone" theme="light" start="chat" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1j"><div class="dv-olabel"><a class="dv-oid" href="#1j">1j</a>Room · read and post</div><dc-import name="ZenPhone" theme="dark" start="room" hint-size="410px,864px"></dc-import></div>
+</div>
+<div style="font:600 13px system-ui,sans-serif;margin:0 0 16px">Day, routines, music, events, knowledge</div>
+<div class="dv-opts" style="margin-bottom:48px">
+<div class="dv-opt" id="1k"><div class="dv-olabel"><a class="dv-oid" href="#1k">1k</a>Routines</div><dc-import name="ZenPhone" theme="light" start="routines" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1l"><div class="dv-olabel"><a class="dv-oid" href="#1l">1l</a>Routine · schedule picker</div><dc-import name="ZenPhone" theme="dark" start="routine-edit" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1m"><div class="dv-olabel"><a class="dv-oid" href="#1m">1m</a>Music digest</div><dc-import name="ZenPhone" theme="light" start="music" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1n"><div class="dv-olabel"><a class="dv-oid" href="#1n">1n</a>Sonos</div><dc-import name="ZenPhone" theme="dark" start="sonos" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1o"><div class="dv-olabel"><a class="dv-oid" href="#1o">1o</a>Calendar · day view</div><dc-import name="ZenPhone" theme="light" start="events-day" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1p"><div class="dv-olabel"><a class="dv-oid" href="#1p">1p</a>Your recommendations</div><dc-import name="ZenPhone" theme="dark" start="recs" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1q"><div class="dv-olabel"><a class="dv-oid" href="#1q">1q</a>All events · search and filter</div><dc-import name="ZenPhone" theme="light" start="allevents" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1r"><div class="dv-olabel"><a class="dv-oid" href="#1r">1r</a>Knowledge · Forget</div><dc-import name="ZenPhone" theme="dark" start="knowledge" hint-size="410px,864px"></dc-import></div>
+</div>
+<div style="font:600 13px system-ui,sans-serif;margin:0 0 16px">Settings</div>
+<div class="dv-opts" style="margin-bottom:48px">
+<div class="dv-opt" id="1s"><div class="dv-olabel"><a class="dv-oid" href="#1s">1s</a>Settings home · search</div><dc-import name="ZenPhone" theme="light" start="settings" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1t"><div class="dv-olabel"><a class="dv-oid" href="#1t">1t</a>Phone · paired phones</div><dc-import name="ZenPhone" theme="dark" start="settings-phone" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1u"><div class="dv-olabel"><a class="dv-oid" href="#1u">1u</a>Revoke · confirmation</div><dc-import name="ZenPhone" theme="light" start="confirm-revoke" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1v"><div class="dv-olabel"><a class="dv-oid" href="#1v">1v</a>Models · pick a model</div><dc-import name="ZenPhone" theme="dark" start="settings-models" hint-size="410px,864px"></dc-import></div>
+</div>
+<div style="font:600 13px system-ui,sans-serif;margin:0 0 16px">First run and system states</div>
+<div class="dv-opts">
+<div class="dv-opt" id="1w"><div class="dv-olabel"><a class="dv-oid" href="#1w">1w</a>Welcome</div><dc-import name="ZenPhone" theme="dark" start="welcome" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1x"><div class="dv-olabel"><a class="dv-oid" href="#1x">1x</a>Scan · camera refused</div><dc-import name="ZenPhone" theme="light" start="scan-denied" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1y"><div class="dv-olabel"><a class="dv-oid" href="#1y">1y</a>Pairing error · 401 sentence verbatim</div><dc-import name="ZenPhone" theme="light" start="pair-error" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1z"><div class="dv-olabel"><a class="dv-oid" href="#1z">1z</a>ZenBot starting · memory warm-up</div><dc-import name="ZenPhone" theme="dark" start="starting" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1aa"><div class="dv-olabel"><a class="dv-oid" href="#1aa">1aa</a>Can't reach ZenBot · cached content</div><dc-import name="ZenPhone" theme="light" start="home-offline" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1ab"><div class="dv-olabel"><a class="dv-oid" href="#1ab">1ab</a>Can't reach · nothing cached</div><dc-import name="ZenPhone" theme="dark" start="unreachable" hint-size="410px,864px"></dc-import></div>
+<div class="dv-opt" id="1ac"><div class="dv-olabel"><a class="dv-oid" href="#1ac">1ac</a>Signed out</div><dc-import name="ZenPhone" theme="light" start="signed-out" hint-size="410px,864px"></dc-import></div>
+</div>
+<p class="dv-next">Try next: "make the approve gesture a slide instead of a hold" · "tablet layout for <a class="dv-oid" href="#1c">1c</a> and <a class="dv-oid" href="#1g">1g</a>" · "a components sheet"</p>
+</section>
+</x-dc>
+</body>
+</html>
