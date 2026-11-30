@@ -317,7 +317,7 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
             raise EditRefused(409, CHANGED)
         try:  # the spans of the bytes written over, read again from them
             text = styles.decode("utf-8")
-            css = design_tweaks.apply(text, design_tweaks.knobs_of(text, manifest.decode("utf-8", "replace")),
+            css = design_tweaks.apply(text, design_tweaks.knobs_of(text, manifest.decode("utf-8", "replace"), sheet=True),
                                       sheet_values)
         except (UnicodeDecodeError, PartRefused):
             raise EditRefused(409, CHANGED) from None
@@ -522,8 +522,9 @@ def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[by
                 restored: int | None = None) -> SiteVersion | None:
     """Make each file of `files` (name: (bytes as read or None when absent, new bytes or None to remove it)) as
     it will be, whole, and take one site version. Every file is checked unchanged before any is touched; removals
-    go first. A write or removal that fails, or a version that cannot be taken, puts every file already touched
-    back from the bytes read first. None when the site renders as the newest version already does."""
+    go first. Any failure (a write or removal that fails, a version that cannot be taken, a bug) puts every file
+    already touched back from the bytes read first, a page this made included; a refusal then answers 409 and
+    anything else is raised again. None when the site renders as the newest version already does."""
     for name, (old, _new) in files.items():
         p = d.folder / name
         if (old is None and not _absent(p)) or (old is not None and read_plain(p) != old):
@@ -539,7 +540,7 @@ def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[by
                 _replace(d.folder / name, new)
             done.append(name)
         return design_sites.snapshot_site(vault_root, d.slug, conv, by, restored)
-    except (OSError, SiteRefused, design_studio.SnapshotRefused):
+    except Exception as e:  # noqa: BLE001 - any failure puts the files back; a bug is raised again after
         for name in reversed(done):
             old = files[name][0]
             try:
@@ -549,4 +550,6 @@ def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[by
                     _replace(d.folder / name, old)
             except OSError:
                 pass  # that file keeps the change with no version: the next request catches it up as a version
+        if not isinstance(e, (OSError, SiteRefused, design_studio.SnapshotRefused)):
+            raise
         raise EditRefused(409, NOT_SAVED) from None

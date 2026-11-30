@@ -518,3 +518,24 @@ def test_a_plain_attachment_made_after_records_exist_is_in_no_version(vault):
     after = design_sites.history(vault, "site", conv)
     assert [(v.version, v.att_ids, v.page) for v in after] == [(v.version, v.att_ids, v.page) for v in before]
     assert "late" not in {i for v in after for i in v.att_ids}
+
+
+def test_a_record_name_over_the_version_cap_does_not_count(vault):
+    f = _site(vault, {"index.html": "<p>a</p>"})
+    assert design_sites.snapshot_site(vault, "site", None, "designer").version == 1
+    (f / ".versions" / "site-999999999.json").write_text("{}", encoding="utf-8")
+    assert design_sites.next_version(f) == 2
+    (f / "index.html").write_text("<p>b</p>", encoding="utf-8")
+    assert design_sites.snapshot_site(vault, "site", None, "designer").version == 2
+    assert [v.version for v in design_sites.read_records(f)] == [1, 2]
+
+
+def test_a_version_number_over_the_cap_is_refused(vault):
+    f = _site(vault, {"index.html": "<p>a</p>"})
+    assert design_sites.snapshot_site(vault, "site", None, "designer").version == 1
+    (f / ".versions" / "site-999999.json").write_text("{}", encoding="utf-8")  # the cap itself still counts
+    (f / "index.html").write_text("<p>b</p>", encoding="utf-8")
+    with pytest.raises(design_sites.SiteRefused) as e:
+        design_sites.snapshot_site(vault, "site", None, "designer")
+    assert str(e.value) == "This design has too many versions"
+    assert not (f / ".versions" / "site-1000000.json").exists()

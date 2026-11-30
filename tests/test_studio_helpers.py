@@ -1085,3 +1085,62 @@ async def test_a_redo_is_refused_when_the_helpers_page_changed_since(harness: Ha
     assert r.status_code == 422 and r.json()["detail"] == studio_helpers.CHANGED_SINCE
     assert about.read_text(encoding="utf-8") == ABOUT.replace("Old bio", "Hand edit")
     assert not conv.exchanges[-1].set_aside
+
+
+async def test_the_designer_is_told_the_page_the_user_is_looking_at(harness: Harness):
+    conv, _, _ = _site(harness)
+    _script(harness, _favour(), [completion("Done.")])
+    sid = (await _post(harness, "designer", conversation_id=conv.id, design_page="about.html")).json()["session_id"]
+    assert harness.sessions[sid].bot_id == "designer"
+    await harness.tasks[sid]
+    line = "The user is looking at about.html of Version 2."
+    assert line in harness.sessions[sid].design
+    prompt = "\n".join(m.content for m in harness.provider.calls[0] if isinstance(m.content, str))
+    assert line in prompt
+    _script(harness, _favour(), [completion("Done.")])
+    sid = (await _post(harness, "designer", conversation_id=conv.id)).json()["session_id"]
+    await harness.tasks[sid]
+    assert "The user is looking at" not in harness.sessions[sid].design
+    prompt = "\n".join(m.content for m in harness.provider.calls[0] if isinstance(m.content, str))
+    assert "The user is looking at" not in prompt
+
+
+async def test_a_design_page_in_a_conversation_with_no_design_is_refused(harness: Harness):
+    conv = harness.conversations.start_new("designer")
+    n = len(harness.sessions)
+    r = await _post(harness, "designer", conversation_id=conv.id, design_page="index.html")
+    assert r.status_code == 422 and r.json()["detail"] == "this conversation has no design"
+    assert len(harness.sessions) == n
+
+
+async def test_the_apply_entry_has_no_site_version_when_the_version_was_refused(harness: Harness, monkeypatch):
+    conv, _, _ = _site(harness)
+    _script(harness, _favour(copywriter=0.9), _bio_changed())
+
+    def refuse(*a, **k):
+        raise design_sites.SiteRefused("the version could not be recorded")
+    monkeypatch.setattr(design_sites, "snapshot_site", refuse)
+    sid = (await _post(harness, "designer", conversation_id=conv.id, design_page="about.html")).json()["session_id"]
+    assert harness.sessions[sid].bot_id == "copywriter"
+    await harness.tasks[sid]
+    assert (_folder(harness) / "about.html").read_bytes() == ABOUT.replace("Old bio", "New bio").encode()
+    ex = conv.exchanges[-1]
+    assert ex.outcome == "done" and "site" not in ex.attachments[0]
+    apply_entry = next(e for e in reversed(_parts(harness, sid)) if e["event"] == "apply")
+    assert apply_entry["site_version"] == 0 and apply_entry["page"] == "about.html" and "refused" not in apply_entry
+    assert "New bio" not in json.dumps(apply_entry)
+
+
+async def test_the_comments_page_wins_over_the_design_page_for_a_helpers_turn(harness: Harness):
+    conv, _, v2 = _site(harness)
+    _script(harness, _favour(copywriter=0.9), _bio_changed())
+    r = await _post(harness, "designer", conversation_id=conv.id, design_page="index.html",
+                    design_comments=[_on(v2, "about.html", "bio", "p", "Old bio")])
+    assert r.status_code == 202
+    sid = r.json()["session_id"]
+    assert harness.sessions[sid].bot_id == "copywriter"
+    await harness.tasks[sid]
+    assert any(c.startswith("Text you may change") for c in harness.sessions[sid].protected["constraints"])
+    assert '- [bio] "Old bio"' in harness.sessions[sid].protected["constraints"]
+    assert (_folder(harness) / "about.html").read_bytes() == ABOUT.replace("Old bio", "New bio").encode()
+    assert (_folder(harness) / "index.html").read_bytes() == PAGE.encode()

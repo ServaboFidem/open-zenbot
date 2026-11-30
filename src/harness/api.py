@@ -7,7 +7,7 @@ that holds one, and nothing serializes the provider.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import base64
 import binascii
 import hashlib
@@ -1357,7 +1357,16 @@ class Harness:
     def take_site_version(self, bot: Bot, session: Session, conv: Any, attached: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """When the task attached copies of the conversation's design, take one site version of the design folder
         and replace those copies with one site attachment opening on the last page attached. A site that is
-        refused leaves the attachments as they are."""
+        refused, or any other failure, leaves the attachments as they are. Never raises: it runs in a task's
+        `finally` before the exchange is finished, which must always happen."""
+        try:
+            return self._take_site_version(bot, session, conv, attached)
+        except Exception as e:  # noqa: BLE001 - the exchange must still be finished
+            with suppress(Exception):
+                self.ledger.append(Kind.error, bot.id, session.id, where="site_version", error=type(e).__name__)
+            return attached
+
+    def _take_site_version(self, bot: Bot, session: Session, conv: Any, attached: list[dict[str, Any]]) -> list[dict[str, Any]]:
         root = self.config.vault_root
         found = [(i, rev) for i, a in enumerate(attached) if (rev := design_studio.revision_of(root, Path(a["path"])))]
         if not found:
@@ -1402,7 +1411,7 @@ class Harness:
         protected: dict[str, Any] | None = None, pinned_skills: list[str] | None = None,
         comments: list[dict[str, str]] | None = None, addendum: str = "",
         owner: Bot | None = None, part: PartTurn | None = None, brief: str = "", recall_query: str = "",
-        answers_to: str = "", files: list[tuple[chat_files.Upload, bytes]] | None = None,
+        answers_to: str = "", files: list[tuple[chat_files.Upload, bytes]] | None = None, looking: str = "",
     ) -> Session:
         """Run a task for a bot. `owner` is the conversation's owner when it is another bot: `bot` then acts
         in that conversation as a helper (no design folder or design system block, no turn note). It joins the bot's current conversation (or
@@ -1415,7 +1424,8 @@ class Harness:
         searches instead of the task (the events routine's is the user's interests text). `files` are the uploads
         the user sent, read once by the route: `task` is the typed text, which the exchange keeps; the session's
         task adds one `Attached:` line per file, pinned as constraints, and the turn carries their text and
-        pictures (never kept)."""
+        pictures (never kept). `looking` is the one context line naming the page the design pane shows ("The user
+        is looking at <page> of Version <n>."), for the studio bot's own task."""
         files = list(files or [])
         user_text = task
         vault = self.config.vault_root
@@ -1457,6 +1467,8 @@ class Harness:
             folder = self._design_folder(bot, conv, task, session.id)
             if folder:  # first in the context, before any design system
                 session.design = "\n\n".join(p for p in (design_studio.folder_block(folder), session.design) if p)
+            if looking:
+                session.design = "\n\n".join(p for p in (session.design, looking) if p)
         if addendum or brief:
             session.recall_query = task  # recall searches the user's words, not the comment block
         if recall_query:
@@ -1921,7 +1933,8 @@ def _looks_like_text(raw: bytes) -> bool:
 def create_app(h: Harness) -> FastAPI:
     def _attachment_view(a: dict[str, Any], versions: dict[str, int] | None = None) -> dict[str, Any]:
         """What the GUI sees of an attachment: a name, never the path; a design copy gives its original name and
-        the site version it shows (`versions` maps an attachment id to its site version)."""
+        the site version it shows (`versions` maps an attachment id to its site version). A copy no site version
+        holds shows with no version: its own copy number is never offered as one."""
         site = design_sites.site_ref(a)
         if site is not None:
             return {"id": a["id"], "title": a["title"], "name": site[2], "design": site[0], "version": site[1],
@@ -1930,7 +1943,8 @@ def create_app(h: Harness) -> FastAPI:
         view: dict[str, Any] = {"id": a["id"], "title": a["title"], "name": rev[2] if rev else Path(a["path"]).name}
         if rev:
             view["design"], view["page"] = rev[0], rev[2]
-            view["version"] = (versions or {}).get(a["id"], rev[1])
+            if a["id"] in (versions or {}):
+                view["version"] = versions[a["id"]]
         return view
 
     def _designs_view(c: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -3582,7 +3596,7 @@ def create_app(h: Harness) -> FastAPI:
             data = design_sites.page_html(root, slug, v, page, bridge=studio)
         except KeyError:
             raise HTTPException(404, design_sites.NOT_IN_VERSION.format(n=n)) from None
-        except design_sites.SiteRefused:
+        except (design_sites.SiteRefused, design_studio.SnapshotRefused):  # a linked `.versions` is no copy to read
             raise HTTPException(409, "This page cannot be shown.") from None
         return Response(data, media_type="text/html", headers={
             "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
@@ -3791,6 +3805,17 @@ def create_app(h: Harness) -> FastAPI:
             return None
         return next(iter(pages)) if pages else (body.design_page or v.entry)
 
+    def _looking(bot: Bot, body: TaskIn, conv: Any) -> str:
+        """The context line naming the page the design pane shows, for a task that goes to the Designer itself:
+        the page and number from the newest site version, checked again here (after the routing await). The page
+        passes the page rule, so the line carries no free text."""
+        if not body.design_page or conv is None or conv.owner != bot.id:
+            return ""
+        found = design_sites.newest(h.config.vault_root, conv)
+        if found is None or body.design_page not in found[1].pages:
+            return ""
+        return f"The user is looking at {body.design_page} of Version {found[1].version}."
+
     @app.post("/bots/{bot_id}/tasks", status_code=202)
     async def start_task(bot_id: str, body: TaskIn) -> dict[str, Any]:
         bot = _bot(h, bot_id)
@@ -3837,10 +3862,12 @@ def create_app(h: Harness) -> FastAPI:
             if helped is not None:
                 return {"session_id": helped.id, "state": str(helped.state)}
             _require_idle(bot, body, conv)  # the routing await may have let another task start
+            looking = _looking(bot, body, conv)
         else:
             # everything is checked; from here no await until the task starts, so nothing else can start
             # only the helper's page goes back, from the copy the version it started from holds
             conv = redo.conv
+            looking = ""
             if why := studio_helpers.restore(h.config.vault_root, redo.copy, redo.earlier):
                 raise HTTPException(422, why)
             h.conversations.set_aside(conv.id, body.redo_of)
@@ -3851,7 +3878,8 @@ def create_app(h: Harness) -> FastAPI:
                                    in_conversation=body.conversation,
                                    protected=body.protected.model_dump() if body.protected else None,
                                    comments=comments,
-                                   addendum=addendum, answers_to=body.answers_to or "", files=files)
+                                   addendum=addendum, answers_to=body.answers_to or "", files=files,
+                                   looking=looking)
         except KeyError:
             raise HTTPException(404, "no such conversation") from None
         return {"session_id": session.id, "state": str(session.state)}

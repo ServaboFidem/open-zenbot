@@ -539,6 +539,15 @@ def test_a_save_across_pages_is_one_site_version_opening_on_the_first_page(tmp_p
     assert sorted(p.name for p in (s.folder / ".versions").glob("site-*.json")) == ["site-1.json", "site-2.json"]
 
 
+def test_a_style_sheet_with_a_dark_mode_root_keeps_its_knobs_and_saves_into_the_first_rule(tmp_path):
+    dark = "@media (prefers-color-scheme: dark) {\n  :root {\n    --accent: #93c5fd;\n  }\n}\n"
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")}, SITE_CSS + dark, SITE_MANIFEST)
+    assert [t["var"] for t in slots_view(s.vault, s.conv, "index.html")["tweaks"]] == ["--accent"]
+    made = save(s.vault, s.conv, 1, {}, {"--accent": "#c2410c"})
+    assert (made.version, made.tweaks) == (2, ["--accent"])
+    assert (s.folder / "styles.css").read_text(encoding="utf-8") == SITE_CSS.replace("#2f6feb", "#c2410c") + dark
+
+
 def test_slots_view_of_a_page_and_a_page_not_in_the_version(tmp_path):
     s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")},
               SITE_CSS, SITE_MANIFEST)
@@ -824,3 +833,32 @@ def test_zip_bytes_of_a_page_gone_from_the_folder_is_refused(tmp_path):
     with pytest.raises(EditRefused) as e:
         studio_edits.zip_bytes(s.vault, s.conv)
     assert (e.value.status, e.value.message) == (409, "Ask the Designer to show the design again.")
+
+
+def _without_about(tmp_path: Path) -> SimpleNamespace:
+    """Version 1: index.html and about.html; Version 2 (a catch-up): about.html removed."""
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
+    (s.folder / "about.html").unlink()
+    v = catch_up(s.vault, s.conv)
+    _attach(s, v, "index.html")
+    return s
+
+
+@pytest.mark.parametrize("error", [design_sites.SiteRefused("no"), RuntimeError("a bug")])
+def test_a_restore_that_made_a_page_and_then_failed_takes_the_page_out_again(tmp_path, monkeypatch, error):
+    s = _without_about(tmp_path)
+    before = _all(s)
+    assert not (s.folder / "about.html").exists()
+
+    def fail(*_a, **_k):
+        assert (s.folder / "about.html").exists()  # written back before the version is taken
+        raise error
+
+    monkeypatch.setattr(studio_edits.design_sites, "snapshot_site", fail)
+    with pytest.raises((EditRefused, RuntimeError)) as e:
+        restore(s.vault, s.conv, 1, 2)
+    if isinstance(error, RuntimeError):
+        assert e.value is error  # not a refusal: raised again once the files are back
+    else:
+        assert (e.value.status, e.value.message) == (409, studio_edits.NOT_SAVED)
+    assert not (s.folder / "about.html").exists() and _all(s) == before

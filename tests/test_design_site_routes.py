@@ -317,3 +317,44 @@ async def test_a_helpers_version_is_by_its_bot_id(harness):
     assert out[0]["site"] is True and out[0]["version"] == 1
     assert design_sites.read_records(folder)[0].by == "copywriter"
     assert [e for e in _edits(harness) if e["event"] == "version"][0]["by"] == "copywriter"
+
+
+async def test_an_unexpected_failure_taking_the_site_version_still_ends_the_exchange(client, harness, monkeypatch):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("secret detail /a/path")
+    monkeypatch.setattr(design_sites, "snapshot_site", boom)
+    await _task(client, harness, cid, ["index.html"])
+    ex = harness.conversations.get(cid).exchanges[-1]
+    assert ex.outcome == "done" and [Path(a["path"]).name for a in ex.attachments] == ["1.index.html"]
+    assert "site" not in ex.attachments[0]
+    errs = [e.data for e in harness.ledger.iter() if e.kind == "error" and e.data.get("where") == "site_version"]
+    assert errs == [{"where": "site_version", "error": "RuntimeError"}]
+
+
+async def test_a_page_whose_copy_cannot_be_read_safely_is_409_not_500(client, site, monkeypatch):
+    cid, _ = site
+
+    def refuse(*a, **k):
+        raise design_sites.design_studio.SnapshotRefused("designs/site/.versions is a link")
+    monkeypatch.setattr(design_sites, "page_html", refuse)
+    r = await client.get(f"/conversations/{cid}/design/v/1/index.html")
+    assert r.status_code == 409 and r.json()["detail"] == "This page cannot be shown."
+    assert ".versions" not in r.text
+
+
+async def test_a_design_copy_in_no_site_version_shows_with_no_version(client, harness):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    (folder / "index.html").write_text(_page("Home 2"), encoding="utf-8")
+    copy = design_sites.design_studio.snapshot(harness.config.vault_root.resolve(), folder / "index.html")
+    assert copy.name == "2.index.html"
+    harness.conversations.begin("des", "punch it up", session_id="s9", conv_id=cid, bot="copywriter")
+    harness.conversations.finish(cid, "s9", "done", "Rewrote.", attachments=[{"id": "h9", "title": "Home", "path": str(copy)}])
+    body = (await client.get(f"/conversations/{cid}")).json()
+    (att,) = body["exchanges"][-1]["attachments"]
+    assert (att["id"], att["design"], att["page"]) == ("h9", "site", "index.html") and "version" not in att
+    assert body["exchanges"][-2]["attachments"][0]["version"] == 1

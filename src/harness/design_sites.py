@@ -43,6 +43,8 @@ def page_name_ok(name: Any) -> bool:
     stem = name[: name.rindex(".")]
     return not stem.endswith((" ", ".")) and not _RESERVED.fullmatch(stem.split(".")[0].rstrip(" "))
 _RECORD = re.compile(r"site-([0-9]{1,9})\.json")
+MAX_VERSION = 999_999  # a record named over it is not counted, and no version is taken above it
+TOO_MANY = "This design has too many versions"
 
 
 class SiteRefused(Exception):
@@ -172,7 +174,8 @@ def _shape_ok(n: int, rec: Any) -> SiteVersion | None:
 def _record_files(folder: Path) -> list[Path]:
     try:
         vdir = design_studio.versions_dir(folder)
-        return [p for p in vdir.iterdir() if _RECORD.fullmatch(p.name)] if vdir.is_dir() else []
+        return [p for p in vdir.iterdir()
+                if (m := _RECORD.fullmatch(p.name)) and int(m.group(1)) <= MAX_VERSION] if vdir.is_dir() else []
     except (SnapshotRefused, OSError):
         return []
 
@@ -195,7 +198,8 @@ def read_records(folder: Path) -> list[SiteVersion]:
 
 
 def next_version(folder: Path) -> int:
-    """One above the highest `site-<n>.json` file number present, valid or not."""
+    """One above the highest `site-<n>.json` file number present, valid or not; a name over `MAX_VERSION` is not
+    counted, so a planted `site-999999999.json` cannot stop the numbers."""
     return max((int(p.name[5:-5]) for p in _record_files(folder)), default=0) + 1
 
 
@@ -306,7 +310,10 @@ def snapshot_site(vault_root: Path, slug: str, conv: Any | None, by: str, restor
             removed.append(shared)
         elif new is not None and was is not None and new != was:
             changed.append(shared)
-    v = SiteVersion(next_version(folder), page_copies, s_copy, t_copy, tuple(sorted(changed)), tuple(sorted(added)),
+    n = next_version(folder)
+    if n > MAX_VERSION:
+        raise SiteRefused(TOO_MANY)
+    v = SiteVersion(n, page_copies, s_copy, t_copy, tuple(sorted(changed)), tuple(sorted(added)),
                     tuple(sorted(removed)), entry_of(names), by, restored)
     _write_record(vdir, v)
     return v
@@ -511,7 +518,7 @@ def live_knobs(folder: Path, pages: list[str]) -> tuple[str, list[design_tweaks.
     ("inline", knobs) read from the entry page's own tweaks blocks."""
     styles, tweaks = _shared(folder)
     if styles is not None and tweaks is not None:
-        found = design_tweaks.knobs_of(styles.decode("utf-8"), tweaks.decode("utf-8", "replace"))
+        found = design_tweaks.knobs_of(styles.decode("utf-8"), tweaks.decode("utf-8", "replace"), sheet=True)
         if found:
             return "styles", found
     if not pages:
