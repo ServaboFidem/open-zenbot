@@ -365,3 +365,30 @@ def test_a_history_with_no_conversation_or_no_attachments_is_empty(vault):
     assert design_sites.derive(vault, "site", None) == []
     assert design_sites.designs_of(vault, _conv(_ex())) == []
     assert design_sites.newest(vault, _conv(_ex())) is None
+
+
+def test_a_mixed_old_design_keeps_its_numbers_and_the_legacy_page_is_removed_from_the_next_version(vault):
+    conv = _conv(_ex(_att(vault, "site", "Landing.HTML", "1", "a1")), _ex(_att(vault, "site", "Landing.HTML", "2", "a2")),
+                 _ex(_att(vault, "site", "index.html", "idx", "a3")))
+    before = design_sites.history(vault, "site", conv)
+    assert [v.version for v in before] == [1, 2, 3]
+    (vault / "designs/site/index.html").write_text("changed")
+    v = design_sites.snapshot_site(vault, "site", conv, "you")
+    assert v.version == 4 and v.pages == {"index.html": "2.index.html"} and "Landing.HTML" in v.removed
+    after = design_sites.history(vault, "site", conv)
+    assert [x.version for x in after] == [1, 2, 3, 4]
+    for b, a in zip(before, after):
+        assert (b.version, b.pages, b.by, b.att_ids, b.page) == (a.version, a.pages, a.by, a.att_ids, a.page)
+    assert (vault / "designs/site/Landing.HTML").read_text() == "2"  # the legacy file is never touched
+
+
+def test_a_derived_map_of_twenty_one_pages_is_still_written(vault):
+    conv = _conv(*[_ex(_att(vault, "site", f"p{i:02}.html", "x", f"a{i}")) for i in range(21)])
+    for p in (vault / "designs/site").glob("p*.html"):
+        if p.name == "p20.html":
+            p.unlink()
+    (vault / "designs/site/p00.html").write_text("changed")
+    v = design_sites.snapshot_site(vault, "site", conv, "you")
+    assert v.version == 22
+    assert [r.version for r in design_sites.read_records(vault / "designs/site")] == list(range(1, 23))
+    assert len(design_sites.read_records(vault / "designs/site")[20].pages) == 21

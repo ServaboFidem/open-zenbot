@@ -26,6 +26,7 @@ BY_CATCH_UP = "catch_up"
 BY_RESTORE = "restore"
 NOT_IN_VERSION = "This page is not in Version {n}."
 
+_LEGACY_PAGE = re.compile(r"[^/\\\x00]{1,200}\.html?", re.IGNORECASE)  # a page name an old per-file copy could have
 _RECORD = re.compile(r"site-([0-9]{1,9})\.json")
 
 
@@ -125,10 +126,10 @@ def _shape_ok(n: int, rec: Any) -> SiteVersion | None:
     if not isinstance(rec, dict) or rec.get("version") != n or isinstance(rec.get("version"), bool):
         return None
     pages, styles, tweaks = rec.get("pages"), rec.get("styles"), rec.get("tweaks")
-    if not isinstance(pages, dict) or not pages or len(pages) > MAX_PAGES:
+    if not isinstance(pages, dict) or not pages:
         return None
     for page, copy in pages.items():
-        if not (isinstance(page, str) and PAGE.fullmatch(page) and _copy_named(copy, page)):
+        if not (isinstance(page, str) and (PAGE.fullmatch(page) or _LEGACY_PAGE.fullmatch(page)) and not page.startswith(".") and _copy_named(copy, page)):
             return None
     for val, shared in ((styles, STYLES), (tweaks, TWEAKS)):
         if val is not None and not _copy_named(val, shared):
@@ -294,13 +295,11 @@ def _write_record(vdir: Path, v: SiteVersion) -> None:
 
 def _build_records(vault_root: Path, slug: str, folder: Path, vdir: Path, conv: Any | None) -> None:
     """Once, when the folder has no `site-*.json` at all: write the versions old attachments make as records, so
-    the numbers `history` already answered stay. Nothing is written unless every derived version is a valid
-    record (an old upper-case page name is not), so the numbering is never half built."""
+    the numbers `history` already answered stay. Every derived version is written under its own number; records
+    accept an old page name (`Landing.HTML`) and any page count."""
     if conv is None or _record_files(folder):
         return
     versions = derive(vault_root, slug, conv)
-    if not all(_shape_ok(v.version, v.record()) is not None for v in versions):
-        return
     for v in versions:
         _write_record(vdir, v)
 
