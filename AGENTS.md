@@ -5,7 +5,7 @@ name each top-level system and run the harness and the tests.
 
 | Path | What |
 | --- | --- |
-| `src/harness/` | Bot, task loop, approvals, pause, tools, HTTP API (`api.py`), the API's sign-in (`auth.py`: the token, signed URLs and the check every request passes; see `### Signing in to the harness API`), entry point (`main.py`), MCP client (`mcp_client.py`), MCP keys (`mcp_keys.py`) and host dependencies (`host_deps.py`, `tool_paths.py`); conversations, routines (`scheduler.py`), the onboarding interview, model roles; the guards (`allowed_folders.py`, `write_guard.py`, `magick_guard.py`, `ocr_guard.py`); the design studio (`design_studio.py`: numbered copies, comment block, preview bridge `design_bridge.js`; `design_systems.py`: loading and checking design systems; `design_html.py`: the HTML scan; `design_images.py`: pictures as files; `design_parts.py`: slots, worksheet, apply; `studio_helpers.py`: a helper's turn, apply and restore; `studio_help.py`: routing a revision; `studio_edits.py`: the user's own changes, restore, catch-up and the ZIP; `design_tweaks.py`: the tweak knobs a design declares); files attached in chat: `chat_files.py` (checks, WebP conversion, link-safe reads), `upload_routes.py` (the `/uploads` routes), `chat_turn.py` (what a message's files add to the turn); coding agents: `agent_clis.py` (find, sign-in, switches), `delegation.py` (the `delegate` tool, runner, folder rules), `dream_routes.py` (the `/dream` routes); the summary model's context: `summary_context.py` (`SummaryContext`; see `### The summary model's context`) |
+| `src/harness/` | Bot, task loop, approvals, pause, tools, HTTP API (`api.py`), the API's sign-in (`auth.py`: the token, signed URLs and the check every request passes; see `### Signing in to the harness API`), paired phones and the pairing code (`phones.py`: `PhoneStore`, `Pairing`) and their `/phones` routes (`phone_routes.py`), the Host check in front of the whole app (`hosts.py`: `HostCheck`; see `### Reaching ZenBot from a phone`), entry point (`main.py`), MCP client (`mcp_client.py`), MCP keys (`mcp_keys.py`) and host dependencies (`host_deps.py`, `tool_paths.py`); conversations, routines (`scheduler.py`), the onboarding interview, model roles; the guards (`allowed_folders.py`, `write_guard.py`, `magick_guard.py`, `ocr_guard.py`); the design studio (`design_studio.py`: numbered copies, comment block, preview bridge `design_bridge.js`; `design_systems.py`: loading and checking design systems; `design_html.py`: the HTML scan; `design_images.py`: pictures as files; `design_parts.py`: slots, worksheet, apply; `studio_helpers.py`: a helper's turn, apply and restore; `studio_help.py`: routing a revision; `studio_edits.py`: the user's own changes, restore, catch-up and the ZIP; `design_tweaks.py`: the tweak knobs a design declares); files attached in chat: `chat_files.py` (checks, WebP conversion, link-safe reads), `upload_routes.py` (the `/uploads` routes), `chat_turn.py` (what a message's files add to the turn); coding agents: `agent_clis.py` (find, sign-in, switches), `delegation.py` (the `delegate` tool, runner, folder rules), `dream_routes.py` (the `/dream` routes); the summary model's context: `summary_context.py` (`SummaryContext`; see `### The summary model's context`) |
 | `src/providers/` | Provider interface, registry, provider store (`providers.json`) and secrets, OpenRouter and OpenAI-compatible adapters, model listing and probing, the image provider, the speech provider (`speech.py`), Langfuse tracing, LM Studio's model list (`lmstudio.py`: the only code that reads its `/api/v1/models` and `/api/v0/models`) |
 | `src/decider/` | Decider interface, scorer registry (each scorer names the provider kinds its model may be on, `registry.provider_kinds`), skill and MCP routing (band and floor), skill-to-bot fit, supervisor, `answers.py` (typed answers from a probability per option), `adapters/`: `decision_model.py` (`openrouter-decision-1`, OpenRouter's Decisions API), `letter_model.py` (`letter-logprobs`, a local decision model asked through chat) and `systemone.py` (`systemone`, a local server's own decision route); see `### Local decision models` |
 | `src/context/` | Compaction, the protected (pinned) task, transcript rendering, the fitting rules for a summary model's context (`fit.py`) |
@@ -18,18 +18,19 @@ name each top-level system and run the harness and the tests.
 | `src/skills/` | `SKILL.md` loader and catalog; recorder |
 | `src/mail/` | AgentMail inbox settings, client, service, `/agentmail` routes and scheduled digest delivery (`morning_delivery.py`); see `### AgentMail` |
 | `src/telnyx/` | Telnyx text reminders: settings, the key and the sending number (`settings.py`), the client (`client.py`), the text and its length in SMS segments (`texts.py`), the send record (`record.py`), what is due from the calendar (`due.py`), the service and its loop (`service.py`) and the `/telnyx` routes (`routes.py`); see `### Telnyx text reminders` |
+| `src/tailscale/` | Tailscale on this computer, for reaching ZenBot from a phone: the only code that runs the `tailscale` program (`cli.py`: `TailscaleCli`), what its two JSON answers mean (`state.py`: `read`, `ours`, the states and their sentences), the read every 60 s and the serve switch (`service.py`: `TailscaleService`) and the `/tailscale` routes (`routes.py`); see `### Reaching ZenBot from a phone` |
 | `src/sonos/` | Sonos control over SoCo: settings (`settings.py`), the device boundary (`devices.py`), the service that finds speakers (`service.py`), the `sonos_*` tools and the volume ceiling (`tools.py`) and the `/sonos` routes (`routes.py`); see `### Sonos` |
 | `src/speakers/` | Wi-Fi speakers (finding only, nothing played): settings and the speaker record (`settings.py`), the three finders behind one `Finder` protocol (`finders.py`, the only importer of pyatv, pychromecast, async_upnp_client and zeroconf), the service with a look per speaker type and the one default (`service.py`) and the `/speakers` routes (`routes.py`); see `### Wi-Fi speakers` |
 | `src/briefing/` | The spoken morning briefing on the Sonos speakers: the three files (`settings.py`: `Briefing`, `BriefingStore`, `BriefingState`, `ToldJokes`), the words (`content.py`), the runner (`service.py`: `BriefingService`) and the `/briefings` routes (`routes.py`); the clip listener is `src/sonos/clip_server.py` and the announcement `SonosTools.announce`; see `### Spoken briefings` |
 | `src/kokoro/` | Speech made on this computer by Kokoro on onnxruntime, for Read aloud: the pinned model files, their download and removal (`model.py`: `KokoroModel`), and the engine with the 28 English voices (`engine.py`: `KokoroEngine`, the only importer of `kokoro_onnx` and `onnxruntime`); see `### Reading replies aloud`. The splitting into pieces and the reading itself are in `src/generation/speech.py`, the routes in `src/harness/speech_routes.py` |
 | `src/vault_settings.py` | `settings_dir` (the settings folder beside the vault) and `migrate` |
-| `src/gui/` + `src/electron/` | OpenZenBot workspace GUI (built into `dist/`, assets in `src/assets/`; the harness's sign-in on the page side: the token and the bearer in `api.js` (`harnessToken`, `createApi`, `fetchUrl`), the URL signer `url-sign.js` and the fetch-based reader of the server-sent streams `event-stream.js`, see `### Signing in to the harness API`; the design pane is `DesignPane.jsx` + `design.js`, with the editor `DesignEditor.jsx`, `TweaksPanel.jsx`, `DesignPendingBar.jsx`, `DesignCompare.jsx` and `ExportMenu.jsx`, and its unsaved changes decided in `design-edits.js`, the question forms `QuestionForm.jsx` + `question-form.js`, the design system picker `DesignSystemPicker.jsx`, the Design page (in `app.jsx`: a card per design from `GET /designs`, and New design, which opens the studio bot in a fresh conversation), the chat composer's files `chat-files.js` (chips, limits, the blind-model note; wired in `app.jsx`, checked by `tests/gui/chat-files.test.mjs`), the Settings home screen `SettingsHome.jsx` + `settings-index.js` (icon tiles and a search over a hand-kept index: a new settings section adds an entry to `SECTIONS` and puts `id={anchorId(panel, title)}` on its element; provider and tool cards carry `providerAnchor(id)` and `toolAnchor(id)` (both on the Models page) and reach the search through `liveSections`; a search hit or link opens the tab its section is on (`tabOf`); checked by `tests/gui/settings-index.test.mjs`), the Models page `ModelsPage.jsx` (tabs Jobs and Providers, the tab held in `app.jsx` `modelsTab` and picked by `tabOf`: Jobs holds `ModelSettings.jsx` `JobModels` and the image and speech cards `ToolCard.jsx`, Providers `ModelProvidersTab`), the Notifications page `NotificationsPage.jsx` (tabs Spoken briefing, Morning digest and Text reminders, the tab held in `app.jsx` `notificationsTab` and picked by `tabOf`: the briefing `BriefingsSection.jsx`, the Weather and Daily email sections `MorningSettings.jsx`, and `TextReminders.jsx`; checked by `tests/gui/notifications.test.mjs`), the Programs page `AgentSettings.jsx` `ProgramsPage` (the coding agents, with `agents.js`, then ImageMagick's path), the approval dialog `ApprovalDialog.jsx` + `approval-dialog.js` (any pending approval opens it over whatever page is open, oldest first; `app.jsx` reads `GET /approvals` every 5 s while online and on a live `approval_request` event; closing it or Decide later decides nothing and puts that request off until a reload; it does not open on the Approvals page; never seen on screen with a real approval), program paths `program-paths.js`, the Events page `events/` (`EventsArea.jsx`, `CalendarView.jsx`, `CalendarGrid.jsx`, `EventDialog.jsx`, the date rules `dates.js`, the status line `page-state.js`) and the Calendar settings panel `CalendarSettings.jsx` + `calendar-settings.js`, both through `calendar-api.js`) and Electron shell (`harness-auth.cjs` makes the run's sign-in token, signs URLs, holds the one gate every main-process call to the harness asks (`createGate`), checks the harness's ready line (`readyProof`), and reads developer mode's token from stdin or a one-time file; `frame-nav.cjs` limits where a framed page may go; `export-design.cjs` renders a design as PDF or PNG in an offscreen window (`makeExportWindow` and `exportSession` in `main.cjs`); `open-vault.cjs` opens the vault's root in the OS file manager for the home page's Browse your vault button, shown in the desktop app only: the page sends no path, the folder is `ZEN_VAULT` as the main process reads it, checked by `tests/gui/open-vault.test.mjs`; the installed app's side is in `## Installed app`: `main.cjs`, `managed*.cjs`, `setup.cjs`, `runtime-paths.cjs`, `harness-process.cjs`, `update-check.cjs`, `download.cjs`, `pins.json`, and the setup page `setup-view.js`) (the Your Recommendations tab (once Discover) `events/DiscoverView.jsx`, `EventCard.jsx`, `SignupDialog.jsx` with its decisions in `events/discover.js`, and the All Events tab `events/AllEventsView.jsx` with its event panel `EventPanel.jsx` and its decisions in `events/all-events.js`, both through `discover-api.js`; the Event discovery section of Settings > Calendar `DiscoverySettings.jsx` + `discovery-settings.js`) (AgentMail: the section at the top of Settings > Connected apps `MailSettings.jsx`, the AgentMail page `MailPage.jsx` (shown in the navigation below Conversations once a key is saved and an inbox chosen), their decisions in `mail.js` and styles in `mail.css`, through `mail-api.js`) (Telnyx: the account section of Settings > Connected apps `TelnyxSettings.jsx` (the key and the sending number) and the Text reminders section of Settings > Notifications `TextReminders.jsx` (the phone, when to text, the test text, the status), their decisions in `telnyx.js`, through `telnyx-api.js`; the desktop app saves the owner's phone through `src/electron/telnyx-texts.cjs`) (Sonos: the Sonos section of Settings > Speakers `SonosSettings.jsx`, its decisions in `sonos.js`, and the Music > Sonos page `SonosPage.jsx` with its decisions in `sonos-panel.js` and styles in `sonos.css`, both through `sonos-api.js`) (Wi-Fi speakers: the Wi-Fi speakers section of Settings > Speakers, below Sonos, `WifiSpeakers.jsx`, its decisions in `wifi-speakers.js`, through `speakers-api.js`) (Read aloud: the card on Settings > Models > Jobs (`ToolCard.jsx`), its voice on this computer in `ReadAloudLocal.jsx`, its decisions in `speech-settings.js`, and the player and reader in `speech.js`) (the Dreaming section of Settings > Memory `DreamSection.jsx` + `dream.js`; the Electron main process reports idle time through `idle-report.cjs`) (SkillTuner: the SkillTuner tab of Settings > Skills (`SkillsPage.jsx`, tabs Main and SkillTuner), holding its switch `SkillTunerSection.jsx`, its sources `SkillDiscovery.jsx` (agentskills.finance and the GitHub repositories) and its suggestion cards `TunerSuggestions.jsx`; the waiting count on Settings, the Skills tile, the tab and the Overview; their decisions in `skilltuner.js`, through `api.tuner`; checked by `tests/gui/skilltuner.test.mjs`; seen once in a browser, see `### SkillTuner`) (Spoken briefings: the Spoken briefing tab of Settings > Notifications `BriefingsSection.jsx` and its form `BriefingDialog.jsx`, their decisions in `briefings.js`, through `briefings-api.js`; the Electron side keeps ZenBot ready for a briefing in `briefing-keeper.cjs`, `autostart.cjs` and `tray.cjs`) (the tray: closing the window hides it to the system tray and ZenBot keeps running, since the harness, reminders and briefings need it up (`tray.cjs`: `openTray`, `createTray`, `closeToTray`, `allClosed`, `startsHidden`); the tray's right-click menu is Open ZenBot and Quit ZenBot, a click on the icon opens the window, and the first hide shows one notice, once ever, remembered in `<userData>/tray.json`; only Quit ZenBot, or the operating system ending the session, stops the app; when no tray can be made (`openTray` logs the error's message only), the app starts without one, closing the window quits it and a `--hidden` start shows the window, so it never runs invisibly; developer mode takes the single-instance lock too, so a second launch hands over to the first and quits; tested in `tests/gui/tray.test.mjs`) (the summary model's context: `summary-context.js` (the chat notice, the card line and the dialog's facts and advice) and `SummaryContextDialog.jsx`, wired in `app.jsx` and `ModelSettings.jsx` `JobModels`; see `### The summary model's context`) |
+| `src/gui/` + `src/electron/` | OpenZenBot workspace GUI (built into `dist/`, assets in `src/assets/`; the harness's sign-in on the page side: the token and the bearer in `api.js` (`harnessToken`, `createApi`, `fetchUrl`), the URL signer `url-sign.js` and the fetch-based reader of the server-sent streams `event-stream.js`, see `### Signing in to the harness API`; the design pane is `DesignPane.jsx` + `design.js`, with the editor `DesignEditor.jsx`, `TweaksPanel.jsx`, `DesignPendingBar.jsx`, `DesignCompare.jsx` and `ExportMenu.jsx`, and its unsaved changes decided in `design-edits.js`, the question forms `QuestionForm.jsx` + `question-form.js`, the design system picker `DesignSystemPicker.jsx`, the Design page (in `app.jsx`: a card per design from `GET /designs`, and New design, which opens the studio bot in a fresh conversation), the chat composer's files `chat-files.js` (chips, limits, the blind-model note; wired in `app.jsx`, checked by `tests/gui/chat-files.test.mjs`), the Settings home screen `SettingsHome.jsx` + `settings-index.js` (icon tiles and a search over a hand-kept index: a new settings section adds an entry to `SECTIONS` and puts `id={anchorId(panel, title)}` on its element; provider and tool cards carry `providerAnchor(id)` and `toolAnchor(id)` (both on the Models page) and reach the search through `liveSections`; a search hit or link opens the tab its section is on (`tabOf`); checked by `tests/gui/settings-index.test.mjs`), the Models page `ModelsPage.jsx` (tabs Jobs and Providers, the tab held in `app.jsx` `modelsTab` and picked by `tabOf`: Jobs holds `ModelSettings.jsx` `JobModels` and the image and speech cards `ToolCard.jsx`, Providers `ModelProvidersTab`), the Notifications page `NotificationsPage.jsx` (tabs Spoken briefing, Morning digest and Text reminders, the tab held in `app.jsx` `notificationsTab` and picked by `tabOf`: the briefing `BriefingsSection.jsx`, the Weather and Daily email sections `MorningSettings.jsx`, and `TextReminders.jsx`; checked by `tests/gui/notifications.test.mjs`), the Programs page `AgentSettings.jsx` `ProgramsPage` (the coding agents, with `agents.js`, then ImageMagick's path), the approval dialog `ApprovalDialog.jsx` + `approval-dialog.js` (any pending approval opens it over whatever page is open, oldest first; `app.jsx` reads `GET /approvals` every 5 s while online and on a live `approval_request` event; closing it or Decide later decides nothing and puts that request off until a reload; it does not open on the Approvals page; never seen on screen with a real approval), program paths `program-paths.js`, the Events page `events/` (`EventsArea.jsx`, `CalendarView.jsx`, `CalendarGrid.jsx`, `EventDialog.jsx`, the date rules `dates.js`, the status line `page-state.js`) and the Calendar settings panel `CalendarSettings.jsx` + `calendar-settings.js`, both through `calendar-api.js`) and Electron shell (`harness-auth.cjs` makes the run's sign-in token, signs URLs, holds the one gate every main-process call to the harness asks (`createGate`), checks the harness's ready line (`readyProof`), and reads developer mode's token from stdin or a one-time file; `frame-nav.cjs` limits where a framed page may go; `export-design.cjs` renders a design as PDF or PNG in an offscreen window (`makeExportWindow` and `exportSession` in `main.cjs`); `open-vault.cjs` opens the vault's root in the OS file manager for the home page's Browse your vault button, shown in the desktop app only: the page sends no path, the folder is `ZEN_VAULT` as the main process reads it, checked by `tests/gui/open-vault.test.mjs`; the installed app's side is in `## Installed app`: `main.cjs`, `managed*.cjs`, `setup.cjs`, `runtime-paths.cjs`, `harness-process.cjs`, `update-check.cjs`, `download.cjs`, `pins.json`, and the setup page `setup-view.js`) (the Your Recommendations tab (once Discover) `events/DiscoverView.jsx`, `EventCard.jsx`, `SignupDialog.jsx` with its decisions in `events/discover.js`, and the All Events tab `events/AllEventsView.jsx` with its event panel `EventPanel.jsx` and its decisions in `events/all-events.js`, both through `discover-api.js`; the Event discovery section of Settings > Calendar `DiscoverySettings.jsx` + `discovery-settings.js`) (AgentMail: the section at the top of Settings > Connected apps `MailSettings.jsx`, the AgentMail page `MailPage.jsx` (shown in the navigation below Conversations once a key is saved and an inbox chosen), their decisions in `mail.js` and styles in `mail.css`, through `mail-api.js`) (Telnyx: the account section of Settings > Connected apps `TelnyxSettings.jsx` (the key and the sending number) and the Text reminders section of Settings > Notifications `TextReminders.jsx` (the phone, when to text, the test text, the status), their decisions in `telnyx.js`, through `telnyx-api.js`; the desktop app saves the owner's phone through `src/electron/telnyx-texts.cjs`) (Sonos: the Sonos section of Settings > Speakers `SonosSettings.jsx`, its decisions in `sonos.js`, and the Music > Sonos page `SonosPage.jsx` with its decisions in `sonos-panel.js` and styles in `sonos.css`, both through `sonos-api.js`) (Wi-Fi speakers: the Wi-Fi speakers section of Settings > Speakers, below Sonos, `WifiSpeakers.jsx`, its decisions in `wifi-speakers.js`, through `speakers-api.js`) (Phone: Settings > Phone `PhoneSettings.jsx`, its decisions and the QR code (`qrcode-generator`) in `phone.js`, through `phone-api.js` (`api.phones`); checked by `tests/gui/phone.test.mjs` and `phone-api.test.mjs`; see `### Reaching ZenBot from a phone`) (Read aloud: the card on Settings > Models > Jobs (`ToolCard.jsx`), its voice on this computer in `ReadAloudLocal.jsx`, its decisions in `speech-settings.js`, and the player and reader in `speech.js`) (the Dreaming section of Settings > Memory `DreamSection.jsx` + `dream.js`; the Electron main process reports idle time through `idle-report.cjs`) (SkillTuner: the SkillTuner tab of Settings > Skills (`SkillsPage.jsx`, tabs Main and SkillTuner), holding its switch `SkillTunerSection.jsx`, its sources `SkillDiscovery.jsx` (agentskills.finance and the GitHub repositories) and its suggestion cards `TunerSuggestions.jsx`; the waiting count on Settings, the Skills tile, the tab and the Overview; their decisions in `skilltuner.js`, through `api.tuner`; checked by `tests/gui/skilltuner.test.mjs`; seen once in a browser, see `### SkillTuner`) (Spoken briefings: the Spoken briefing tab of Settings > Notifications `BriefingsSection.jsx` and its form `BriefingDialog.jsx`, their decisions in `briefings.js`, through `briefings-api.js`; the Electron side keeps ZenBot ready for a briefing in `briefing-keeper.cjs`, `autostart.cjs` and `tray.cjs`) (the tray: closing the window hides it to the system tray and ZenBot keeps running, since the harness, reminders and briefings need it up (`tray.cjs`: `openTray`, `createTray`, `closeToTray`, `allClosed`, `startsHidden`); the tray's right-click menu is Open ZenBot and Quit ZenBot, a click on the icon opens the window, and the first hide shows one notice, once ever, remembered in `<userData>/tray.json`; only Quit ZenBot, or the operating system ending the session, stops the app; when no tray can be made (`openTray` logs the error's message only), the app starts without one, closing the window quits it and a `--hidden` start shows the window, so it never runs invisibly; developer mode takes the single-instance lock too, so a second launch hands over to the first and quits; tested in `tests/gui/tray.test.mjs`) (the summary model's context: `summary-context.js` (the chat notice, the card line and the dialog's facts and advice) and `SummaryContextDialog.jsx`, wired in `app.jsx` and `ModelSettings.jsx` `JobModels`; see `### The summary model's context`) |
 | `bot-prompts/` | One markdown file per bot identity; the file stem is the bot id (`designer.md` is the studio bot: `studio: true`); a prompt can also set `closed: true` (only the tool groups in its `mcps`, no built-in tool, never in a room: `event-scout.md`), or `narrates: true` (the Narrator, `narrator.md`: asked directly to rewrite replies for speech, never given a task), or `tunes_skills: true` (SkillTuner, `skill-tuner.md`: asked directly while ZenBot dreams, never given a task, skills or tools) |
 | `design-systems/` | Shipped design systems, one folder each (`DESIGN.md`, optional `tokens.css`); `ZEN_DESIGN_SYSTEMS` moves it. The user's own live in `<vault>/design-systems/` |
 | `scripts/` | Start scripts (`dev.sh`, `dev.ps1`), the GUI build, the host-dependency installers `install-deps.sh` / `install-deps.ps1`, `ubuntu-apparmor-profile.sh` (the AppArmor profile Electron needs on Ubuntu 23.10+), and `fetch-uv.mjs` (downloads the pinned uv into `build/bin/` for the installers). Packaging itself is `electron-builder.yml`, `build/` (icon, the .deb's AppArmor profile `apparmor-profile`, the NSIS include `installer.nsh`) and `packaging/harness/` (the CPU-only `pyproject.toml` and `uv.lock` the installed app uses) |
 | `skills/` | Shipped skills, including vendored Anthropic skills under `skills/anthropic/`, `skills/design-studio/` and `skills/delegation/` (when a bot should use `delegate`); `skills/events-digest/` (the scout's weekly run); `skills/sonos-morning/` (ZenBot's morning music routine); read-only at run time: skills the owner records go to `<vault>-skills/`, skills SkillTuner finds to `<vault>-skills/discovered/` |
 | `mcp.json` | MCP servers to connect at start; each tool registers as `<server>.<tool>` |
-| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py`, `tests/test_telemetry.py` and `tests/test_signed_routes.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json`, the signed routes in `tests/fixtures/signed_routes.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs` |
+| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py`, `tests/test_telemetry.py` and `tests/test_signed_routes.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json`, the signed routes in `tests/fixtures/signed_routes.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs`; reaching ZenBot from a phone in `tests/test_phones.py`, `tests/test_phone_routes.py`, `tests/test_hosts.py`, the phone cases in `tests/test_auth.py` and `tests/test_auth_routes.py`, and `tests/tailscale/` (`test_cli.py`, `test_state.py`, `test_service.py`, `test_routes.py`; the stand-in `FakeCli` in `tests/tailscale/fake.py` answers the fixtures in `tests/tailscale/fixtures/`, written to the shape Tailscale's documentation gives; `tests/conftest.py` `_tailscale_inert` makes the CLI a harness builds find no program), GUI `tests/gui/phone.test.mjs` and `phone-api.test.mjs` |
 | `docs/` | Screenshots, OpenGraph images, and the GitHub wiki as a git submodule (`docs/open-zenbot.wiki`) |
 | `.github/` | Workflows: `stale.yml`, and `release.yml` (a `v*` tag builds the .deb and the Windows installer and opens a draft release; a manual run only builds them; see `## Installed app`) |
 | `.env.example` | Every environment variable with its default; copy to `.env` (git-ignored) |
@@ -162,7 +163,7 @@ gives `notes-ledger/`, `notes-music/`, `notes-calendar/`, `notes-models/` and `n
 | `vault-skilltuner/` | SkillTuner's suggestions waiting for the owner: one folder per suggestion, the converted skill's files and `record.json` | `src/vault_settings.py` `tuner_dir`, `src/skilltuner/suggestions.py`; a private folder (`allowed_folders.private_folders`) |
 | `vault-music/` | Music database (`music.db`), the Soundlore atlas, cover images | `src/music/settings.py` `music_dir`; bots never reach it (`allowed_folders.private_folders`) |
 | `vault-calendar/` | Calendar database (`calendar.db`: events, calendars, sync state) | `src/events/settings.py` `calendar_dir`; a private folder (`allowed_folders.private_folders`), so no bot tool reaches the file. The `/calendar` routes are another matter: see "Bots and the calendar" under `### The calendar and Google`; also holds `discover.db` (the discovered events, digests, cards and the events added from the pool) and `discover-images/` (card pictures, and pool pictures in `discover-images/pool/`), private like `calendar.db` |
-| `vault-settings/` | `providers.json` (providers and their keys), `mcp_keys.json`, `tracing.json`, `harness.json` (model roles), `bot-models.json`, `tools.json` (program paths, image generation and Read aloud), `agents.json` (coding agent switches), `allowed_folders.json`, `routines.json`, `music.json`, `music_keys.json`, `music_state.json`, `calendar.json`, `calendar_keys.json`, `events.json` (event discovery: place, ticked categories, interests, on or off, the FindLocal city and its time zone), `events_keys.json` (the FindLocal key, owner-only), `agentmail.json` (ZenBot's chosen AgentMail inbox: its id and address; no secret), `agentmail_keys.json` (the AgentMail API key, owner-only), `telnyx.json` (the Telnyx sending number; no secret), `telnyx_keys.json` (the Telnyx API key, owner-only), `telnyx_texts.json` (the owner's phone and when to text, written only by the desktop app), `telnyx_texts.sqlite3` (what was texted), `sonos.json` (Sonos: on or off, the volume ceiling, the speaker addresses last found; no secret), `wifi_speakers.json` (Wi-Fi speakers: the three switches, the default speaker's key, the speakers each type last found with their addresses; no secret), `dream.json` (dreaming: on or off and the idle minutes), `skilltuner.json` (SkillTuner: on or off, and the GitHub repositories it may read; no secret), `briefings.json` (the spoken briefings: days, times, speakers, volume; no secret), `briefing_state.json` (the slot last claimed, the last run and skip, the last settings save), `briefing_jokes.json` (the jokes already told), `magick/policy.xml` | `src/vault_settings.py` `settings_dir` |
+| `vault-settings/` | `providers.json` (providers and their keys), `mcp_keys.json`, `tracing.json`, `harness.json` (model roles), `bot-models.json`, `tools.json` (program paths, image generation and Read aloud), `agents.json` (coding agent switches), `allowed_folders.json`, `routines.json`, `music.json`, `music_keys.json`, `music_state.json`, `calendar.json`, `calendar_keys.json`, `events.json` (event discovery: place, ticked categories, interests, on or off, the FindLocal city and its time zone), `events_keys.json` (the FindLocal key, owner-only), `agentmail.json` (ZenBot's chosen AgentMail inbox: its id and address; no secret), `agentmail_keys.json` (the AgentMail API key, owner-only), `telnyx.json` (the Telnyx sending number; no secret), `telnyx_keys.json` (the Telnyx API key, owner-only), `telnyx_texts.json` (the owner's phone and when to text, written only by the desktop app), `telnyx_texts.sqlite3` (what was texted), `phones.json` (the paired phones: id, name, when paired and last seen, and the SHA-256 of each phone's credential, never the credential; owner-only; a damaged copy goes to `phones.json.bad-<time>`), `sonos.json` (Sonos: on or off, the volume ceiling, the speaker addresses last found; no secret), `wifi_speakers.json` (Wi-Fi speakers: the three switches, the default speaker's key, the speakers each type last found with their addresses; no secret), `dream.json` (dreaming: on or off and the idle minutes), `skilltuner.json` (SkillTuner: on or off, and the GitHub repositories it may read; no secret), `briefings.json` (the spoken briefings: days, times, speakers, volume; no secret), `briefing_state.json` (the slot last claimed, the last run and skip, the last settings save), `briefing_jokes.json` (the jokes already told), `magick/policy.xml` | `src/vault_settings.py` `settings_dir` |
 
 A new setting goes in `settings_dir(vault_root) / "<name>.json"`, never under the vault. Secrets and
 `allowed_folders.json` (which decides what `files` may reach) must stay out of the vault: a bot that could
@@ -173,8 +174,9 @@ different old copy is left in place and reported). The desktop app reads `tracin
 
 ### Signing in to the harness API
 
-Every request to the harness API needs a credential: the run's token as `Authorization: Bearer <token>`, or, on the few
-routes a browser fetches by address (pictures, frames, downloads), a signed URL. Three routes need neither. The harness's
+Every request to the harness API needs a credential: the run's token or a paired phone's credential (see
+`### Reaching ZenBot from a phone`) as `Authorization: Bearer <token>`, or, on the few routes a browser fetches by
+address (pictures, frames, downloads), a signed URL. Four routes need neither. The harness's
 side is `src/harness/auth.py` (`ApiAuth`, `AuthMiddleware`), the page's `src/gui/api.js`, `url-sign.js` and
 `event-stream.js`, Electron's `src/electron/harness-auth.cjs`. Design:
 `docs/superpowers/specs/2026-11-29-harness-api-auth-design.md` (git-ignored, on the computer the work was done on).
@@ -208,14 +210,17 @@ and does not close is in each feature's residual-risk paragraph below.
   for every harness of one app run (one token, one port, across Restart and Try again), and once printed it is a known
   string: see Known limits. Every harness prints it, a hand-started or developer one too.
 - **The check** (`AuthMiddleware`, pure ASGI, on the whole app, so a new route is covered with no change; added before
-  CORS, so CORS wraps it and a 401 or a preflight carries the CORS headers). A request passes with the bearer (compared
-  in constant time, `ApiAuth.bearer_ok`), as a `GET` or `HEAD` of a signed route with a good signature, or when it is one
-  of the three exempt routes (`EXEMPT`): `GET /health`; `GET /calendar/google/callback` (the system browser is sent there
-  by Google; guarded by its single-use `state`); `POST /intake/facebook` (the Facebook helper extension, which has no
-  credential, so this route is as open as it was). Anything else is 401 with exactly `{"detail":"Sign in required."}`
+  CORS, so CORS wraps it and a 401 or a preflight carries the CORS headers). A request passes with the bearer, the run's
+  token or a paired phone's credential (compared in constant time, `ApiAuth.who`), as a `GET` or `HEAD` of a signed
+  route with a good signature, or when it is one of the four exempt routes (`EXEMPT`): `GET /health`;
+  `GET /calendar/google/callback` (the system browser is sent there by Google; guarded by its single-use `state`);
+  `POST /intake/facebook` (the Facebook helper extension, which has no credential, so this route is as open as it
+  was); `POST /phones/pair` (a phone has no credential until it pairs; the one-time pairing code in its body is the
+  credential, see `### Reaching ZenBot from a phone`). Anything else is 401 with exactly `{"detail":"Sign in required."}`
   (`UNAUTHORIZED`) and `Cache-Control: no-store`, nothing reflected, and no log line of the check's own. Only a
   `lifespan` scope passes unchecked; a `websocket` (none exists today) is closed with code 1008 before accept unless it
-  carries the bearer, and any other scope type is not served.
+  carries the bearer, and any other scope type is not served. A request a paired phone's credential let in is ended
+  when that phone is revoked (`_UntilRevoked`).
 - **`/health`** answers a bare request `{"ok": true}` only; with the bearer, the full body (provider, scorer, bots,
   sessions, warm-up and the rest). Electron and the dev scripts wait on it bare.
 - **Signed URLs** (`ApiAuth.sign`, `signature_ok`; the page's `url-sign.js` `signUrl`; Electron's `harness-auth.cjs`
@@ -356,8 +361,9 @@ and does not close is in each feature's residual-risk paragraph below.
     line or a file of the installed app, but in developer mode the token is in the dev terminal (the sign-in line) and
     in anything that terminal's output is saved to, and, until the app deletes it, in `dev.ps1`'s one-time file, which
     that account may read. In managed mode nothing prints or writes it.
-  - `POST /intake/facebook` stays open: anything on this computer can still post listings into the Facebook pool.
-  - `curl` against the installed app no longer works, for the owner either: nothing tells anyone its token.
+  - `POST /intake/facebook` stays open: anything on this computer, and while Tailscale serve is on anything on the
+    owner's tailnet, can still post listings into the Facebook pool.
+  - `curl` against the installed app works only with a paired phone's credential: nothing tells anyone its run token.
   - A signed URL leaks for up to its window (6 to 12 hours) through browser history or a Referer header, for that one
     resource, with any `w`, `preview`, `studio` or `open`. Not through the harness's own log.
   - The ready line proves our child bound the port, not that it keeps it. A child that dies after its ready line frees
@@ -373,6 +379,8 @@ and does not close is in each feature's residual-risk paragraph below.
     stray holding the port; no worse than the same-account memory read above.
   - The leftover check reads the record, not the port: if a different process holds the port while our recorded
     leftover is alive (with its start time), the app stops its own leftover and then reports the port in use.
+  - A paired phone's credential is long-lived and has the run token's rights; its limits are under
+    `### Reaching ZenBot from a phone`.
   - The sign-in closes the harness's routes and nothing else: the vault is still writable by bots, and the Sonos and
     Wi-Fi speakers' own control ports are still open to anything on the home network.
 - **Unverified.**
@@ -394,7 +402,7 @@ and does not close is in each feature's residual-risk paragraph below.
     and its calls (`/dream/idle`, `/music/status`, `/briefings`) answered 200.
 
 Rules for contributors: no route without the check, and no app or router mounted outside `AuthMiddleware`; the exempt
-list is three routes and `tests/test_auth_routes.py` pins it. The token never goes in a URL, a log line, a ledger entry,
+list is four routes and `tests/test_auth_routes.py` pins it. The token never goes in a URL, a log line, a ledger entry,
 an error message, a trace, a file or an environment variable: only in the `Authorization` header, in memory, on a
 harness's stdin, and in the developer sign-in line (and `dev.ps1`'s one-time file, deleted on read). Anything that
 writes it to a harness's stdin writes plain ASCII and `\n`, no BOM, and never through a bash here-string. A signature
@@ -417,6 +425,211 @@ websocket needs the bearer. Keep the three signed-route lists equal to `tests/fi
 ready line and the gate), `managed-host.test.mjs`, `setup-view.test.mjs`, the gate's wiring in `shell.test.mjs`, and the
 main-process callers in `arrival.test.mjs`, `idle-report.test.mjs`, `briefing-keeper.test.mjs`, `save-media.test.mjs`
 and `export-design.test.mjs`.
+
+### Reaching ZenBot from a phone
+
+A paired phone can reach ZenBot over the owner's tailnet: `tailscale serve` publishes `https://<machine>.<tailnet>.ts.net/`
+and forwards it to `http://127.0.0.1:<port>`, and the harness keeps listening on `127.0.0.1` only. This piece is the
+computer's side and API only: the harness serves no page to a phone, no phone app exists, and the check is
+`GET /health` in a phone's browser (which answers `{"ok": true}` bare) and `curl` over the tailnet for pairing and an
+authorized route. A phone signs in with a long-lived credential of its own, given once at pairing, which the owner can
+take back. It has the desktop's rights, Settings that control the computer included: no per-route rights, no scoped
+or read-only credential (the owner's decision; the design studio is left out of a future phone app only for its
+screen size). What lives only in the desktop app's own process stays out of a phone's reach: where Telnyx texts go,
+Save…, PDF and PNG export, the idle report dreaming depends on, and Browse your vault. Design:
+`docs/superpowers/specs/2026-11-29-tailscale-phone-pairing-design.md` (git-ignored, on the computer the work was done
+on). **No `tailscale` command has run against a real Tailscale and no phone has paired**: everything below has run
+only in tests, against a fake CLI (see Unverified).
+
+- **Where things live.** `vault-settings/phones.json` (`PhoneStore`, `src/harness/phones.py`): `{"phones": [...]}`,
+  each phone `{id (16 random hex), name, paired_at, last_seen_at (null until first written), hash}`, times as
+  `YYYY-MM-DDTHH:MM:SSZ` in UTC, written tmp-then-replace with mode `0o600`. `hash` is the SHA-256 (hex) of the
+  credential; the credential itself is never stored. The live pairing code is in memory only (`Pairing`). Tailscale's
+  state is never stored: it is read from Tailscale each time (`src/tailscale/`). `Harness.phones`, `Harness.pairing`
+  and `Harness.tailscale` are made once in `__post_init__` and kept across a rebind, and `Harness.auth.phones` is the
+  same store, so a paired phone stays signed in across a provider or model save.
+- **Tailscale on this computer** (`src/tailscale/cli.py` `TailscaleCli`, the only code that runs the program). The
+  program is found at each call (`find_binary`): on PATH, else the first of the usual install places that holds it
+  (`tool_paths.TAILSCALE.candidates()`: `%ProgramW6432%` and `%ProgramFiles%` `\Tailscale\tailscale.exe` on Windows;
+  `/usr/bin/tailscale`, `/usr/sbin/tailscale`, `/usr/local/bin/tailscale`, `/opt/homebrew/bin/tailscale` elsewhere).
+  Each call runs from an argument array, no shell, stdin closed, output read as UTF-8 with bad bytes replaced, with a
+  10 s timeout (`TIMEOUT_S`; `CREATE_NO_WINDOW` on Windows). Four commands, nothing else: `tailscale status --json`,
+  `tailscale serve status --json`, `tailscale serve --bg --https=443 http://127.0.0.1:<port>` (on) and
+  `tailscale serve --https=443 off` (off). A failure is `TailscaleError(kind)`: `missing` (no program, or an
+  `OSError` starting it), `not_allowed` (a non-zero exit whose stderr says `access denied`, `permission`, `operator`
+  or `administrator`, any case: `DENIED`), `timeout`, `failed` (any other non-zero exit, or any other exception) or
+  `unreadable` (not a JSON object). No error carries the program's output.
+- **The states** (`src/tailscale/state.py` `read`; the first that applies wins; each with its sentence, `SENTENCES`, and
+  a `fix` where one helps):
+  - `missing`: "Tailscale is not installed on this computer." Fix: `https://tailscale.com/download`.
+  - `not_allowed`: "Tailscale did not let ZenBot change what it serves." Fix on Linux: the command
+    `sudo tailscale set --operator=$USER`, for the owner to copy and run; on Windows none yet (filled in from the
+    check by hand).
+  - `unknown`: "Tailscale answered in a way ZenBot does not understand." Any other CLI error, an answer not in the
+    expected shape, or a `Self.DNSName` that (trailing dot removed, lower-cased) is not a name ending `.ts.net` made of
+    `a-z 0-9 -` labels. A newer CLI that changes the shapes lands here, never on `on`.
+  - `stopped`: "Tailscale is not running or not signed in. Open Tailscale and sign in." (`BackendState` not
+    `Running`).
+  - `no_https`: "Turn on MagicDNS and HTTPS certificates for your tailnet." (`CurrentTailnet.MagicDNSEnabled` false
+    or `CertDomains` empty or null). Fix: `https://login.tailscale.com/admin/dns`.
+  - `funnel`: "ZenBot is open to the internet through Tailscale Funnel. Turn Funnel off for this computer." Any
+    `AllowFunnel` entry `true` for this machine's name, on any port, whatever serves that port. Fix: the command
+    `tailscale funnel --https=<port> off` for the lowest such port. The harness never runs `funnel`, on or off.
+  - `on`: "ZenBot can be reached from your tailnet." Port 443 of this machine's name is ZenBot's handler (`ours`:
+    `Web["<name>:443"].Handlers` is exactly `{"/": {"Proxy": "http://127.0.0.1:<this harness's port>"}}`). Its
+    address is `https://<name>/`.
+  - `taken`: "Tailscale already serves something on this computer's HTTPS port. Remove it to use ZenBot from your
+    phone." (`TCP` has `443` or `Web` has `<name>:443`, not ZenBot's). A harness on another port (a developer's) sees
+    the installed app's handler as `taken`, and the other way round.
+  - `off`: "ZenBot is not reachable from your tailnet."
+- **The read and the switch** (`src/tailscale/service.py` `TailscaleService`). Every CLI call runs in a worker thread
+  under one lock. The state is read in the `lifespan` at start and every 60 s (`interval_s`) until shutdown; the loop
+  outlives any exception (logged by class name). It starts as `missing` until the first read. `PUT /tailscale/serve`
+  (`set_serve`) reads fresh first, then: on only from `off`; off from `on`, or from `funnel` only when the 443
+  handler is exactly ZenBot's (Funnel may sit on someone else's setup). Anything else is refused with no change
+  (`ServeRefused`), and a `taken` setup is never touched. After a switch the state is read again. When the state
+  changes and is not `on`, the live pairing code is voided (`Harness._tailscale_changed`). Tailscale keeps the serve
+  setup itself across restarts; while ZenBot is not running the address answers Tailscale's own error.
+- **The host check** (`src/harness/hosts.py` `HostCheck`, pure ASGI, added last so it is outermost, in place of
+  Starlette's `TrustedHostMiddleware`). It is the wall against DNS rebinding: the allowed names are `ZEN_HOST`,
+  `127.0.0.1`, `localhost` and every tailnet name a read gave, read on every request. The `Host` header is
+  lower-cased and compared exactly, with a trailing `:<digits>` removed; a name ending `.ts.net` counts only bare or
+  with `:443`, any other port on it is refused. No wildcard: `*.ts.net` is not allowed. A refused http request gets
+  400 `Invalid host header`, a websocket is closed with 1008 before accept, `lifespan` passes, and any other scope
+  type is not served. A tailnet name stays allowed until the harness stops, except that a read in state `funnel` drops
+  it at once and it comes back only when a later read names it under another state (a failed read names nothing, so
+  it stays out); while it is out every request through the address gets the 400, the tailnet's too. CORS does not
+  change: `curl` and a native app send no `Origin`.
+- **Phone credentials.** `ozp_` (`phones.PREFIX`, `auth.PHONE_PREFIX`) plus 32 random bytes as URL-safe base64, made at
+  pairing, registered with the exclusion filter, and shown once, in the pairing answer. `ApiAuth.who` reads the
+  bearer: a value starting `ozp_` goes only to the phone store (`PhoneStore.match`: the SHA-256 compared with every
+  stored hash in constant time), anything else only to the run token's compare. So a request passes the check with the
+  run token or a paired phone's credential, and a websocket likewise. `auth.new_token()` draws again any run token
+  that starts `ozp_`. A phone that is revoked, expired, or unknown, or any phone while the store is read-only, is 401
+  `Sign in required.`, from its very next request. A request through serve arrives from `127.0.0.1` like a local one,
+  so the harness tells a phone only by its credential; Tailscale's identity headers are not read (anything on this
+  computer could send them). A phone sends the bearer and needs no signed URL: every signed route accepts the bearer.
+  At most 10 phones (`MAX_PHONES`; an eleventh is 409 "At most 10 phones. Revoke one first."). A name, given by the
+  phone at pairing, has control and format characters (U+2028 and U+2029 too) removed and is trimmed; it must then
+  be 1 to 60 characters (422 "A phone's name must be 1 to 60 characters."), and is shown as plain text.
+- **Last seen and expiry.** Each accepted phone request sets that phone's last-seen time in memory. A minute's upkeep in
+  the `lifespan` (`keep_phones`, every 60 s) writes it when it was never written or is at least 10 minutes
+  (`SEEN_WRITE_S`) newer than what the file holds, and shutdown writes it whatever its age. A phone whose last-seen
+  time (or pairing time, if never seen) is more than 90 days old (`UNUSED_DAYS`) is refused by the check, and the
+  upkeep removes it with a ledger `expired` entry; it must pair again. Any accepted request starts the 90 days again.
+  `GET /phones` gives each phone's `expires_at`.
+- **Revoke.** `DELETE /phones/{id}` and `POST /phones/revoke-all` (which also voids a live code) take effect on the
+  very next request. A phone may revoke itself or another; a phone that revokes itself gets 401 `Sign in required.`
+  on that request (the revoke happened). For a request a phone's credential let in, `AuthMiddleware` serves the app
+  through `_UntilRevoked`, which watches that phone (`PhoneStore.watch`): once it is revoked or expired, receive
+  answers a disconnect and send drops what the app sends; a response under way is ended with one empty last body, one
+  not yet started is answered with the 401, and a websocket is closed with 1008. Under ASGI spec 2.3, which uvicorn
+  announces, Starlette's disconnect listener then cancels a streaming body's generator at once, so a revoked phone's
+  open stream ends at once. Requests under the run token are never watched. The desktop's run token is not in the
+  list: nothing stores it, and restarting ZenBot ends it (the section says so).
+- **Damaged file.** A `phones.json` that cannot be read whole (bad JSON, a malformed entry) is copied to
+  `phones.json.bad-<unix seconds>` and the store goes read-only: no phone signs in, nothing is written over the file,
+  and `GET /phones` carries `error`, "The list of paired phones could not be read. No phone can sign in until it is
+  fixed." (`DAMAGED`). Making a code and pairing are 409 with that sentence; a revoke there is 404.
+- **Pairing** (`Pairing`, `src/harness/phone_routes.py`). One live code at a time: `secrets.token_urlsafe(32)`, in
+  memory only, registered with the exclusion filter, valid 10 minutes (`CODE_TTL_S`, 600 s), single use; a new code
+  voids the old. A wrong code counts against the live code, and after 5 wrong tries (`MAX_WRONG`) it is void and
+  `GET /phones` says `voided: true`. `POST /phones/pair` checks the code and pairs with no `await` between, so one code
+  pairs once. Every refusal (no live code, a wrong or spent or expired code, serve not on) is 401 "That pairing code is
+  not valid. Make a new one in Settings." (`BAD_CODE`): never `Sign in required.`, so it never signs a page out, and
+  it says nothing more of why. The route reads only its own body.
+- **Routes.**
+  - `/phones` (`phones_router`; every answer `Cache-Control: no-store`; none carries a hash, and only the pairing
+    answer a credential): `GET ""` answers `phones` (each `id`, `name`, `paired_at`, `last_seen_at`, `expires_at`, and
+    `you: true` on the caller's own entry when the caller is a phone), `pairing` (`live`, `expires_at`, `wrong`,
+    `voided`; never the code) and `error`. `POST /pairing` (`NothingIn`) answers `{code, expires_at, address}`, 409
+    "Turn on Reach ZenBot from your phone first." unless the state is `on`, 409 `DAMAGED` while read-only.
+    `DELETE /pairing` voids the code (204). `POST /pair` `{code, name}` (each 1 to 200 characters, else 422; the
+    fourth exempt route) answers `{id, name, credential}` once, 422 for the name, 409 for the eleventh phone or a
+    read-only store, 500 "The phone could not be saved." when the file cannot be written (the phone is not added).
+    `POST /revoke-all` (`NothingIn`) answers `{revoked: n}`. `DELETE /{id}` answers 204, 404 "No such phone.".
+  - `/tailscale` (`tailscale_router`): `GET /status` answers `{state, address, sentence, fix, name}` (`address`
+    only when `on`; `name` the machine's tailnet name or empty; never a path or the program's output) from the last
+    read, or a fresh one with `?fresh=1`. `PUT /serve` `{on}` (a strict boolean, else 422) answers the state after the
+    switch; a switch the state does not allow is 409 with the state's sentence; a switch the program refused or failed
+    answers 200 with the state that failure gives (`not_allowed`, `unknown`, `missing`).
+  - Every POST takes a required JSON body (`NothingIn` where it needs nothing), and so does the PUT.
+- **The Settings section** (Settings > Phone, `PhoneSettings.jsx`, decisions in `phone.js`, through `phone-api.js`
+  `api.phones`; the `phone` panel and the `Reach ZenBot from your phone` section in `settings-index.js`, its tile
+  icon in `SettingsHome.jsx`). The state's sentence and its fix (a link when it is an `https://` address, else the
+  command with Copy); the switch "Reach ZenBot from your phone", offered in `off`, `on` and `funnel` (`canSwitch`;
+  the harness refuses what it cannot do, with a sentence); the address when on; "Any device signed in to your tailnet
+  can reach this address. It still needs a paired phone's sign-in." (`SECTION_NOTE`). While on, "Pair a phone": Make
+  a pairing code, then a QR code of `openzenbot-pair:v1?host=<name>&code=<code>` (`pairLink`; a scheme the future app
+  will register; drawn from `qrcode-generator` 2.0.4, MIT, on the page), the code as text, a `curl` line with Copy
+  (`curlLine`), the time left ("9:58 left", `countdown`) and Cancel this code; an expired code says so, and a code
+  voided by wrong tries says "The last code was cancelled after too many wrong tries.". "Paired phones": each name
+  (plain text, "(this device)" on the caller's own), "Signs out if unused after <date>" (`expiresLine`), Revoke after
+  "Sign out <name>?", then "Sign out all phones" after "Sign out all phones?". Last: "The desktop app's own sign-in
+  ends when ZenBot quits: restart ZenBot to end it." (`DESKTOP_LINE`). It reads `/tailscale/status` and `/phones`
+  when opened, then every 3 s while a code is live and every 30 s otherwise (`pollMs`; the next read is armed after
+  each read, failed or not, and only the newest read is applied, `createLatest`); leaving the section voids a code it
+  made. It stores no code or credential in `localStorage` or `sessionStorage`.
+- **Ledger.** Kind `phones`: `code_made`, `pair_refused` (`reason` `wrong`, or `voided` once five wrong tries voided
+  the code; one entry per refused pair), `paired` (id), `revoked` (id; one per phone for revoke-all) and `expired`
+  (id). Kind `tailscale`: `serve` (`on` true or false, `ok`, `error`: empty, `refused` with the `state`, or the CLI's
+  error kind). Never a name, a code, a credential, a hash, an address or the program's output. A read writes no entry.
+- **Logs and error reports.** `src/tailscale/` and `phones.py` log an exception's class name only. The access log
+  keeps no query and never a body; the harness's Sentry sends no request bodies (`max_request_body_size="never"`) and
+  no local variables, and masks every secret registered with the exclusion filter, the codes and credentials included.
+  No test sends an error report from these routes.
+- **Packaging.** `src/tailscale` is in `electron-builder.yml` `extraResources`; `qrcode-generator` is in `package.json`.
+- **Known limits.**
+  - Anyone on the owner's tailnet (shared devices, invited users, as Tailscale's access rules allow) can reach the
+    served address; without a credential they get 401 on every route but the four exempt ones. A shared tailnet widens
+    who can try `POST /intake/facebook` and `POST /phones/pair`.
+  - `POST /phones/pair` is also open to anything on this computer at `127.0.0.1`, a bot's `shell` included. None has a
+    code unless it can read the Settings page while a code is live; one that could
+    would pair a "phone" and hold a credential, the same exposure as the run token in the page. The new phone shows in
+    the list at once with Revoke, and the ledger records the pairing.
+  - A stolen, unlocked phone with its credential has the desktop's rights until revoked, `shell` approvals included.
+    The phone side (keeping the credential in secure storage, a lock) is not built.
+  - A pair refused after its code matched (a bad name, the eleventh phone, a read-only store, a failed write) has
+    spent the code: make a new one.
+  - A revoke or an expiry whose file write fails holds in memory only (logged by class name), and that phone signs in
+    again after a restart.
+  - Funnel turned on behind ZenBot's back goes unseen until the next read, up to 60 s, and the pairing routes go by
+    the last read too.
+  - `not_allowed` is told from stderr's English words; a message worded otherwise reads as `failed`, shown as
+    `unknown`. On Windows `not_allowed` has no fix text until the check by hand.
+  - `tool_paths.TAILSCALE` is in `PROGRAMS` (its install folders are what `cli.py` searches), but a path saved for it
+    through `PUT /settings/tools/programs/tailscale` is not used (tests would otherwise reach a real Tailscale), and
+    Settings > Programs shows no section for it.
+  - A run token handed over on stdin is not drawn again: in about 1 run in 16.7 million, a token starting `ozp_`
+    would only ever be checked as a phone's credential, and that app run's calls would get 401.
+  - A clock set far ahead expires phones early (fails closed). A machine renamed mid-run keeps its old name allowed
+    until restart (the credential still decides), and the served address follows the machine's Tailscale name, so a
+    paired phone must be told a new one.
+  - A server announcing ASGI spec 2.4 or later would end a revoked phone's stream only at the stream's next message.
+- **Unverified.**
+  - No `tailscale` command has run against a real Tailscale, on Windows or Linux: the command shapes and JSON fields
+    (`BackendState`, `Self.DNSName`, `CurrentTailnet.MagicDNSEnabled`, `CertDomains`, `Web`, `TCP`, `AllowFunnel`,
+    the `Handlers` shape) are from Tailscale's documentation, and the fixtures in `tests/tailscale/fixtures/` are
+    written to that shape, not recorded. Not checked: whether a standard Windows user can run `tailscale serve`
+    without admin, what Linux answers without operator rights, and how funnel shows in `serve status --json`.
+  - No phone has paired, reached `https://<machine>.<tailnet>.ts.net/health`, or called an authorized route.
+  - The Settings section has not been seen on screen: only `npm test` and the build have run it, and
+    `PhoneSettings.jsx` has no unit tests.
+
+Rules for contributors: only `src/tailscale/cli.py` runs `tailscale`, from an argument array with no shell, and only the
+four commands above; never `funnel`, never `sudo`, never an admin prompt. Never change a serve setup ZenBot did not
+make: switch off only a 443 handler that is exactly ZenBot's. An answer ZenBot cannot read is `unknown`, never `on`.
+The harness's own bind stays `127.0.0.1`. No wildcard in the host check, and a name seen under Funnel is not served.
+Store only a credential's SHA-256, never the credential or a code; neither goes in a log line, a ledger entry, an
+error, a trace, a file or a URL the harness writes. A revoke takes effect on the next request and ends a phone's open
+responses; keep `_UntilRevoked` on every request a phone's credential lets in. `POST /phones/pair` is the fourth and
+last exempt route; its refusal is never `Sign in required.`. Never save over a `phones.json` that could not be read.
+Keep `phones.json` in `vault-settings/`. Every `/phones` POST and the `/tailscale` PUT take a required JSON body.
+Tests never run the real `tailscale`: `tests/conftest.py` `_tailscale_inert` makes the CLI a harness builds find no
+program, and `tests/tailscale/` passes `FakeCli` (`tests/tailscale/fake.py`). Tests: `tests/test_phones.py`,
+`tests/test_phone_routes.py`, `tests/test_hosts.py`, the phone cases in `tests/test_auth.py` and
+`tests/test_auth_routes.py`, `tests/tailscale/` (`test_cli.py`, `test_state.py`, `test_service.py`, `test_routes.py`);
+GUI `tests/gui/phone.test.mjs`, `phone-api.test.mjs` and `settings-index.test.mjs`.
 
 ### Music tools and the gate
 
@@ -565,11 +778,11 @@ done on).
 - **Known limits.**
   - Until the harness API took a sign-in, a bot with `shell` or `browser` could post an idle report, call
     `POST /dream/run`, or post a task (`POST /bots/{id}/tasks`, `POST /orchestrate`) whose text is stored as
-    `Exchange.user` and dreamt. The API now refuses a call without the run's token or a signed URL (see
+    `Exchange.user` and dreamt. The API now refuses a call without the run's token, a paired phone's credential or a signed URL (see
     `### Signing in to the harness API`), so such a bot gets a 401 on each, as the code behaves (not yet seen against a
     real bot: see that section's Unverified list). "Only the user's words" still holds only as far as the token does: a
-    script in the GUI page, or a program that reads the token from memory or, in developer mode, from the dev terminal,
-    can still post as the owner. Do not describe dreamt facts as certainly the user's.
+    script in the GUI page, a program that reads the token from memory or, in developer mode, from the dev terminal, or
+    a paired phone (see `### Reaching ZenBot from a phone`) can still post as the owner. Do not describe dreamt facts as certainly the user's.
   - A bot cannot write a conversation record on disk (the ledger folder is private). Text the user pasted from
     elsewhere is the user's message and is read.
   - Dreamt facts go into memory with no review step; the list with Forget is the control. Cost is nearly zero, not
@@ -882,10 +1095,11 @@ task, session, tools, conversation, skills or MCPs. Design: `docs/superpowers/sp
   the `browser` server could call the `/skilltuner` routes: switch it on, read the suggestions, add a GitHub repository
   of its choosing (`POST /skilltuner/repos`) so SkillTuner would suggest an attacker's skills, approve one, which puts a
   downloaded skill in the catalog without the owner, and attach it through `/fits` and `/bots`; and post a task whose
-  text SkillTuner would read as the owner's. The API now refuses each of those calls without the run's token (see
+  text SkillTuner would read as the owner's. The API now refuses each of those calls without the run's token or a paired phone's credential (see
   `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so an Approve has to come
-  from something holding the token: the app, or what that section's Known limits name (a script in the GUI page, a
-  program reading the token from memory, the dev terminal in developer mode). What still holds: anything that writes
+  from something holding the run token or a paired phone's credential: the app, a paired phone, or what that section's
+  Known limits name (a script in the GUI page, a program reading the token from memory, the dev terminal in developer
+  mode). What still holds: anything that writes
   `<vault>-skills/` as the owner's account (a `shell` command the owner approves, another program) can put a skill in
   `discovered/`, and the watcher loads it with no review; a `shell` command that names the folder already opens an
   approval. Do not describe skill suggestions as out of bots' reach. A suggestion's card names the repository it came
@@ -1101,10 +1315,10 @@ before a release:
   cannot reach it, and a `shell` command that names it opens an approval. Until the harness API took a sign-in, a
   bot with `shell` (curl) or the `browser` server (a real Chrome) could call the `/calendar` routes on `127.0.0.1`:
   read events (`GET /calendar/events`), or create one (`POST /calendar/events`), which push then sends to Google with
-  no review. The API now refuses every `/calendar` route without the run's token, except the Google callback, which
+  no review. The API now refuses every `/calendar` route without the run's token or a paired phone's credential, except the Google callback, which
   stays exempt and guarded by its `state` (see `### Signing in to the harness API`; as the code behaves, not yet seen
-  against a real bot). "Only the user makes events here" now holds as far as the token does: a script in the GUI page
-  or a program that reads the token (that section's Known limits) can still make one. Don't add a calendar tool for
+  against a real bot). "Only the user makes events here" now holds as far as the token does: a script in the GUI page,
+  a program that reads the token (that section's Known limits) or a paired phone can still make one. Don't add a calendar tool for
   bots on the strength of the sign-in.
 - **Not built.** Anything beyond this and event discovery (finding local events, under `### Event discovery`, which
   makes a calendar event only through its two add routes). Don't count other pieces of the design as there.
@@ -1399,11 +1613,11 @@ Unverified, and open:
   the calendar (which push then sends to Google), start a refresh, and make the harness fetch any Eventbrite pool row's
   picture by walking the ids of `GET /discover/events/{id}/image`, which makes the harness keep up to 1,500,000 bytes
   for each Eventbrite pool row with a picture (bounded by the pool, and deleted by the sweep after the next refresh once
-  the row has left it). The API now refuses each without the run's token
+  the row has left it). The API now refuses each without the run's token or a paired phone's credential
   (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). The two picture
   routes (`/discover/images/{card}`, `/discover/events/{id}/image`) also open with a signed URL, which names one picture
   and lasts 6 to 12 hours; the page makes those, and the harness's access log does not keep them. Anything holding the
-  token (that section's Known limits) can still do all of the above. Do not describe discovery as out of bots' reach.
+  run token or a paired phone's credential (that section's Known limits) can still do all of the above. Do not describe discovery as out of bots' reach.
 
 Rules for contributors. No card is saved except through `events_save_digest` (`Discovery.save`). No fetch to a host other than
 `www.eventbrite.com` (the pages), `img.evbuc.com` (pictures) and `findlocal.community/api/events` (FindLocal), none to a
@@ -1485,9 +1699,9 @@ sender uses this inbox when a recipient is set in desktop Settings > Notificatio
   `browser` server could call the `/agentmail` routes on `127.0.0.1`: list and read ZenBot's mail, list the account's
   inboxes, create an inbox in the owner's AgentMail account, switch ZenBot's inbox or forget the key, and mail read
   that way was stranger-written text reaching the bot as tool output. The API now refuses each without the run's
-  token (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). It still
+  token or a paired phone's credential (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). It still
   cannot read the key: no route returns it, and `agentmail_keys.json` is in the private settings folder, where a
-  `shell` command that names it opens an approval. Anything holding the token (that section's Known limits) can still
+  `shell` command that names it opens an approval. Anything holding the run token or a paired phone's credential (that section's Known limits) can still
   do all of the above, so do not describe the mail as out of bots' reach. The routes' own 401 for a key AgentMail
   refused is not the sign-in's: only `Sign in required.` signs the page out.
 - **Unverified.** Nothing here has reached AgentMail: the tests use `FakeAgentMail`, and the first real key save is
@@ -1593,8 +1807,9 @@ Calls and webhooks (replies, delivery reports) are not built.
   answering the workspace's main frame only, tmp-then-rename, mode `0o600`), through the preload's `telnyxTexts`. A
   phone is saved in E.164 after spaces, brackets, dashes and dots are removed. The harness has no route that writes
   it, and that stays so: the API's sign-in (`### Signing in to the harness API`) proves a caller holds the run's
-  token, and the token can be read by a script in the GUI page, a program reading memory, or the dev terminal in
-  developer mode, any of which could then point ZenBot's texts at any number through such a route. In a plain browser
+  token or a paired phone's credential, and the token can be read by a script in the GUI page, a program reading
+  memory, or the dev terminal in developer mode, and a paired phone holds its own, any of which could then point
+  ZenBot's texts at any number through such a route. In a plain browser
   the section says "Set your phone number in the desktop app."
 - **The settings sections** (decisions in `telnyx.js`, through `telnyx-api.js`; each an entry in `settings-index.js`
   `SECTIONS`). Connected apps > Telnyx (`TelnyxSettings.jsx`): the key and the sending number; it says US carriers block
@@ -1610,8 +1825,8 @@ Calls and webhooks (replies, delivery reports) are not built.
 - **Bots and Telnyx (a known residual risk).** There is no Telnyx tool and no catalog entry. Until the harness API took
   a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/telnyx` routes (send the fixed test
   text, read the status, forget the key, change the sending number) and add calendar events that then get reminders.
-  The API now refuses each without the run's token (see `### Signing in to the harness API`; as the code behaves, not
-  yet seen against a real bot). Anything holding the token (that section's Known limits) still can, within the minute
+  The API now refuses each without the run's token or a paired phone's credential (see `### Signing in to the harness API`; as the code behaves, not
+  yet seen against a real bot). Anything holding the run token or a paired phone's credential (that section's Known limits) still can, within the minute
   gap and the daily cap, and it still cannot set the recipient or any text. Events from anyone who invites the owner
   still get reminders within the cap. Do not describe Telnyx as out of bots' reach. The routes' own 401 for a key
   Telnyx refused is not the sign-in's: only `Sign in required.` signs the page out.
@@ -1766,7 +1981,7 @@ Settings > Speakers has a Sonos section (`SonosSettings.jsx`), above Wi-Fi speak
   exception's class name only. The loop's own `tool_call` entries hold the tools' answers, as for every tool.
 - **Packaging.** `src/sonos` is listed in `electron-builder.yml` `extraResources`; `soco` is in both
   `pyproject.toml` files and both locks.
-- **Bots and Sonos (a known residual risk).** The harness API now refuses the `/sonos` routes without the run's token
+- **Bots and Sonos (a known residual risk).** The harness API now refuses the `/sonos` routes without the run's token or a paired phone's credential
   (see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so a bot's `shell`
   (curl) or the `browser` server can no longer drive the speakers through them. The speakers' own control port (UPnP
   on 1400) has no sign-in: such a bot can still drive the speakers directly, at any volume and past the ceiling, in a
@@ -1866,7 +2081,7 @@ Reading announcements and digests through the default speaker comes later. Desig
   and `async-upnp-client==0.49.0` (bringing zeroconf) are in both `pyproject.toml` files and both locks.
 - **Bots and Wi-Fi speakers (a known residual risk).** There is no speaker tool. Until the harness API took a sign-in,
   a bot with `shell` (curl) or the `browser` server could call the `/speakers` routes: read the names, switch a type
-  on or off, change the default and start a look. The API now refuses each without the run's token (see
+  on or off, change the default and start a look. The API now refuses each without the run's token or a paired phone's credential (see
   `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), and no route answers an
   address either way. The speakers' own control ports are open to anything on the home network, such a bot's `shell`
   included. Do not describe the speakers as out of bots' reach.
@@ -2073,9 +2288,9 @@ kokoro-onnx and phonemizer with their licences is planned and not built.
   by setup, so `pins.json` is not involved.
 - **Bots and local speech (a known residual risk).** Until the harness API took a sign-in, a bot with `shell` (curl)
   or the `browser` server could start the 354 MB download, remove the model, change the voice or the provider, and
-  call `POST /speech` or the sample route. The API now refuses each without the run's token (see
+  call `POST /speech` or the sample route. The API now refuses each without the run's token or a paired phone's credential (see
   `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot). Anything holding the
-  token (that section's Known limits) still can, using the CPU for as long as the text lasts (bounded by the
+  run token or a paired phone's credential (that section's Known limits) still can, using the CPU for as long as the text lasts (bounded by the
   4,000-character narration, one synthesis at a time); it still cannot make the harness fetch anything but the two
   pinned files, and the sample route speaks only its fixed sentence. Do not describe local speech as out of bots'
   reach.
@@ -2273,7 +2488,7 @@ was done on).
 - **Bots and uploads (a known residual risk).** Until the harness API took a sign-in, a bot with `shell` (curl) or the
   `browser` server could upload files, read an unsent upload through `GET /uploads/{id}`, delete one not yet sent, and
   read `GET /sessions/{id}`, whose messages after redaction still hold a document's text and the `Attached:` lines. The
-  API now refuses each without the run's token (see `### Signing in to the harness API`; as the code behaves, not yet
+  API now refuses each without the run's token or a paired phone's credential (see `### Signing in to the harness API`; as the code behaves, not yet
   seen against a real bot); `GET /uploads/{id}` also opens with a signed URL, which names that one file and lasts 6 to
   12 hours. What still holds: the vault is writable by bots, so a bot can read every upload by listing
   `<vault>/uploads/chat/` (by design: bots must read what the user sent), and can swap or replace an uploaded file
@@ -2471,8 +2686,8 @@ on; the plan is beside it in `docs/superpowers/plans/`).
   harness API took a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/briefings` routes
   (read the schedule, change the days, times, speakers and volume, switch it on or off, delete it, press Play now) and
   make the speakers read words it chose, by adding a calendar event (`POST /calendar/events`) and pressing Play now.
-  The API now refuses each without the run's token (see `### Signing in to the harness API`; as the code behaves, not
-  yet seen against a real bot). Anything holding the token (that section's Known limits) still can, never above the
+  The API now refuses each without the run's token or a paired phone's credential (see `### Signing in to the harness API`; as the code behaves, not
+  yet seen against a real bot). Anything holding the run token or a paired phone's credential (that section's Known limits) still can, never above the
   Sonos ceiling. A calendar title still reaches the speakers from anyone who invites the owner (cut to 120 characters,
   web addresses spoken as "a link"). The clip listener answers only the lead speaker, at an unguessable address, for
   one announcement, and the speakers' own control port is open to the home network (see `### Sonos`). Do not describe
@@ -2844,7 +3059,7 @@ design, shown live in the docked pane beside the chat (`src/gui/DesignPane.jsx`)
     ledgered, nor are the picture count and size checks and the 422 "That picture could not be read.", which run
     before the design is read (`_pictures`), nor is a PDF or PNG export (the main process writes no ledger).
   - *Known limits.*
-    - The harness API now refuses these routes without the run's token (`export.zip` also opens with a signed URL;
+    - The harness API now refuses these routes without the run's token or a paired phone's credential (`export.zip` also opens with a signed URL;
       see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so a bot's
       `shell` or `browser` can no longer call them. A bot can still write the design file through `files`, which a
       catch-up then makes a version, so a version is still not certainly the user's.
@@ -3468,7 +3683,9 @@ runtime) declares it in its `mcp.json` entry as `requires`, a list of objects.
   version banner, minimum version and usual install folders). It gets a section on
   Settings > Programs (`ProgramPathSection`) and
   `GET/PUT/DELETE /settings/tools/programs/{key}`: a save runs the file once to check
-  the banner and version, and reconnects the servers that require it.
+  the banner and version, and reconnects the servers that require it. `tailscale` is the
+  exception: it is in `PROGRAMS` for its install folders only, has no section, and a path
+  saved for it is not used (see `### Reaching ZenBot from a phone`).
 - A `not_on_path` requirement (installed, but its directory is not on PATH) needs
   a harness restart on Linux and macOS once PATH is fixed; on Windows Recheck is enough.
 - macOS and Windows install paths are untested on a real host.

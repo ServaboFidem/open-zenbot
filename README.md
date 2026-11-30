@@ -427,10 +427,32 @@ curl -s 'localhost:8765/approvals?state=pending' -H "Authorization: Bearer $TOKE
 curl -s 'localhost:8765/ledger?n=20' -H "Authorization: Bearer $TOKEN"
 ```
 
-`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except three: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, and the Facebook helper's. The installed app's harness takes no curl, for the owner either: its token is never printed.
+`$TOKEN` is the token at the end of the `Developer sign-in: http://127.0.0.1:8080/#token=...` line: `dev` prints it once the harness answers, and a harness you start by hand with `uv run python -m src.harness.main` prints its own. A new token is made each time the harness starts. Without it every route answers 401 except four: `/health` (which then answers only `{"ok": true}`), Google's sign-in callback for the calendar, the Facebook helper's, and pairing a phone (see [From your phone](#from-your-phone)). The installed app's harness takes curl only with a paired phone's sign-in: its own token is never printed.
 
 The ledger is JSONL in a directory next to the vault (default
 `~/.zen-agents/vault-ledger/`). Set `ZEN_VAULT` to move it.
+
+## From your phone
+
+New, and not yet tried with a real Tailscale or a real phone. If you use [Tailscale](https://tailscale.com), ZenBot can
+be reached from your phone over your own tailnet at `https://<computer>.<tailnet>.ts.net/`. It is not reachable from
+your home network or the internet: ZenBot still listens on this computer only, and Tailscale forwards to it. There is
+no phone app yet, so for now this is for checking by hand with `curl`.
+
+1. In the Tailscale admin console, on the DNS page, turn on **MagicDNS** and **HTTPS certificates** for your tailnet.
+2. With Tailscale running and signed in on this computer, open Settings > **Phone** and turn on **Reach ZenBot from
+   your phone**. On Linux, if Tailscale refuses, the page shows the one command to run first
+   (`sudo tailscale set --operator=$USER`).
+3. Press **Make a pairing code**. The page shows a QR code (for the phone app, later) and a `curl` line to copy. The
+   code works once, for 10 minutes. Run the line on a device on your tailnet: it answers once with that phone's
+   sign-in, which goes in an `Authorization: Bearer ...` header on every later call. Opening
+   `https://<computer>.<tailnet>.ts.net/health` in the phone's browser should answer `{"ok": true}`.
+
+The paired phones are listed under the code, each with **Revoke**, and **Sign out all phones** signs every one out at
+once. A phone that is not used for 90 days is signed out on its own and must pair again. A paired phone can do what the
+desktop app can, Settings included, so revoke a lost one at once. If Tailscale Funnel is ever turned on for this
+computer, ZenBot stops answering at that address until Funnel is off again. See `AGENTS.md`,
+`### Reaching ZenBot from a phone`.
 
 ## Test
 
