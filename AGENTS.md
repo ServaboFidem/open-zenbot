@@ -2833,10 +2833,13 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     helper's change is applied (at the task's end, through the same take), when the owner saves or restores, and when
     a catch-up finds the folder ahead of the newest version. A room has no task end to wait for: its `attach_file`
     takes the version at once (`Harness.attach_target`, `site_now`), **one per attach**, and builds no old history
-    (no conversation is passed). A site refused at a task's end leaves the attachments as they were and writes an
-    `error` entry (`where: site_version`).
+    (no conversation is passed). A site refused at a task's end, or any other failure taking the version, leaves the
+    attachments as they were and writes an `error` entry (`where: site_version`; the refusal's sentence, or the
+    exception's class name only); the exchange is always finished (`take_site_version` never raises).
   - *Numbers belong to the design folder*, not the conversation (`next_version`: one above the highest `site-<n>.json`
-    present, valid or not), and never go back or repeat. A studio conversation has one folder, so the two are the
+    present, valid or not), and never go back or repeat. A number above 999,999 (`MAX_VERSION`) is refused ("This
+    design has too many versions"), and a record named over it (`site-999999999.json`) is not counted by
+    `read_records` or `next_version`, so a planted name cannot stop the numbers. A studio conversation has one folder, so the two are the
     same there; a conversation from before that holds two designs shows each design's versions under its title
     (only the first of two designs in one old conversation is versioned from its history).
   - *Old designs* (`history`, `derive`, `_build_records`). A folder with per-file copies and no `site-*.json` has
@@ -2969,7 +2972,11 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   the `files` server would still let a helper write the design file. A helper turn works on one page: the page the
   comments are on, else the page the pane shows (`TaskIn.design_page`, checked before anything starts against the
   pages of the newest site version: 422 "This page is not in Version N." or "this conversation has no design"; absent
-  means the entry page); comments on two or more pages go to the Designer (`_turn_page`).
+  means the entry page); comments on two or more pages go to the Designer (`_turn_page`). When the task goes to the
+  Designer itself (not a helper, not a Redo) with a valid `design_page`, its context gains one line, "The user is
+  looking at <page> of Version <n>.", the page and number read again from the newest site version after the routing
+  await (`api.py` `_looking`, passed as `start_task(looking=...)`); the page passes the page rule, so the line carries
+  no free text. Without `design_page` there is no such line.
   - *Who is a helper.* A bot whose prompt frontmatter has `places: [text]` and/or `[images]` (`bot_prompts.parse`
     refuses `places` on a `studio: true` bot; set only in the file; `GET /bots` returns it). Shipped:
     `bot-prompts/copywriter.md` (`text`) and `bot-prompts/darkroom-bot.md` (`images`).
@@ -3104,25 +3111,30 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     that name with the same bytes is reused, one with other bytes is never overwritten and the name gets `-2`...),
     texts and pictures go in through `design_parts.apply`, and every changed file (each page, `styles.css`) is
     written whole and **one** site version taken (`_write_site`, `by` `you`): files are checked unchanged before any
-    is touched, and a write, removal or version that fails puts every file already written back (409 "The design
-    could not be saved."). A page over `BRIDGE_MAX_BYTES` once embedded, or a `styles.css` over `STYLES_MAX`, is 422
+    is touched, and any failure (a write or removal, a version that cannot be taken, a bug) puts every file already
+    written back, a page the write made taken out again; a refusal answers 409 "The design could not be saved.", and
+    any other exception is raised again once the files are back. A page over `BRIDGE_MAX_BYTES` once embedded, or a `styles.css` over `STYLES_MAX`, is 422
     "The design would be too large." No `before-<n>` file is kept: undoing a save is Restore of the version before it.
   - *Tweaks of a site* (`design_sites.live_knobs`). When `styles.css` and `tweaks.json` are both there and give at
-    least one knob (`design_tweaks.knobs_of`), those are the site's knobs, and a saved value is spliced into
-    `styles.css` only, which changes every page. Otherwise the knobs are those of the entry page's own inline block
+    least one knob (`design_tweaks.knobs_of(..., sheet=True)`), those are the site's knobs, and a saved value is spliced
+    into `styles.css` only, which changes every page. In `styles.css` the knobs come from the **first top-level `:root`
+    rule** (one not nested in an at-rule): other `:root` rules (a dark-mode one inside `@media (prefers-color-scheme:
+    dark)`, a later one) are allowed, may declare a tweak variable again and are left alone, and a saved value is
+    written only into that first rule (so a dark-mode rule can shadow a value the owner set). The prompt and the
+    design-studio skill say to keep the tweak variables in that rule. Otherwise the knobs are those of the entry page's own inline block
     (the old one-page format), and a saved value is written, through that page's own knob and `fmt`, into every page
     whose inline block declares the variable (one site version for them all). Once `styles.css` holds a tweak block,
     inline blocks are no longer read; the Designer's prompt says to move an old design's tweaks to `styles.css` the
     next time it changes the styling.
   - *The tweak format* (`design_tweaks.knobs`, `knobs_of`). In a page's own block (the old format): exactly one
     `<style data-zen-tweaks>` holding exactly one `:root` block, and exactly one `<script data-zen-tweaks>` (written
-    `type="application/json"` so the page does not run it) holding `{"tweaks": [...]}`; in a site, the same `:root`
-    block is the one in `styles.css` and the same JSON is `tweaks.json`. The manifest is at most 20,000 characters
+    `type="application/json"` so the page does not run it) holding `{"tweaks": [...]}`; in a site, the block is the
+    first top-level `:root` rule of `styles.css` (above) and the same JSON is `tweaks.json`. The manifest is at most 20,000 characters
     (`MANIFEST_MAX`); only the first 8 entries are read
     (`MAX_KNOBS`). A knob is `var` (`--[a-z][a-z0-9-]{0,40}`), `label` (control, format and other Unicode category C
     characters and U+2028 and U+2029 removed, trimmed, cut to 40 characters, not empty) and `type` `color` or
     `range` (finite `min` < `max`, `step` > 0, default 1, `unit` one of `px`, `rem`, `em`, `%`, `ms`, `deg` or
-    empty). Its variable must be declared once in that style text, on a line
+    empty). Its variable must be declared once in that style text (in a site's `styles.css`, once in its block), on a line
     of its own inside the `:root` block, with a current value that passes its own check (`#rrggbb` in any case; a
     number from `min` to `max` followed by exactly its unit) and that `fmt` can write back. CSS comments are
     blanked (to the end of the style when unterminated, offsets kept) before anything is counted or matched, so a
@@ -3171,7 +3183,12 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     several designs), Compare and Export. Under it a plain line says "Showing biography.html in Version 4, the newest
     version." or "... The newest is Version 5." (`showingLine`). Switching version keeps the page when that version has it,
     else shows its entry (`pageFor`); a new newest version opens on the page its attachment names, and the page picked in
-    a conversation is held, in the page's memory, only for the newest version it was picked on (`shownPageFor`).
+    a conversation is held, in the page's memory, only for the newest version it was picked on (`shownPageFor`). The
+    pane's own save, restore and catch-up keep the page on screen when the new version holds it, else that version's
+    page (`keepShownPage`, from the version number the save or restore answers, or the slots read names; a catch-up's
+    is kept only when the version is `by` `catch_up`, so a Designer's version read as its task ends still opens on the
+    page the Designer attached). Comment is off, with "Ask the Designer to show the design again.", on a newest version
+    with no attachment of its own (`commentState`), which the harness would refuse.
     A link between pages in the frame asks to show that page (`go`, below); the pane takes it only from its own frame, in
     the exact shape and only for a page the shown version lists (`acceptGo`), and then shows that page of the same
     version, changes waiting or not. Comment, Edit and Tweaks are exclusive modes, Edit and
@@ -3290,26 +3307,31 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     - Comments on two pages of one message go to the Designer, not a helper. Redo puts back one page.
     - A room takes one site version per `attach_file` and builds no old history; a room has no pane, so nothing there
       sees the versions. Only the first of two designs in one old conversation has its history versioned from the
-      attachments.
+      attachments. Because a room attach (`attach_target(site_now=True)`) builds no records from old attachments, a room
+      reusing an old studio conversation's slug writes the first records there and restarts that conversation's numbers.
     - The `go` link follows only a relative page name; a link with a query, an absolute address or a page the
       version lacks is blocked and does nothing. A site with a page over 5 MB served is shown without the bridge for that
       page only.
     - A plain attachment of a design made after records exist, and named in no record, shows with no site version in
-      the chat. A site attachment asked for with `?w=` returns the page, not a thumbnail. The signed frame address the
-      pane keeps (`useMemo`) can lapse after 6 to 12 hours; reloading the conversation makes a new one.
-    - The pane offers Comment on a newest version that has no attachment of its own (one made by a catch-up with no
-      attachment named in the record); the harness then answers 422 on every try. Redo may start from a version with no
-      attachment and then drops the comments. The Compare page picker lists the pages of the hidden version.
+      the chat (no `version`, so a helper's exchange whose site version was refused offers no Redo). A site attachment
+      asked for with `?w=` returns the page, not a thumbnail. The signed frame address the pane keeps (`useMemo`) can
+      lapse after 6 to 12 hours: reopen the pane (or reload the conversation) to make a new one.
+    - A page link's `#fragment` is dropped: the `go` link shows the page from its top.
+    - The conversation view and `GET /designs` read every site record of each design on every request (no cache).
+    - The Compare page picker lists the pages of the hidden version.
+    - A version number up to 999,999 still counts toward the next one whatever the record holds, so a `site-999999.json`
+      planted in `.versions/` (by anything that writes the vault) makes the next version refused as too many.
     - After a 409 "The design has changed. Reload and try again." the pane reloads the conversation and the slots;
       the new newest version clears the pending changes, so unsaved edits are dropped.
     - A tweak declared on the same line as `:root {` (`:root { --a: 1px; }`) is no knob, and a tweak variable
-      declared again in another `<style>` or a page's own `<style>` is not caught and may override the saved value.
+      declared again in another `<style>`, a page's own `<style>` or a later `:root` rule of `styles.css` (a dark-mode
+      one) is not caught and may override the saved value. A `{` or `}` inside a CSS string before the first top-level
+      `:root` rule can misplace it.
       A site with `styles.css` but no `tweaks.json` (or the other way round) reads its knobs from the entry page's inline
       block, if any, so a page's inline block and the shared sheet may disagree.
     - A refused save or restore can leave pictures already written into `images/` (and a refused multi-page restore may
-      leave pictures written out for the pages it had reached). A write that fails is put back from the bytes read first
-      (`_write_site`), but only for `OSError`, a refused site or a refused copy; any other exception leaves the files
-      written, and the next request takes them as a catch-up version. The ZIP leaves out pictures over
+      leave pictures written out for the pages it had reached). A file whose putting back itself fails keeps the change
+      with no version, and the next request takes it as a catch-up version. The ZIP leaves out pictures over
       1,500,000 bytes, reads each page whole before the size cap and is built whole in memory (capped at 100,000,000
       bytes in all, not streamed). The slots and the ZIP also answer 409 while a task runs.
     - A non-UTF-8 page cannot be edited or restored; in a site that holds its tweaks inline it also refuses a tweak

@@ -52,8 +52,9 @@ Working rules:
 - Tweaks: offer 3 to 8 of those choices (accent colour, corner radius, spacing,
   text size) as knobs the user moves in the app: one `:root` block in
   `styles.css`, one declaration a line, and a `tweaks.json` listing each knob as
-  your prompt shows. Declare a tweak variable there only, use it on every page,
-  and keep the block and its values across revisions. A design with tweaks
+  your prompt shows. Keep the tweak variables in the first top-level `:root`
+  rule of `styles.css` (other `:root` rules, e.g. in a media query, may follow).
+  Use each on every page, and keep the block and its values across revisions. A design with tweaks
   inline in a page moves them to these two files the next time you change the
   styling. The user may change texts, pictures or tweak values in the app
   between your turns: read the files again and keep theirs.

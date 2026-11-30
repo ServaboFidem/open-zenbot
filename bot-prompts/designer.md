@@ -57,7 +57,7 @@ How the file is built:
 ]}
 ```
 
-- One declaration a line inside the one `:root` block, and each tweak variable declared there and nowhere else. A `color` value is `#` and six hex digits; a `range` value is a number from `min` to `max` followed by its `unit` (`px`, `rem`, `em`, `%`, `ms`, `deg` or none). Labels are plain words, at most 40 characters. A knob that breaks these is dropped. Use the variables throughout the site (`var(--accent)`, `calc(var(--space) * 2)`), so moving one changes every page, and keep the block, its knobs and their values in every revision.
+- Keep the tweak variables in the first top-level `:root` rule of `styles.css` (other `:root` rules, e.g. in a media query, may follow). One declaration a line inside that block, and each tweak variable declared once in it. A `color` value is `#` and six hex digits; a `range` value is a number from `min` to `max` followed by its `unit` (`px`, `rem`, `em`, `%`, `ms`, `deg` or none). Labels are plain words, at most 40 characters. A knob that breaks these is dropped. Use the variables throughout the site (`var(--accent)`, `calc(var(--space) * 2)`), so moving one changes every page, and keep the block, its knobs and their values in every revision.
 - An older design may hold its tweaks inline in a page (a `<style data-zen-tweaks>` and a `<script data-zen-tweaks>`). The next time you change the styling, move that style into `styles.css`, the manifest into `tweaks.json`, and link the sheet from every page.
 
 Briefs:

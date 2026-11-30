@@ -217,8 +217,13 @@ def test_the_designers_tweaks_example_parses_as_a_style_sheet_and_a_manifest():
     p = parse(Path("bot-prompts/designer.md").read_text(encoding="utf-8"), "designer")
     (css,) = re.findall(r"```css\n(.*?)```", p.instructions, re.S)
     (manifest,) = re.findall(r"```json\n(.*?)```", p.instructions, re.S)
-    found = design_tweaks.knobs_of(css, manifest)
+    found = design_tweaks.knobs_of(css, manifest, sheet=True)
     assert 3 <= len(found) <= design_tweaks.MAX_KNOBS and {k.type for k in found} == {"color", "range"}
+    # a dark-mode `:root` after the example keeps every knob: they come from the first top-level `:root` rule
+    dark = "@media (prefers-color-scheme: dark) {\n  :root {\n    --accent: #93c5fd;\n  }\n}\n"
+    assert design_tweaks.knobs_of(css + dark, manifest, sheet=True) == found
+    first_rule = "keep the tweak variables in the first top-level `:root` rule of `styles.css`"
+    assert first_rule in p.instructions.lower()
     for must in ("styles.css", "tweaks.json", '<link rel="stylesheet" href="styles.css">', "index.html", "about.html"):
         assert must in p.instructions
     assert "single HTML file" not in p.instructions and "one self-contained HTML file" not in p.instructions
@@ -228,6 +233,7 @@ def test_the_designers_tweaks_example_parses_as_a_style_sheet_and_a_manifest():
     assert recipe.index("tweaks.json") < recipe.index("index.html")
     skill = Path("skills/design-studio/SKILL.md").read_text(encoding="utf-8")
     assert "styles.css" in skill and "tweaks.json" in skill and "single HTML file" not in skill
+    assert first_rule in " ".join(skill.lower().split())
 
 
 def test_the_copywriter_bot_file_works_from_the_conversation_alone():
