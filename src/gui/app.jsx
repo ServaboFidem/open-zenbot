@@ -712,7 +712,7 @@ function App() {
   // Send a helper's change back to the owner: the same message and comments, on the version the helper started from.
   function redoWithOwner(ex) {
     if (sendHeld) { holdForChanges(); return; }  // the Designer's revision would clear the pending changes
-    const from = startedFrom(exchanges, ex);
+    const from = startedFrom(revisions, ex);
     const designComments = from ? (ex.comments || []).map(c => ({ ...c, attachment_id: from })) : [];
     return start(bot.id, ex.user, { designComments, redoOf: ex.session_id });
   }

@@ -2,7 +2,7 @@
 // which picks become comments on the task.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptPick, acceptReady, addPick, clearsComposer, commentsFor, designRevisions, MAX_PICKS, picksFor, picksSent, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentsFor, designRevisions, MAX_PICKS, pageFor, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
 
 const win = {};
 const ok = { zen: 'pick', elementId: 'hero', selector: 'body > h1', tag: 'h1', text: 'Hi', rect: { x: 1, y: 2, w: 3, h: 4 } };
@@ -60,14 +60,14 @@ test('the studio frame url adds studio=1', () => {
 });
 test('a pick joins with an empty note, and none past the twentieth', () => {
   const p = { elementId: 'hero', selector: 's', tag: 'h1', text: 'Hi', rect: ok.rect };
-  assert.deepEqual(addPick([], p), [{ ...p, note: '' }]);
+  assert.deepEqual(addPick([], p), [{ ...p, page: '', note: '' }]);
   const full = Array.from({ length: MAX_PICKS }, () => ({ ...p, note: '' }));
   assert.equal(MAX_PICKS, 20);
   assert.equal(addPick(full, p), full);
 });
 test('without a fallback, only picks with a note are sent', () => {
   const picks = [{ elementId: 'hero', selector: 's', tag: 'h1', text: 'Hi', note: ' bigger ' }, { elementId: '', selector: 't', tag: 'p', text: '', note: ' ' }];
-  const want = [{ attachment_id: 'b', element_id: 'hero', selector: 's', tag: 'h1', text: 'Hi', note: 'bigger' }];
+  const want = [{ attachment_id: 'b', element_id: 'hero', selector: 's', tag: 'h1', text: 'Hi', page: '', note: 'bigger' }];
   assert.deepEqual(commentsFor('b', picks), want);
   assert.deepEqual(commentsFor('b', picks, {}), want);
   assert.deepEqual(commentsFor('b', picks, { fallback: '  ' }), want);
@@ -95,28 +95,61 @@ test('redoTarget is the newest exchange when a helper ended it with a revision',
   assert.equal(redoTarget([first, helperEx({ attachments: [] })]), null);
 });
 
-test('startedFrom is the revision before the one the exchange attached', () => {
-  const first = { session_id: 's1', attachments: [att('a1', 1)] };
-  const ex = helperEx();
-  assert.equal(startedFrom([first, ex], ex), 'a1');
-  assert.equal(startedFrom([ex], ex), null);
-  assert.equal(startedFrom([first, helperEx({ attachments: [] })], { attachments: [] }), null);
-  const other = { session_id: 's0', attachments: [{ ...att('z1', 1), design: 'other' }] };
-  assert.equal(startedFrom([other, ex], ex), null);
+test('startedFrom is the version below the helper\'s in the same design', () => {
+  const revs = [1, 2, 3].map(n => ({ attId: `a${n}`, design: 'site', version: n }));
+  assert.equal(startedFrom(revs, { attachments: [{ id: 'a3', design: 'site', version: 3 }] }), 'a2');
+  assert.equal(startedFrom(revs, { attachments: [{ id: 'a1', design: 'site', version: 1 }] }), null);
+  assert.equal(startedFrom(revs, { attachments: [{ id: 'z', design: 'other', version: 3 }] }), null);
+  assert.equal(startedFrom(revs, { attachments: [] }), null);
 });
 
-test('startedFrom follows the harness: the same file, the highest number below, the first attachment of it', () => {
-  const file = (id, name, version) => ({ id, name, title: name, design: 'd', version });
-  const exs = [
-    { session_id: 's1', attachments: [file('a1', 'a.html', 1)] },
-    { session_id: 's2', attachments: [file('b1', 'b.html', 1)] },
-    { session_id: 's3', attachments: [file('a2', 'a.html', 2)] },
-    { session_id: 's4', attachments: [file('b1again', 'b.html', 1)] },
-  ];
-  const ex = helperEx({ attachments: [file('b2', 'b.html', 2)] });
-  assert.equal(startedFrom([...exs, ex], ex), 'b1');  // file B's version 1, not file A's version 2
-  const onA = helperEx({ attachments: [file('a3', 'a.html', 3)] });
-  assert.equal(startedFrom([...exs, onA], onA), 'a2');
+test('startedFrom skips versions of other designs and takes the highest below', () => {
+  const revs = [{ attId: 'a1', design: 'd', version: 1 }, { attId: 'o2', design: 'o', version: 2 }, { attId: 'a3', design: 'd', version: 3 }, { attId: 'a5', design: 'd', version: 5 }];
+  assert.equal(startedFrom(revs, { attachments: [{ id: 'x', design: 'd', version: 5 }] }), 'a3');
+  assert.equal(startedFrom(revs, { attachments: [{ id: 'x', design: 'd', version: 2 }] }), 'a1');
+});
+
+test('redoTarget counts an attachment with a numeric version as a revision', () => {
+  const site = { site: true, id: 's', design: 'site', version: 4, page: 'index.html' };
+  const ex = { session_id: 's2', bot: 'copywriter', outcome: 'done', attachments: [site] };
+  assert.equal(redoTarget([ex]), ex);
+  assert.equal(redoTarget([{ ...ex, attachments: [{ id: 'p' }] }]), null);
+});
+
+const pages = ['index.html', 'biography.html'];
+test('go is accepted only from the own frame, in its exact shape, for a listed page', () => {
+  assert.equal(acceptGo({ source: win, data: { zen: 'go', page: 'biography.html' } }, win, pages), 'biography.html');
+  for (const bad of [{ zen: 'go', page: 'work.html' }, { zen: 'go', page: 'biography.html', x: 1 }, { zen: 'go', page: '../index.html' }, { zen: 'go' }, { zen: 'pick', page: 'index.html' }, { zen: 'go', page: 3 }, null])
+    assert.equal(acceptGo({ source: win, data: bad }, win, pages), null);
+  assert.equal(acceptGo({ source: {}, data: { zen: 'go', page: 'index.html' } }, win, pages), null);
+  assert.equal(acceptGo({ source: null, data: { zen: 'go', page: 'index.html' } }, null, pages), null);
+  assert.equal(acceptGo({ source: win, data: { zen: 'go', page: 'index.html' } }, win, undefined), null);
+});
+
+test('site versions come from the conversation record, oldest first, each with its change line', () => {
+  const rec = { designs: [{ design: 'site', title: 'Karina Mott', versions: [
+    { version: 1, att_id: 'a1', page: 'index.html', pages: ['index.html'], entry: 'index.html', line: 'new site' },
+    { version: 4, att_id: 'a4', page: 'biography.html', pages: ['index.html', 'biography.html'], entry: 'index.html', line: 'added biography.html' }] }] };
+  const v = siteVersions(rec);
+  assert.deepEqual(v.map(r => [r.attId, r.version, r.page]), [['a1', 1, 'index.html'], ['a4', 4, 'biography.html']]);
+  assert.equal(v[1].design, 'site'); assert.equal(v[1].title, 'Karina Mott'); assert.deepEqual(v[1].pages, pages);
+  assert.equal(versionLabel(v[1], false), 'Version 4 · added biography.html');
+  assert.equal(versionLabel(v[0], true), 'Karina Mott · Version 1 · new site');
+  assert.deepEqual(siteVersions({}), []);
+  assert.deepEqual(siteVersions(null), []);
+});
+
+test('switching version keeps the page when the other version has it, else its entry', () => {
+  assert.equal(pageFor({ pages: ['index.html', 'bio.html'], entry: 'index.html' }, 'bio.html'), 'bio.html');
+  assert.equal(pageFor({ pages: ['index.html'], entry: 'index.html' }, 'bio.html'), 'index.html');
+});
+
+test('a pick keeps its page; comments carry it; pins show only the shown page', () => {
+  const picks = addPick(addPick([], ok, 'index.html'), { ...ok, elementId: 'b' }, 'bio.html');
+  assert.equal(picks[0].page, 'index.html');
+  assert.equal(commentsFor('a4', picks, { fallback: 'x' })[1].page, 'bio.html');
+  assert.deepEqual(pinsFor(picks, 'bio.html').map(p => p.n), [2]);
+  assert.deepEqual(pinsFor(picks, 'index.html').map(p => [p.n, p.elementId]), [[1, 'hero']]);
 });
 
 test('a redo or a form answer leaves the composer and the pending picks alone; a message from the composer clears them', () => {

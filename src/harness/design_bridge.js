@@ -35,6 +35,7 @@
     b.style.left = r.left + 'px'; b.style.top = r.top + 'px';
     b.style.width = r.width + 'px'; b.style.height = r.height + 'px';
   }
+  var PAGE_LINK = /^([a-z0-9][a-z0-9._-]{0,63}\.html)(#.*)?$/;
   function click(e) {
     var el = target(e);
     if (!el || mine(el)) return;
@@ -50,7 +51,12 @@
     }
     var a = el.closest ? el.closest('a[href]') : null;
     var href = a ? String(a.getAttribute('href')) : '';
-    if (a && href.charAt(0) !== '#') { e.preventDefault(); e.stopPropagation(); }
+    if (a && href.charAt(0) !== '#') {
+      e.preventDefault(); e.stopPropagation();
+      // a link to another page of the site: only the name goes to the pane, which decides whether to show it
+      var m = PAGE_LINK.exec(href);
+      if (m) send({ zen: 'go', page: m[1] });
+    }
   }
   function setMode(on) {
     pickOn = on;

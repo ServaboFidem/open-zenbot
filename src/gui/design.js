@@ -4,6 +4,7 @@
 
 const TAG = /^[a-z][a-z0-9-]{0,39}$/;
 const PICK_KEYS = ['elementId', 'rect', 'selector', 'tag', 'text', 'zen'];
+export const PAGE = /^[a-z0-9][a-z0-9._-]{0,63}\.html$/;
 const RECT_KEYS = ['h', 'w', 'x', 'y'];
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -25,6 +26,25 @@ export function designRevisions(exchanges) {
   return [...byRev.values()];
 }
 
+// The site versions of the conversation record (`designs`), oldest first within each design, designs in the harness's
+// order: what the pane's version dropdown lists and frames.
+export function siteVersions(record) {
+  const out = [];
+  for (const d of record?.designs || [])
+    for (const v of d.versions || [])
+      out.push({ attId: v.att_id, title: d.title, design: d.design, version: v.version, pages: v.pages || [], entry: v.entry, page: v.page, line: v.line });
+  return out;
+}
+
+// "Version 4 · added biography.html", with the design's title in front when the conversation has several designs.
+export function versionLabel(r, many) {
+  const base = `Version ${r.version}${r.line ? ` · ${r.line}` : ''}`;
+  return many ? `${r.title} · ${base}` : base;
+}
+
+// The page to show after switching to `version`: the one on screen when that version has it, else its entry.
+export const pageFor = (version, page) => ((version?.pages || []).includes(page) ? page : version?.entry);
+
 export const studioFrameUrl = src => `${src}${src.includes('?') ? '&' : '?'}studio=1`;
 
 // A pick from the pane's own frame, in exactly the shape the bridge sends, or null.
@@ -38,13 +58,29 @@ export function acceptPick(event, frameWindow) {
   return { elementId: d.elementId, selector: d.selector, tag: d.tag, text: d.text, rect: { x: r.x, y: r.y, w: r.w, h: r.h } };
 }
 
+// A click on a link to another page of the site, again only from the pane's own frame, in its exact shape, naming a
+// page the shown version has. Returns the page name or null.
+export function acceptGo(event, frameWindow, pages) {
+  if (!event || !frameWindow || event.source !== frameWindow) return null;
+  const d = event.data;
+  if (!isObj(d) || !sameKeys(d, ['page', 'zen']) || d.zen !== 'go') return null;
+  if (typeof d.page !== 'string' || !PAGE.test(d.page) || !Array.isArray(pages) || !pages.includes(d.page)) return null;
+  return d.page;
+}
+
 // The frame's "my script runs" signal, again only from the pane's own frame and in its exact shape.
 export const acceptReady = (event, frameWindow) =>
   !!event && !!frameWindow && event.source === frameWindow && isObj(event.data) && sameKeys(event.data, ['zen']) && event.data.zen === 'ready';
 
 // One message carries at most this many comments (the harness refuses more); later picks are ignored.
 export const MAX_PICKS = 20;
-export const addPick = (picks, pick) => picks.length >= MAX_PICKS ? picks : [...picks, { ...pick, note: '' }];
+export const addPick = (picks, pick, page = '') => picks.length >= MAX_PICKS ? picks : [...picks, { ...pick, page, note: '' }];
+
+// The pins of the shown page. Every pick is numbered (the chips count them all); only this page's are drawn.
+export const pinsFor = (picks, page) => (picks || [])
+  .map((p, i) => ({ n: i + 1, elementId: p.elementId, selector: p.selector, page: p.page || '' }))
+  .filter(p => p.page === (page || ''))
+  .map(({ n, elementId, selector }) => ({ n, elementId, selector }));
 
 // The picks of each conversation, with the newest revision they were made on ({ [convId]: { picks, newest } }), kept in
 // the page's memory: leaving for another page or conversation and coming back shows them again, and a new revision
@@ -68,7 +104,7 @@ export function withPicks(map, convId, newest, next) {
 export function commentsFor(attId, picks, { fallback } = {}) {
   const spare = typeof fallback === 'string' ? fallback.trim() : '';
   return (picks || [])
-    .map(p => ({ attachment_id: attId, element_id: p.elementId, selector: p.selector, tag: p.tag, text: p.text, note: String(p.note || '').trim() || spare }))
+    .map(p => ({ attachment_id: attId, element_id: p.elementId, selector: p.selector, tag: p.tag, text: p.text, page: p.page || '', note: String(p.note || '').trim() || spare }))
     .filter(c => c.note);
 }
 
@@ -77,23 +113,18 @@ export function commentsFor(attId, picks, { fallback } = {}) {
 export function redoTarget(exchanges) {
   const ex = (exchanges || []).at(-1);
   if (!ex || !ex.bot || !ex.outcome || ex.outcome === 'pending' || ex.set_aside) return null;
-  return designRevisions([ex]).length ? ex : null;
+  return (ex.attachments || []).some(a => typeof a.version === 'number') ? ex : null;
 }
 
-// The attachment id of the version a helper's change started from, by the harness's rule (`_redo_target`): of the
-// same design and file name as the copy `exchange` attached (its first), the one with the highest version below it,
-// taking the first attachment of that version; else null.
-export function startedFrom(exchanges, exchange) {
+// The attachment id of the version a helper's change started from: of the design the exchange's attachment names, the
+// version with the highest number below its own (`revisions` from siteVersions); else null.
+export function startedFrom(revisions, exchange) {
   const mine = (exchange?.attachments || []).find(a => typeof a.version === 'number');
   if (!mine) return null;
   let best = null;
-  for (const ex of exchanges || []) {
-    if (ex === exchange) break;
-    for (const a of ex.attachments || [])
-      if (typeof a.version === 'number' && a.design === mine.design && a.name === mine.name && a.version < mine.version
-          && (!best || a.version > best.version)) best = a;
-  }
-  return best?.id ?? null;
+  for (const r of revisions || [])
+    if (r.design === mine.design && r.version < mine.version && (!best || r.version > best.version)) best = r;
+  return best?.attId ?? null;
 }
 
 // Whether starting a task clears the composer and the pending picks: only a message the user wrote there. A routine
