@@ -1312,6 +1312,16 @@ class Harness:
             if parts and parts[0] != folder:
                 return (f"Not attached: this conversation's design folder is designs/{folder}/, and designs/{parts[0]}/ "
                         f"belongs to another design. Write the file to designs/{folder}/{target.name}, then attach that.")
+        # a page whose site could not be versioned is refused before any copy is made
+        try:
+            parts = target.resolve(strict=True).relative_to(self.config.vault_root.resolve() / "designs").parts
+        except (OSError, ValueError):
+            parts = ()
+        if len(parts) == 2 and not parts[0].startswith(".") and Path(parts[1]).suffix.lower() in (".html", ".htm"):
+            try:
+                design_sites.check_site(self.config.vault_root, parts[0])
+            except design_sites.SiteRefused as e:
+                return f"Not attached: {e}."
         # a design is attached as its fixed copy or not at all: the live file would change under the revision
         try:
             copy = design_studio.snapshot(self.config.vault_root, target)
@@ -1320,10 +1330,9 @@ class Harness:
         if copy is None:
             return target
         rev = design_studio.revision_of(self.config.vault_root, copy)
-        if rev is not None:  # a page whose site could not be versioned is not attached
+        if rev is not None and site_now:
             try:
-                design_sites.check_site(self.config.vault_root, rev[0])
-                v = design_sites.snapshot_site(self.config.vault_root, rev[0], None, design_sites.BY_DESIGNER) if site_now else None
+                v = design_sites.snapshot_site(self.config.vault_root, rev[0], None, design_sites.BY_DESIGNER)
             except design_sites.SiteRefused as e:
                 return f"Not attached: {e}."
             if v is not None:

@@ -507,3 +507,14 @@ def test_an_old_page_keeps_its_inline_knobs_without_a_style_sheet(vault):
     assert where == "inline" and [k.var for k in found] == ["--a"]
     f2 = _site(vault, {"about.html": "<p>b</p>"}, styles="p{}", tweaks=_MANIFEST, slug="other")
     assert design_sites.live_knobs(f2, ["about.html"]) == ("inline", [])
+
+
+def test_a_plain_attachment_made_after_records_exist_is_in_no_version(vault):
+    conv = _owners_example(vault)
+    design_sites.snapshot_site(vault, "site", conv, "you")  # builds the records from the old attachments
+    before = design_sites.history(vault, "site", conv)
+    late = _att(vault, "site", "index.html", "a copy no record holds", "late")  # a plain copy made afterwards
+    conv.exchanges.append(_ex(late))
+    after = design_sites.history(vault, "site", conv)
+    assert [(v.version, v.att_ids, v.page) for v in after] == [(v.version, v.att_ids, v.page) for v in before]
+    assert "late" not in {i for v in after for i in v.att_ids}

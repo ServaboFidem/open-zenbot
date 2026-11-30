@@ -272,3 +272,48 @@ async def test_the_design_page_lists_the_newest_site_version_and_its_page_count(
     (card,) = (await client.get("/designs")).json()["designs"]
     assert (card["version"], card["versions"], card["pages"], card["entry"], card["name"]) == (4, 4, 2, "index.html", "index.html")
     assert card["conversation_id"] == cid and card["attachment_id"]
+
+
+async def test_a_folder_of_only_old_named_pages_says_how_to_name_the_page_and_leaves_no_copy(harness):
+    from src.harness.loop import Session
+    folder = harness.config.vault_root.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    (folder / "Landing.HTML").write_text(_page("x"), encoding="utf-8")
+    chat = Session(bot_id="des", task="t")
+    chat.conversation_id = "c1"
+    harness.sessions[chat.id] = chat
+    assert harness.attach(chat.id, "designs/site/Landing.HTML", "") == (
+        "Not attached: pages are named like index.html (lower case, ending .html). "
+        "Save the page as designs/site/index.html and attach that.")
+    assert not (folder / ".versions").exists()
+
+
+async def test_a_site_that_cannot_be_versioned_keeps_the_attachments_and_ends_the_exchange(client, harness, monkeypatch):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+
+    def refuse(*a, **k):
+        raise design_sites.SiteRefused("the version could not be recorded")
+    monkeypatch.setattr(design_sites, "snapshot_site", refuse)
+    await _task(client, harness, cid, ["index.html"])
+    ex = harness.conversations.get(cid).exchanges[-1]
+    assert ex.outcome == "done" and [Path(a["path"]).name for a in ex.attachments] == ["1.index.html"]
+    assert "site" not in ex.attachments[0]
+    errs = [e.data for e in harness.ledger.iter() if e.kind == "error" and e.data.get("where") == "site_version"]
+    assert errs == [{"where": "site_version", "error": "the version could not be recorded"}]
+
+
+async def test_a_helpers_version_is_by_its_bot_id(harness):
+    from src.harness.loop import Session
+    _, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    copy = design_sites.design_studio.snapshot(harness.config.vault_root.resolve(), folder / "index.html")
+    helper = Bot(name="Copywriter", role="Writes", id="copywriter", places=["text"])
+    harness.add_bot(helper)
+    conv = harness.conversations.start_new("des")
+    harness.conversations.set_design_folder(conv.id, "site")
+    session = Session(bot_id="copywriter", task="t")
+    out = harness.take_site_version(helper, session, conv, [{"id": "h1", "title": "Home", "path": str(copy)}])
+    assert out[0]["site"] is True and out[0]["version"] == 1
+    assert design_sites.read_records(folder)[0].by == "copywriter"
+    assert [e for e in _edits(harness) if e["event"] == "version"][0]["by"] == "copywriter"

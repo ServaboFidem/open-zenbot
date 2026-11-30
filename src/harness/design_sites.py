@@ -74,6 +74,8 @@ class SiteVersion:
                                "removed": list(self.removed), "entry": self.entry, "by": self.by}
         if self.restored is not None:
             rec["restored"] = self.restored
+        if self.att_ids:  # a backfilled version names the old attachments it stands for
+            rec["atts"] = list(self.att_ids)
         return rec
 
 
@@ -161,7 +163,10 @@ def _shape_ok(n: int, rec: Any) -> SiteVersion | None:
     restored = rec.get("restored")
     if restored is not None and (isinstance(restored, bool) or not isinstance(restored, int)):
         return None
-    return SiteVersion(n, dict(pages), styles, tweaks, lists[0], lists[1], lists[2], entry, by, restored)
+    atts = rec.get("atts", [])
+    if not isinstance(atts, list) or not all(isinstance(x, str) for x in atts):
+        return None
+    return SiteVersion(n, dict(pages), styles, tweaks, lists[0], lists[1], lists[2], entry, by, restored, tuple(atts))
 
 
 def _record_files(folder: Path) -> list[Path]:
@@ -255,7 +260,7 @@ def check_site(vault_root: Path, slug: str) -> None:
     pages, a linked page, a bad shared file). Reads only."""
     folder = _folder(vault_root, slug)
     if not pages_of(folder):
-        raise SiteRefused("the design folder has no pages")
+        raise SiteRefused(f"pages are named like index.html (lower case, ending .html). Save the page as designs/{slug}/index.html and attach that")
     _shared(folder)
 
 
@@ -415,16 +420,19 @@ def history(vault_root: Path, slug: str, conv: Any | None) -> list[SiteVersion]:
         records = read_records(_folder(vault_root, slug))
     except SiteRefused:
         records = []
-    derived, placed = _derive(vault_root, slug, conv)
+    derived, _placed = _derive(vault_root, slug, conv)
     if not records:
         return derived
+    known = {i: v.version for v in records for i in v.att_ids}  # what the backfill placed; nothing else is guessed
     atts: dict[int, list[tuple[str, str]]] = {v.version: [] for v in records}
-    for ei, ai, _ex, a in _attachments(conv):
+    for _ei, _ai, _ex, a in _attachments(conv):
         ref = site_ref(a)
         if ref is not None:
             where = (ref[1], ref[2]) if ref[0] == slug else None
         else:
-            where = placed.get((ei, ai))
+            rev = _old_rev(vault_root, a)
+            n = known.get(str(a.get("id", "")))
+            where = (n, rev[2]) if rev is not None and rev[0] == slug and n is not None else None
         if where is not None and where[0] in atts:
             atts[where[0]].append((str(a.get("id", "")), where[1]))
     return [replace(v, att_ids=tuple(i for i, _ in atts[v.version]), page=atts[v.version][-1][1] if atts[v.version] else "")
