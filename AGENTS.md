@@ -450,7 +450,8 @@ only in tests, against a fake CLI (see Unverified).
   same store, so a paired phone stays signed in across a provider or model save.
 - **Tailscale on this computer** (`src/tailscale/cli.py` `TailscaleCli`, the only code that runs the program). The
   program is found at each call (`find_binary`): in an absolute folder on PATH (`_on_path`; never the working folder,
-  and not `shutil.which`, which on Windows looks in the working folder first even when given a path, unless
+  neither as a relative entry nor as an absolute one that resolves to it (`realpath`, `normcase`), and not
+  `shutil.which`, which on Windows looks in the working folder first even when given a path, unless
   `NoDefaultCurrentDirectoryInExePath` is set), else the first of the usual install places that holds it
   (`cli.candidates()`: `%ProgramW6432%` and `%ProgramFiles%` `\Tailscale\tailscale.exe` on Windows;
   `/usr/bin/tailscale`, `/usr/sbin/tailscale`, `/usr/local/bin/tailscale`, `/opt/homebrew/bin/tailscale` elsewhere).
