@@ -250,6 +250,15 @@ def _shared(folder: Path) -> tuple[bytes | None, bytes | None]:
     return styles, tweaks
 
 
+def check_site(vault_root: Path, slug: str) -> None:
+    """Raise SiteRefused when the design's site could not be versioned now (a folder that is not plain, too many
+    pages, a linked page, a bad shared file). Reads only."""
+    folder = _folder(vault_root, slug)
+    if not pages_of(folder):
+        raise SiteRefused("the design folder has no pages")
+    _shared(folder)
+
+
 def snapshot_site(vault_root: Path, slug: str, conv: Any | None, by: str, restored: int | None = None) -> SiteVersion | None:
     """Copy every page and shared file of the design (the newest identical copy reused) and record a new site
     version, or None when nothing differs from the newest record. SiteRefused names no disk path."""
@@ -322,7 +331,7 @@ def _build_records(vault_root: Path, slug: str, folder: Path, vdir: Path, conv: 
 # ---- history of a conversation's design ---------------------------------------------------------------
 
 
-def _site_ref(a: Any) -> tuple[str, int, str] | None:
+def site_ref(a: Any) -> tuple[str, int, str] | None:
     """(design, version, page) of an attachment a site version made (`{"site": true, "version": n, "design": slug,
     "page": p}`; an older shape has the number in `site`), else None."""
     if not isinstance(a, dict) or not a.get("site"):
@@ -352,7 +361,7 @@ def designs_of(vault_root: Path, conv: Any) -> list[str]:
     """The design slugs the conversation's design attachments name, the one attached last coming last."""
     last: dict[str, None] = {}
     for _ei, _ai, _ex, a in _attachments(conv):
-        ref = _site_ref(a)
+        ref = site_ref(a)
         slug = ref[0] if ref else (rev[0] if (rev := _old_rev(vault_root, a)) else "")
         if slug and not slug.startswith(".") and "/" not in slug and "\\" not in slug:
             last.pop(slug, None)
@@ -411,7 +420,7 @@ def history(vault_root: Path, slug: str, conv: Any | None) -> list[SiteVersion]:
         return derived
     atts: dict[int, list[tuple[str, str]]] = {v.version: [] for v in records}
     for ei, ai, _ex, a in _attachments(conv):
-        ref = _site_ref(a)
+        ref = site_ref(a)
         if ref is not None:
             where = (ref[1], ref[2]) if ref[0] == slug else None
         else:

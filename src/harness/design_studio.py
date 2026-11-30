@@ -63,7 +63,8 @@ def fresh_folder(vault_root: Path, brief: str) -> str:
 def folder_block(slug: str) -> str:
     """What a studio bot reads about where this conversation's design lives."""
     return (f"Design folder for this conversation: designs/{slug}/ (it already exists; do not create it).\n"
-            f"Write the design to designs/{slug}/index.html and attach that path. Use no other folder under designs/: "
+            f"Write each page to designs/{slug}/<page>.html (index.html first) and the shared styles to "
+            f"designs/{slug}/styles.css, and attach a page you changed. Use no other folder under designs/: "
             "the others hold other conversations' designs.")
 
 

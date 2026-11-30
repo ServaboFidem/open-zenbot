@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -149,3 +151,124 @@ async def test_a_site_attachment_opened_with_a_token_gets_the_open_policy_once(c
 async def test_a_huge_version_number_is_404_not_500(client, site):
     cid, _ = site
     assert (await client.get(f"/conversations/{cid}/design/v/{'9' * 5000}/index.html")).status_code == 404
+
+
+# ---- a task's one site version, and the conversation view ----------------------------------------------
+
+from .conftest import completion  # noqa: E402
+
+
+def _edits(h: Harness) -> list[dict]:
+    return [e.data for e in h.ledger.iter() if e.kind == "design_edit"]
+
+
+async def _task(client, harness: Harness, cid: str, attach: list[str]) -> None:
+    calls = [(f"c{i}", "attach_file", {"path": f"designs/site/{p}", "title": "Karina Mott"}) for i, p in enumerate(attach)]
+    harness.provider.script = [completion(calls=calls), completion("Done.")]
+    sid = (await client.post("/bots/des/tasks", json={"task": "more", "conversation_id": cid})).json()["session_id"]
+    for _ in range(200):
+        if (await client.get(f"/sessions/{sid}")).json()["state"] == "done":
+            break
+        await asyncio.sleep(0.02)
+    await harness.tasks[sid]
+
+
+def _folder_conv(harness: Harness) -> tuple[str, Path]:
+    conv = harness.conversations.start_new("des")
+    harness.conversations.set_design_folder(conv.id, "site")
+    folder = harness.config.vault_root.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    (folder / "styles.css").write_text(CSS, encoding="utf-8")
+    return conv.id, folder
+
+
+async def test_a_designer_task_that_attaches_two_pages_makes_one_version(client, harness):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    (folder / "about.html").write_text(_page("About"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html", "about.html"])
+    (att,) = harness.conversations.get(cid).exchanges[-1].attachments
+    assert (att["site"], att["version"], att["design"], att["page"]) == (True, 1, "site", "about.html")
+    assert att["title"] == "Karina Mott" and Path(att["path"]).name == "1.about.html"
+    assert [e for e in _edits(harness) if e["event"] == "version"] == [
+        {"event": "version", "version": 1, "changed": 0, "added": 2, "removed": 0, "by": "designer"}]
+
+
+async def test_a_page_changed_but_not_attached_is_in_the_version(client, harness):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    (folder / "about.html").write_text(_page("About"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html", "about.html"])
+    (folder / "index.html").write_text(_page("Home 2"), encoding="utf-8")
+    (folder / "about.html").write_text(_page("About 2"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    conv = harness.conversations.get(cid)
+    v = design_sites.history(harness.config.vault_root.resolve(), "site", conv)[-1]
+    assert v.version == 2 and sorted(v.changed) == ["about.html", "index.html"]
+    assert len(conv.exchanges[-1].attachments) == 1 and conv.exchanges[-1].attachments[0]["page"] == "index.html"
+
+
+async def test_attaching_without_a_change_makes_no_version_and_names_the_newest(client, harness):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    await _task(client, harness, cid, ["index.html"])
+    ex = harness.conversations.get(cid).exchanges[-1]
+    assert ex.attachments[0]["version"] == 1 and ex.attachments[0]["site"] is True
+    assert not (folder / ".versions" / "site-2.json").exists()
+    assert len([e for e in _edits(harness) if e["event"] == "version"]) == 1
+
+
+async def test_a_room_attach_takes_a_version_at_once(harness):
+    folder = harness.config.vault_root.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    target = harness.attach_target("des", "designs/site/index.html")  # site_now defaults to True
+    assert isinstance(target, Path) and target.name == "1.index.html"
+    assert (folder / ".versions" / "site-1.json").exists()
+    assert [e["event"] for e in _edits(harness)] == ["version"]
+
+
+async def test_a_page_of_a_site_of_21_pages_is_not_attached(harness):
+    from src.harness.loop import Session
+    folder = harness.config.vault_root.resolve() / "designs" / "site"
+    folder.mkdir(parents=True)
+    for i in range(21):
+        (folder / f"p{i}.html").write_text(_page(str(i)), encoding="utf-8")
+    chat = Session(bot_id="des", task="t")
+    chat.conversation_id = "c1"
+    harness.sessions[chat.id] = chat
+    assert harness.attach(chat.id, "designs/site/p0.html", "").startswith("Not attached: ")
+    assert not harness.task_attachments.get(chat.id)
+
+
+async def test_the_conversation_view_carries_each_designs_site_versions(client, harness):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    (folder / "biography.html").write_text(_page("Bio"), encoding="utf-8")
+    await _task(client, harness, cid, ["biography.html"])
+    body = (await client.get(f"/conversations/{cid}")).json()
+    d = body["designs"]
+    assert [x["design"] for x in d] == ["site"] and d[0]["title"] == "Karina Mott"
+    last = d[0]["versions"][-1]
+    assert last["line"] == "added biography.html" and last["pages"] == ["index.html", "biography.html"]
+    assert (last["version"], last["page"], last["entry"], last["by"]) == (2, "biography.html", "index.html", "designer")
+    assert last["att_id"] == body["exchanges"][-1]["attachments"][0]["id"]
+    assert "path" not in json.dumps(d) and str(folder) not in json.dumps(body)
+    assert body["exchanges"][-1]["attachments"][0]["site"] is True
+
+
+async def test_the_design_page_lists_the_newest_site_version_and_its_page_count(client, harness):
+    cid, folder = _folder_conv(harness)
+    (folder / "index.html").write_text(_page("Home"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    (folder / "biography.html").write_text(_page("Bio"), encoding="utf-8")
+    await _task(client, harness, cid, ["biography.html"])
+    (folder / "index.html").write_text(_page("Home 2"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    (folder / "index.html").write_text(_page("Home 3"), encoding="utf-8")
+    await _task(client, harness, cid, ["index.html"])
+    (card,) = (await client.get("/designs")).json()["designs"]
+    assert (card["version"], card["versions"], card["pages"], card["entry"], card["name"]) == (4, 4, 2, "index.html", "index.html")
+    assert card["conversation_id"] == cid and card["attachment_id"]

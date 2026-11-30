@@ -717,7 +717,8 @@ async def test_a_picture_changed_in_place_during_an_unchanged_turn_makes_a_versi
     await harness.tasks[s.id]
     folder = _folder(harness)
     assert (folder / "index.html").read_bytes() == PAGE.encode()
-    assert sorted(p.name for p in (folder / ".versions").iterdir()) == ["1.index.html", "2.index.html"]
+    assert sorted(p.name for p in (folder / ".versions").iterdir()) == [
+        "1.index.html", "2.index.html", "site-1.json", "site-2.json"]
     assert data_uri("png", PNG + b"edited") in (folder / ".versions" / "2.index.html").read_text()
     ex = conv.exchanges[-1]
     assert [Path(a["path"]).name for a in ex.attachments] == ["2.index.html"] and ex.reply == "Kept the lede."

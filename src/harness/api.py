@@ -1072,7 +1072,7 @@ class Harness:
         if session_id in self.part_turns and self._in_designs(path):
             return studio_helpers.ATTACH_REFUSED  # the live file would be attached; the apply attaches the copy
         conv = self.conversations.get(session.conversation_id)
-        target = self.attach_target(session.bot_id, path, folder=conv.design_folder if conv else "")
+        target = self.attach_target(session.bot_id, path, folder=conv.design_folder if conv else "", site_now=False)
         if isinstance(target, str):
             return target
         att = Attachment(uuid4().hex[:10], title or Path(path).name, str(target))  # the file's own name, not its numbered copy's
@@ -1291,10 +1291,12 @@ class Harness:
         f.full.insert(0, self.tools.cwd)
         return f
 
-    def attach_target(self, bot_id: str, path: str, folder: str = "") -> Path | str:
+    def attach_target(self, bot_id: str, path: str, folder: str = "", site_now: bool = True) -> Path | str:
         """The file `attach_file` attaches for this bot, in a one-to-one task or a room turn, or the refusal.
         A studio bot's relative `designs/...` path is the vault's, and its design is attached as a numbered copy.
-        `folder` is the conversation's own design folder: a file in another design's folder is refused."""
+        `folder` is the conversation's own design folder: a file in another design's folder is refused. With
+        `site_now` (a room turn: nothing ends the attach in a conversation) a site version is taken at once; a
+        conversation's task takes its one version when it ends (`take_site_version`)."""
         bot = self.bots.get(bot_id)
         studio = bot is not None and bot.studio
         if studio and not Path(path).is_absolute() and Path(path).parts[:1] == ("designs",):
@@ -1315,7 +1317,62 @@ class Harness:
             copy = design_studio.snapshot(self.config.vault_root, target)
         except design_studio.SnapshotRefused as e:
             return f"Not attached: {e}."
-        return target if copy is None else self.attachable(str(copy))
+        if copy is None:
+            return target
+        rev = design_studio.revision_of(self.config.vault_root, copy)
+        if rev is not None:  # a page whose site could not be versioned is not attached
+            try:
+                design_sites.check_site(self.config.vault_root, rev[0])
+                v = design_sites.snapshot_site(self.config.vault_root, rev[0], None, design_sites.BY_DESIGNER) if site_now else None
+            except design_sites.SiteRefused as e:
+                return f"Not attached: {e}."
+            if v is not None:
+                self.log_site_version(bot_id, "", v)
+        return self.attachable(str(copy))
+
+    def log_site_version(self, bot_id: str, session_id: str, v: design_sites.SiteVersion) -> None:
+        """The ledger entry of a site version: counts and who made it, never a page name or text."""
+        self.ledger.append(Kind.design_edit, bot_id, session_id, event="version", version=v.version,
+                           changed=len(v.changed), added=len(v.added), removed=len(v.removed), by=v.by)
+
+    def take_site_version(self, bot: Bot, session: Session, conv: Any, attached: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """When the task attached copies of the conversation's design, take one site version of the design folder
+        and replace those copies with one site attachment opening on the last page attached. A site that is
+        refused leaves the attachments as they are."""
+        root = self.config.vault_root
+        found = [(i, rev) for i, a in enumerate(attached) if (rev := design_studio.revision_of(root, Path(a["path"])))]
+        if not found:
+            return attached
+        slug = conv.design_folder or found[0][1][0]
+        mine = [(i, rev) for i, rev in found if rev[0] == slug and design_sites.PAGE.fullmatch(rev[2])]  # an old `.htm` name is no page of a site
+        if not mine:
+            return attached
+        by = design_sites.BY_DESIGNER if bot.id == conv.owner else bot.id
+        try:
+            v = design_sites.snapshot_site(root, slug, conv, by)
+            if v is not None:
+                self.log_site_version(bot.id, session.id, v)
+            else:
+                hist = design_sites.history(root, slug, conv)
+                v = hist[-1] if hist else None
+        except design_sites.SiteRefused as e:
+            self.ledger.append(Kind.error, bot.id, session.id, where="site_version", error=str(e))
+            return attached
+        if v is None:
+            return attached
+        first, last = mine[0], mine[-1]
+        page = last[1][2] if last[1][2] in v.pages else v.entry
+        copy = root / "designs" / slug / ".versions" / v.pages[page]
+        site = {"id": attached[last[0]]["id"], "title": attached[first[0]]["title"], "path": str(copy),
+                "version": v.version, "design": slug, "page": page, "site": True}
+        drop = {i for i, _ in mine}
+        out: list[dict[str, Any]] = []
+        for i, a in enumerate(attached):
+            if i == first[0]:
+                out.append(site)
+            elif i not in drop:
+                out.append(a)
+        return out
 
     def attachable(self, path: str) -> Path | str:
         """`attach_file`'s check, for one-to-one tasks and rooms alike, and again when the file is served."""
@@ -1445,6 +1502,7 @@ class Harness:
                 if conv is not None:
                     # attached files stay with the exchange whatever the outcome: the files exist either way
                     attached = [{"id": a.id, "title": a.title, "path": a.path} for a in self.task_attachments.pop(session.id, [])]
+                    attached = self.take_site_version(bot, session, conv, attached)
                     outcome, reply = _outcome(session)
                     if note:  # the helper's changes were refused: the user reads why under its reply
                         reply = f"{reply}\n\n{note}" if reply else note
@@ -1816,24 +1874,57 @@ def _looks_like_text(raw: bytes) -> bool:
 
 
 def create_app(h: Harness) -> FastAPI:
-    def _attachment_view(a: dict[str, Any]) -> dict[str, Any]:
-        """What the GUI sees of an attachment: a name, never the path; a design copy gives its original name."""
+    def _attachment_view(a: dict[str, Any], versions: dict[str, int] | None = None) -> dict[str, Any]:
+        """What the GUI sees of an attachment: a name, never the path; a design copy gives its original name and
+        the site version it shows (`versions` maps an attachment id to its site version)."""
+        site = design_sites.site_ref(a)
+        if site is not None:
+            return {"id": a["id"], "title": a["title"], "name": site[2], "design": site[0], "version": site[1],
+                    "page": site[2], "site": True}
         rev = design_studio.revision_of(h.config.vault_root, Path(a["path"]))
         view: dict[str, Any] = {"id": a["id"], "title": a["title"], "name": rev[2] if rev else Path(a["path"]).name}
         if rev:
-            view["design"], view["version"] = rev[0], rev[1]
+            view["design"], view["page"] = rev[0], rev[2]
+            view["version"] = (versions or {}).get(a["id"], rev[1])
         return view
+
+    def _designs_view(c: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        """The conversation's designs with their site versions (oldest first), and attachment id to site version."""
+        root = h.config.vault_root
+        out: list[dict[str, Any]] = []
+        by_att: dict[str, int] = {}
+        for slug in design_sites.designs_of(root, c):
+            hist = design_sites.history(root, slug, c)
+            title = ""
+            for ex in c.exchanges:
+                for a in ex.attachments:
+                    ref = design_sites.site_ref(a)
+                    rev = None if ref else design_studio.revision_of(root, Path(a["path"]))
+                    if (ref and ref[0] == slug) or (rev and rev[0] == slug):
+                        title = a["title"]
+            rows = []
+            for v in hist:
+                for i in v.att_ids:
+                    by_att[i] = v.version
+                rows.append({"version": v.version, "att_id": v.att_id, "page": v.page or v.entry,
+                             "pages": [v.entry, *sorted(n for n in v.pages if n != v.entry)], "entry": v.entry,
+                             "changed": list(v.changed), "added": list(v.added), "removed": list(v.removed),
+                             "by": v.by, "line": design_sites.change_line(v)})
+            out.append({"design": slug, "title": title, "versions": rows})
+        return out, by_att
 
     def _conversation_view(c: Any) -> dict[str, Any]:
         """A conversation as any route returns it: attachments by name (never the path on disk), and
         no addendum (what the bot read after the user's text)."""
         record = c.to_record()
+        designs, by_att = _designs_view(c)
         for ex in record["exchanges"]:
-            ex["attachments"] = [_attachment_view(a) for a in ex.get("attachments", [])]
+            ex["attachments"] = [_attachment_view(a, by_att) for a in ex.get("attachments", [])]
             ex.pop("addendum", None)
             ex["files"] = [{"id": f.get("id", ""), "name": f.get("name", ""), "kind": f.get("kind", "")}
                            for f in ex.get("files", [])]  # never the path
             ex["bot_name"] = h.bots[ex["bot"]].name if ex.get("bot") in h.bots else ex.get("bot", "")
+        record["designs"] = designs
         d, _ = exclusion.redact_obj(record)
         return d
 
@@ -3209,20 +3300,23 @@ def create_app(h: Harness) -> FastAPI:
         one entry per conversation and design, with its newest numbered copy. Names only, never a path."""
         found: list[dict[str, Any]] = []
         studio = {bid for bid, b in h.bots.items() if b.studio}
+        root = h.config.vault_root
         for c in h.conversations.recent(studio, 10_000):
-            by_design: dict[str, dict[str, Any]] = {}
-            for ex in c.exchanges:
-                for a in ex.attachments:
-                    rev = design_studio.revision_of(h.config.vault_root, Path(a["path"]))
-                    if rev is None:
-                        continue
-                    slug, version, name = rev
-                    d = by_design.setdefault(slug, {"seen": set()})
-                    d["seen"].add((name, version))
-                    d.update(title=a["title"], name=name, version=version, attachment_id=a["id"])  # the latest attached
-            found += [{"conversation_id": c.id, "bot_id": c.owner, "design": slug, "title": d["title"], "name": d["name"],
-                       "version": d["version"], "versions": len(d["seen"]), "attachment_id": d["attachment_id"],
-                       "updated_at": c.updated_at} for slug, d in by_design.items()]
+            for slug in design_sites.designs_of(root, c):
+                hist = design_sites.history(root, slug, c)
+                if not hist:
+                    continue
+                v = hist[-1]
+                title, last_att = "", ""
+                for ex in c.exchanges:
+                    for a in ex.attachments:
+                        ref = design_sites.site_ref(a)
+                        rev = None if ref else design_studio.revision_of(root, Path(a["path"]))
+                        if (ref and ref[0] == slug) or (rev and rev[0] == slug):
+                            title, last_att = a["title"], a["id"]
+                found.append({"conversation_id": c.id, "bot_id": c.owner, "design": slug, "title": title, "name": v.entry,
+                              "entry": v.entry, "version": v.version, "versions": len(hist), "pages": len(v.pages),
+                              "attachment_id": v.att_id or last_att, "updated_at": c.updated_at})
         out, _ = exclusion.redact_obj({"designs": found})
         return out
 
@@ -3413,7 +3507,7 @@ def create_app(h: Harness) -> FastAPI:
         if att is None:
             raise HTTPException(404, "no such attachment")
         if att.get("site"):
-            ref = design_sites._site_ref(att)
+            ref = design_sites.site_ref(att)
             conv = h.conversations.get(conv_id)
             if ref is None or conv is None:
                 raise HTTPException(404, "no such attachment")
