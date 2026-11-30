@@ -18,7 +18,7 @@ export function siteVersions(record) {
   const out = [];
   for (const d of record?.designs || [])
     for (const v of d.versions || [])
-      out.push({ key: `${d.design}:${v.version}`, attId: v.att_id, title: d.title, design: d.design, version: v.version, pages: v.pages || [], entry: v.entry, page: v.page, line: v.line });
+      out.push({ key: `${d.design}:${v.version}`, attId: v.att_id, title: d.title, design: d.design, version: v.version, pages: v.pages || [], entry: v.entry, page: v.page, line: v.line, by: v.by || '' });
   return out;
 }
 
@@ -29,13 +29,34 @@ export function showingLine(shown, page, newest) {
   return shown.design === newest?.design ? `${head}. The newest is Version ${newest.version}.` : `${head}.`;
 }
 
-// The page the pane shows in each conversation ({ [convId]: { page, newest } }), in the page's memory. It holds only for
-// the newest version it was picked on: a newer version opens on its own page (the one the bot attached), so null.
-export function shownPageFor(map, convId, newest) {
+// The page the pane shows in each conversation ({ [convId]: { page, newest, by } }), in the page's memory. It holds only
+// for the newest version it was picked on: a newer version opens on its own page (the one the bot attached), so null;
+// with `pages` (the newest version's), only while that version has it; and an entry kept for a catch-up (`by`) only
+// when that version was made by one (`newestBy`), not by a bot that ended its task as the slots were read.
+export function shownPageFor(map, convId, newest, pages, newestBy) {
   const entry = convId && Object.hasOwn(map, convId) ? map[convId] : null;
-  return entry && entry.newest === newest ? entry.page : null;
+  if (!entry || entry.newest !== newest || (entry.by && entry.by !== newestBy)) return null;
+  return !pages || pages.includes(entry.page) ? entry.page : null;
 }
 export const withShownPage = (map, convId, newest, page) => (convId ? { ...map, [convId]: { page, newest } } : map);
+// The pane's own save, restore or catch-up made Version `version` of `design`: the page on screen is kept for it (when
+// that version has the page; else it opens on its own page). `by` ('catch_up') holds it only for a version made so.
+// No version (nothing changed) keeps the map as it was.
+export const keepShownPage = (map, convId, design, version, page, by = '') =>
+  (typeof version === 'number' && design && convId ? { ...map, [convId]: { page, newest: `${design}:${version}`, ...(by ? { by } : {}) } } : map);
+
+// Whether the user can comment on the frame now, and the title saying why or why not. The newest version needs an
+// attachment of its own (`attId`): a comment names it, and the harness refuses one with none.
+export function commentState({ onNewest, ready, loaded, disabled, comparing, full, attId, newestName }) {
+  const why = disabled ? 'Wait for the task to finish before commenting.'
+    : comparing ? 'Close Compare to comment.'
+    : !onNewest ? `Comments go on the newest version. Switch to ${newestName} to comment.`
+    : !attId ? 'Ask the Designer to show the design again.'
+    : !ready ? (loaded ? 'Picking is off for this page: it is too large to comment on.' : 'The design is still loading.')
+    : full ? `${MAX_PICKS} comments is the most one message can carry. Send these first.`
+    : 'Click elements in the design to comment on them';
+  return { can: !!(onNewest && ready && !disabled && !comparing && attId), why };
+}
 
 // "Version 4 · added biography.html", with the design's title in front when the conversation has several designs.
 export function versionLabel(r, many) {
@@ -118,13 +139,14 @@ export function redoTarget(exchanges) {
 }
 
 // The attachment id of the version a helper's change started from: of the design the exchange's attachment names, the
-// version with the highest number below its own (`revisions` from siteVersions); else null.
+// version with the highest number below its own that has an attachment (`revisions` from siteVersions), as the harness
+// picks it; else null.
 export function startedFrom(revisions, exchange) {
   const mine = (exchange?.attachments || []).find(a => typeof a.version === 'number');
   if (!mine) return null;
   let best = null;
   for (const r of revisions || [])
-    if (r.design === mine.design && r.version < mine.version && (!best || r.version > best.version)) best = r;
+    if (r.attId && r.design === mine.design && r.version < mine.version && (!best || r.version > best.version)) best = r;
   return best?.attId ?? null;
 }
 

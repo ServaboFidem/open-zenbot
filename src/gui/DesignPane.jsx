@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Option } from '@fluentui/react-components';
 import { Comment20Regular, Dismiss16Regular, Edit20Regular, History20Regular, Options20Regular, PanelRightContract20Regular, PanelRightExpand20Regular, SplitVertical20Regular } from '@fluentui/react-icons';
-import { acceptGo, acceptPick, acceptReady, addPick, MAX_PICKS, pageFor, pinsFor, showingLine, studioFrameUrl, versionLabel } from './design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, commentState, MAX_PICKS, pageFor, pinsFor, showingLine, studioFrameUrl, versionLabel } from './design.js';
 import { body, canChange, count, EMPTY, frameMessages, HOLD, onPage as pendingOn, RESTORE_CONFIRM, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot } from './design-edits.js';
 import DesignCompare from './DesignCompare';
 import DesignEditor from './DesignEditor';
@@ -20,7 +20,7 @@ import TweaksPanel from './TweaksPanel';
 const post = (frame, msg) => { try { frame.current?.contentWindow?.postMessage(msg, '*'); } catch { /* frame gone */ } };  // opaque origin: '*' is the only target
 const NOT_A_SLOT = "This element can't be edited directly. Comment on it instead.";
 
-export default function DesignPane({ api, convId, revisions, page, onPage, picks, onPicks, pending = EMPTY, onPending, onSaved, onStale, disabled, reveal = 0 }) {
+export default function DesignPane({ api, convId, revisions, page, onPage, onKeepPage, picks, onPicks, pending = EMPTY, onPending, onSaved, onStale, disabled, reveal = 0 }) {
   const newest = revisions.at(-1);
   const [shownKey, setShownKey] = useState(null);  // null follows the newest
   const [open, setOpen] = useState(true);
@@ -46,15 +46,10 @@ export default function DesignPane({ api, convId, revisions, page, onPage, picks
   const many = new Set(revisions.map(r => r.design)).size > 1;
   const newestName = `Version ${newest.version}`;
   const n = count(pending);
-  const canPick = onNewest && ready && !disabled && !comparing;
   const full = picks.length >= MAX_PICKS;
+  // a newest version with no attachment of its own cannot take a comment (design.js `commentState`)
+  const { can: canPick, why } = commentState({ onNewest, ready, loaded, disabled, comparing, full, attId: newest.attId, newestName });
   const commenting = mode === 'comment' && canPick;
-  const why = disabled ? 'Wait for the task to finish before commenting.'
-    : comparing ? 'Close Compare to comment.'
-    : !onNewest ? `Comments go on the newest version. Switch to ${newestName} to comment.`
-    : !ready ? (loaded ? 'Picking is off for this page: it is too large to comment on.' : 'The design is still loading.')
-    : full ? `${MAX_PICKS} comments is the most one message can carry. Send these first.`
-    : 'Click elements in the design to comment on them';
   const pageSlots = slots && slots.page === editPage ? slots : null;  // an answer for another page is never edited with
   const changeable = canChange({ onNewest, ready, disabled, comparing }) && !!pageSlots;
   const whyChange = whyNot({ onNewest, ready, loaded, disabled, comparing, newestLabel: newestName }) || (pageSlots ? '' : slotsWhy || 'The design is still loading.');
@@ -107,7 +102,7 @@ export default function DesignPane({ api, convId, revisions, page, onPage, picks
     api.designSlots(convId, editPage).then(s => {
       if (!current) return;
       setSlots(s);
-      if (slotsBehind(s, newest)) onStale?.();  // the harness made a version the pane has not seen yet
+      if (slotsBehind(s, newest)) { onKeepPage?.(newest.design, s.version, editPage, 'catch_up'); onStale?.(); }  // a catch-up stays on this page; a bot's version does not
     }).catch(e => { if (current) setSlotsWhy(e?.message || ''); });
     return () => { current = false; };
   }, [convId, newest.key, editPage, disabled, slotsRead]);
@@ -125,6 +120,7 @@ export default function DesignPane({ api, convId, revisions, page, onPage, picks
       const r = await api.saveDesignChanges(convId, body(pending, pageSlots.version, editPage));  // every page's changes and the tweaks, one request
       onPending(EMPTY); setEditing(null);
       if (r?.version == null) setNote('Nothing changed.');
+      else onKeepPage?.(newest.design, r.version, shownPage);  // the new version opens on the page on screen when it has it
       if (r?.conversation) onSaved(r.conversation);
     } catch (e) { refused(e, 'The changes could not be saved.'); }  // the changes stay
     finally { busy.current = false; setSaving(false); }
@@ -136,6 +132,7 @@ export default function DesignPane({ api, convId, revisions, page, onPage, picks
       const r = await api.restoreDesign(convId, shown.version, newest.version);
       onPending(EMPTY);
       if (r?.version == null) setNote('Nothing changed.');
+      else onKeepPage?.(newest.design, r.version, shownPage);
       if (r?.conversation) onSaved(r.conversation);
     } catch (e) { refused(e, 'This version could not be restored.'); }
     finally { busy.current = false; setSaving(false); }

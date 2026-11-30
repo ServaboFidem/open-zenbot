@@ -2,7 +2,7 @@
 // which picks become comments on the task.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentsFor, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentState, commentsFor, keepShownPage, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl } from '../../src/gui/design.js';
 
 const win = {};
 const ok = { zen: 'pick', elementId: 'hero', selector: 'body > h1', tag: 'h1', text: 'Hi', rect: { x: 1, y: 2, w: 3, h: 4 } };
@@ -187,4 +187,52 @@ test('withPicks takes an updater, drops an emptied entry and ignores no conversa
   assert.equal(withPicks(m, '', 'v1', [a]), m);
   // an updater for a revision the entry was not made on starts from none
   assert.deepEqual(picksFor(withPicks(m, 'c1', 'v2', now => [...now, a]), 'c1', 'v2'), [a]);
+});
+
+test('the pane keeps its shown page across its own save, restore and catch-up when the new version has it', () => {
+  // on Version 4 showing biography.html, the pane saved (or restored, or caught up) and the harness made Version 5
+  let m = withShownPage({}, 'c1', 'site:4', 'biography.html');
+  m = keepShownPage(m, 'c1', 'site', 5, 'biography.html');
+  assert.equal(shownPageFor(m, 'c1', 'site:5', ['index.html', 'biography.html']), 'biography.html');
+  // a version without that page opens on its own page (null here: the app falls back to the version's page)
+  assert.equal(shownPageFor(m, 'c1', 'site:5', ['index.html']), null);
+  // a later version made by a bot still opens on the page the bot attached
+  assert.equal(shownPageFor(m, 'c1', 'site:6', ['index.html', 'biography.html']), null);
+  // nothing changed (no version) or no conversation: the map stays as it was
+  assert.equal(keepShownPage(m, 'c1', 'site', null, 'index.html'), m);
+  assert.equal(keepShownPage(m, '', 'site', 7, 'index.html'), m);
+  // a page picked on a version is still kept without a page list
+  assert.equal(shownPageFor(withShownPage({}, 'c1', 'site:4', 'about.html'), 'c1', 'site:4'), 'about.html');
+  // a catch-up seen through the slots keeps the page only when the version was made by a catch-up: a Designer's
+  // version read as the task ended opens on the page the Designer attached
+  const caught = keepShownPage({}, 'c1', 'site', 5, 'biography.html', 'catch_up');
+  assert.equal(shownPageFor(caught, 'c1', 'site:5', ['index.html', 'biography.html'], 'catch_up'), 'biography.html');
+  assert.equal(shownPageFor(caught, 'c1', 'site:5', ['index.html', 'biography.html'], 'designer'), null);
+  assert.equal(shownPageFor(m, 'c1', 'site:5', ['index.html', 'biography.html'], 'you'), 'biography.html');
+  assert.equal(siteVersions({ designs: [{ design: 'site', versions: [{ version: 5, att_id: 'a5', by: 'catch_up' }] }] })[0].by, 'catch_up');
+});
+
+test('startedFrom skips a version with no attachment, as the harness does', () => {
+  const revs = [{ attId: 'a1', design: 'd', version: 1 }, { attId: '', design: 'd', version: 2 }, { attId: 'a3', design: 'd', version: 3 }];
+  assert.equal(startedFrom(revs, { attachments: [{ id: 'a3', design: 'd', version: 3 }] }), 'a1');
+  assert.equal(startedFrom([{ attId: '', design: 'd', version: 1 }], { attachments: [{ id: 'x', design: 'd', version: 2 }] }), null);
+});
+
+test('redoTarget offers no Redo for a helper change shown with no site version', () => {
+  // the harness's view of a design copy no site version holds: a design and a page, no version
+  const ex = { session_id: 's2', bot: 'copywriter', outcome: 'done', attachments: [{ id: 'h9', title: 'Home', name: 'index.html', design: 'site', page: 'index.html' }] };
+  assert.equal(redoTarget([ex]), null);
+});
+
+test('comments need the newest version to have an attachment', () => {
+  const base = { onNewest: true, ready: true, loaded: true, disabled: false, comparing: false, full: false, attId: 'a4', newestName: 'Version 4' };
+  assert.deepEqual(commentState(base), { can: true, why: 'Click elements in the design to comment on them' });
+  assert.deepEqual(commentState({ ...base, attId: '' }), { can: false, why: 'Ask the Designer to show the design again.' });
+  assert.deepEqual(commentState({ ...base, attId: undefined }), { can: false, why: 'Ask the Designer to show the design again.' });
+  assert.equal(commentState({ ...base, attId: '', disabled: true }).why, 'Wait for the task to finish before commenting.');
+  assert.equal(commentState({ ...base, attId: '', onNewest: false }).why, 'Comments go on the newest version. Switch to Version 4 to comment.');
+  assert.equal(commentState({ ...base, comparing: true }).why, 'Close Compare to comment.');
+  assert.deepEqual(commentState({ ...base, ready: false, loaded: true }), { can: false, why: 'Picking is off for this page: it is too large to comment on.' });
+  assert.equal(commentState({ ...base, ready: false, loaded: false }).why, 'The design is still loading.');
+  assert.deepEqual(commentState({ ...base, full: true }), { can: true, why: `${MAX_PICKS} comments is the most one message can carry. Send these first.` });
 });
