@@ -253,3 +253,71 @@ async def test_a_damaged_phones_file_is_ledgered_at_start(vault, tmp_path):
     async with app.router.lifespan_context(app):
         assert ledgered(h, "read_only") == [{"event": "read_only"}]
     assert f.read_text(encoding="utf-8") == "{not json"
+
+
+SECRET_CODE = "SECRETCODE-1234-abcd"
+
+
+async def test_a_malformed_pair_body_never_echoes_the_code(client):
+    bodies = [
+        {"code": SECRET_CODE},  # no name
+        {"code": 12345678, "name": "Pixel"},  # a code that is not a string
+        {"code": SECRET_CODE, "name": ["Pixel"]},
+        {"code": "x" * 201, "name": "Pixel"},
+        {"code": "", "name": "Pixel"},
+    ]
+    for b in bodies:
+        r = await client.post("/phones/pair", json=b, extensions=BARE)
+        assert r.status_code == 422, b
+        assert r.headers["cache-control"] == "no-store"
+        assert SECRET_CODE not in r.text and "12345678" not in r.text and "x" * 50 not in r.text
+        assert r.json() == {"detail": "Send a pairing code and a name."}
+    for raw in (b"not json " + SECRET_CODE.encode(), b'["' + SECRET_CODE.encode() + b'"]', b'"' + SECRET_CODE.encode() + b'"'):
+        r = await client.post("/phones/pair", content=raw, headers={"content-type": "application/json"},
+                              extensions=BARE)
+        assert r.status_code == 422
+        assert SECRET_CODE not in r.text
+    r = await client.post("/phones/pair", extensions=BARE)  # no body at all
+    assert r.status_code == 422
+
+
+async def test_a_ledger_failure_after_pairing_still_returns_the_credential(client, harness, monkeypatch):
+    c = await code(client)
+    real = harness.ledger.append
+
+    def append(kind, *a, **kw):
+        if kw.get("event") == "paired":
+            raise OSError("disk full")
+        return real(kind, *a, **kw)
+
+    monkeypatch.setattr(harness.ledger, "append", append)
+    r = await pair(client, c)
+    assert r.status_code == 200
+    cred = r.json()["credential"]
+    assert (await client.get("/bots", headers=bearer(cred), extensions=BARE)).status_code == 200
+
+
+async def test_the_upkeep_flushes_with_nothing_to_expire(harness):
+    _, cred = harness.phones.pair("Phone")
+    real, ahead = harness.phones.clock, [86400]
+    harness.phones.clock = lambda: real() + ahead[0]
+    assert harness.phones.match(cred)  # a last-seen time the file does not hold yet
+    harness.phone_upkeep()
+    assert ledgered(harness, "expired") == []
+    from src.harness.phones import PhoneStore
+
+    fresh = PhoneStore(harness.config.vault_root, harness.phones.clock)
+    assert fresh.listing(None)[0]["last_seen_at"] is not None
+
+
+async def test_the_upkeep_writes_a_dirty_store_with_nothing_to_expire(harness, monkeypatch):
+    a, _ = harness.phones.pair("A")
+    b, _ = harness.phones.pair("B")
+    with monkeypatch.context() as m:
+        m.setattr(harness.phones, "_write", boom)
+        with pytest.raises(Exception):
+            harness.phones.revoke(a["id"])
+    assert a["id"] in on_disk(harness)
+    harness.phone_upkeep()
+    assert ledgered(harness, "expired") == []
+    assert on_disk(harness) == [b["id"]]

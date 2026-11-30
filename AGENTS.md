@@ -558,15 +558,19 @@ only in tests, against a fake CLI (see Unverified).
   pairs once and the checks still hold when it is taken. Only a failed write after the code matched spends it. Every
   code refusal (no live code, a wrong or spent or expired code, serve not on) is 401 "That pairing code is not valid.
   Make a new one in Settings." (`BAD_CODE`): never `Sign in required.`, so it never signs a page out, and it says
-  nothing more of why. The route reads only its own body.
+  nothing more of why. The route reads only its own body, and reads it before any of these checks. A `/phones` ledger
+  write that fails is logged by class name and never fails the route: a phone just paired still gets its credential
+  (the phone is saved), and a revoke has already taken effect.
 - **Routes.**
   - `/phones` (`phones_router`; every answer `Cache-Control: no-store`; none carries a hash, and only the pairing
     answer a credential): `GET ""` answers `phones` (each `id`, `name`, `paired_at`, `last_seen_at`, `expires_at`, and
     `you: true` on the caller's own entry when the caller is a phone), `pairing` (`live`, `expires_at`, `wrong`,
     `voided`; never the code) and `error`. `POST /pairing` (`NothingIn`) answers `{code, expires_at, address}`, 409
     "Turn on Reach ZenBot from your phone first." unless the state is `on`, 409 `DAMAGED` while read-only.
-    `DELETE /pairing` voids the code (204). `POST /pair` `{code, name}` (each 1 to 200 characters, else 422; the
-    fourth exempt route) answers `{id, name, credential}` once, 422 for the name, 409 for the eleventh phone or a
+    `DELETE /pairing` voids the code (204). `POST /pair` `{code, name}` (the fourth exempt route; its body is read by
+    `pair_body`, not a model, since FastAPI's own 422 echoes the body, the code with it: a body that is not a JSON
+    object, or a `code` or `name` that is not a string of 1 to 200 characters, is 422 "Send a pairing code and a
+    name." (`BAD_BODY`, `no-store`), never echoing what was sent) answers `{id, name, credential}` once, 422 for the name, 409 for the eleventh phone or a
     read-only store (each before the code is tried), 500 "The phone could not be saved." when the file cannot be
     written (the phone is not added). `POST /revoke-all` (`NothingIn`) answers `{revoked: n}`. `DELETE /{id}` answers
     204, 404 "No such phone.". Either revoke answers 500 `REVOKE_UNSAVED` when the write failed (the revoke holds).
