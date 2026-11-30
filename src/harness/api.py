@@ -58,6 +58,7 @@ from src.memory.warmup import Warmup
 import os
 
 from src.harness import auth as api_auth  # the module, so a test can swap new_token
+from src.harness.phones import PhoneStore
 
 import src.decider.adapters.decision_model  # noqa: F401 - registers the built-in scorer kind
 import src.decider.adapters.letter_model  # noqa: F401 - registers the local scorer kind
@@ -269,6 +270,7 @@ class Harness:
     part_turns: dict[str, PartTurn] = field(default_factory=dict)  # session id -> a helper's turn on a design: its worksheet and changes
     summary_context: SummaryContext | None = None  # the summary model's window; made once, kept across a rebind
     auth: api_auth.ApiAuth | None = field(default=None, repr=False)  # the API's token and URL signatures; made once, kept across a rebind
+    phones: PhoneStore | None = field(default=None, repr=False)  # the paired phones; made once, kept across a rebind
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
@@ -278,6 +280,9 @@ class Harness:
             token = c.api_token or api_auth.new_token()
             exclusion.register_secret_value(token)  # before anything can log it
             self.auth = api_auth.ApiAuth(token)
+        if self.phones is None:
+            self.phones = PhoneStore(c.vault_root)
+        self.auth.phones = self.phones
         self.provider = self.provider or UnboundProvider()
         if self.provider_store is None:
             self.provider_store = ProviderStore(c.vault_root).load()
