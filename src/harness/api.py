@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -1224,14 +1224,16 @@ class Harness:
         return f"Set [{slot_id}]."
 
     def start_helper(self, helper: Bot, owner: Bot, conv: Any, task: str, comments: list[dict[str, str]],
-                     addendum: str, protected: dict[str, Any] | None = None, answers_to: str = "") -> Session | None:
-        """Run `helper` on the newest design of the owner's conversation `conv`: it reads a worksheet of the
+                     addendum: str, protected: dict[str, Any] | None = None, answers_to: str = "",
+                     page: str | None = None) -> Session | None:
+        """Run `helper` on one page (`page`, else the entry page) of the newest site version of the owner's
+        conversation `conv`: it reads a worksheet of the
         slots it may change (the commented ones, or all of its kind) and places changes with the design tools;
         the harness applies them when the task ends well. None when there is no worksheet for this helper
         (the caller then gives the task to the owner). `addendum` is the comment block, or empty; it is all the
         exchange keeps, so the worksheet and the rules reach this task only, never a later turn's history.
         `protected` is a confirmed scope change, carried as for the owner."""
-        found = studio_helpers.prepare(self.config.vault_root, conv, helper.places, comments)
+        found = studio_helpers.prepare(self.config.vault_root, conv, helper.places, comments, page)
         if found is None:
             return None
         turn, sheet = found
@@ -1239,14 +1241,16 @@ class Harness:
                                addendum=addendum, brief=f"{sheet}\n\n{studio_helpers.RULES}", part=turn,
                                protected=protected, answers_to=answers_to)
 
-    def _apply_part(self, bot: Bot, session: Session, turn: PartTurn | None) -> str:
+    def _apply_part(self, bot: Bot, session: Session, turn: PartTurn | None) -> tuple[str, dict[str, Any] | None]:
         """At a helper turn's end: apply what it placed when the task ended well. Returns the sentence the
-        reply gets when the changes were not applied; never raises, so the exchange is always finished."""
+        reply gets when the changes were not applied, and, when they were, the `apply` entry still to write (with
+        `att`, the page copy's attachment id): its site version is the one the task's end takes from that copy
+        (`take_site_version`). Never raises, so the exchange is always finished."""
         if turn is None:
             self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", refused="no turn state")
-            return ""
+            return "", None
         if session.state != SessionState.done or not turn.changes:
-            return ""  # a task that failed, was stopped or placed nothing writes nothing
+            return "", None  # a task that failed, was stopped or placed nothing writes nothing
         ids = sorted(turn.changes)
         try:
             done = studio_helpers.apply(self.config.vault_root, turn)
@@ -1256,18 +1260,24 @@ class Harness:
         if done.copy is None:
             extra = {"kept_before": True} if done.kept_before else {}
             self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", ids=ids, version=turn.version,
-                               refused=done.refused, **extra)
-            return done.sentence
+                               page=turn.page, site_version=turn.version, refused=done.refused, **extra)
+            return done.sentence, None
         rev = design_studio.revision_of(self.config.vault_root, done.copy)
         try:
             size = done.copy.stat().st_size
         except OSError:
             size = 0
-        self.task_attachments.setdefault(session.id, []).append(
-            Attachment(uuid4().hex[:10], turn.name, str(done.copy)))
-        self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", ids=ids, bytes=size,
-                           version=rev[1] if rev else 0, name=turn.name)
-        return ""
+        att = Attachment(uuid4().hex[:10], turn.name, str(done.copy))
+        self.task_attachments.setdefault(session.id, []).append(att)
+        return "", {"att": att.id, "ids": ids, "bytes": size, "version": rev[1] if rev else 0, "name": turn.name,
+                    "page": turn.page}
+
+    def _log_apply(self, bot: Bot, session: Session, entry: dict[str, Any], attached: list[dict[str, Any]]) -> None:
+        """The `apply` entry of a helper's change that was applied, with the site version its copy is shown in (0
+        when no site version could be taken). Ids, sizes and names only, never the text."""
+        att = entry.pop("att")
+        site = next((a.get("version") for a in attached if a.get("site") and a.get("id") == att), 0)
+        self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", **entry, site_version=site)
 
     def _in_routine(self, session_id: str) -> bool:
         """A session with no conversation and no room (a routine), or one the harness does not know: nobody is
@@ -1507,11 +1517,15 @@ class Harness:
                     await self.turn_notes.write(bot, session, outcome=outcome_of(session), previous=session.note,
                                                 save=lambda n: self.conversations.set_note(cid, n))
                 turn = self.part_turns.pop(session.id, None)
-                note = self._apply_part(bot, session, turn) if part is not None else ""
+                note, applied = self._apply_part(bot, session, turn) if part is not None else ("", None)
+                attached: list[dict[str, Any]] = []
                 if conv is not None:
                     # attached files stay with the exchange whatever the outcome: the files exist either way
                     attached = [{"id": a.id, "title": a.title, "path": a.path} for a in self.task_attachments.pop(session.id, [])]
                     attached = self.take_site_version(bot, session, conv, attached)
+                if applied is not None:
+                    self._log_apply(bot, session, applied, attached)
+                if conv is not None:
                     outcome, reply = _outcome(session)
                     if note:  # the helper's changes were refused: the user reads why under its reply
                         reply = f"{reply}\n\n{note}" if reply else note
@@ -1714,6 +1728,7 @@ class ProtectedIn(BaseModel):
 
 class DesignCommentIn(BaseModel):
     attachment_id: str
+    page: str = Field("", max_length=69)  # the page of the site version it is on; empty: the entry page
     element_id: str = Field("", max_length=120)
     selector: str = Field(min_length=1, max_length=300)
     tag: str = Field(min_length=1, max_length=40)
@@ -1761,6 +1776,19 @@ class TaskIn(BaseModel):
     answers_to: str | None = None  # the session id of the reply whose question form this answers
     redo_of: str | None = None  # the session id of a helper's reply the user sends back (Task 10)
     uploads: list[str] = Field(default_factory=list, max_length=10)  # ids of files sent with the message (POST /uploads)
+    design_page: str | None = Field(None, max_length=69)  # the page the design pane shows; omitted: the entry page
+
+
+class RedoTarget(NamedTuple):
+    """What a redo sends back: the helper's change (its site version `number`, its `page` and that page's copy)
+    and the site version it started from, with that version's copy of the page (`earlier`)."""
+    conv: Any
+    slug: str
+    started: design_sites.SiteVersion
+    page: str
+    copy: Path
+    earlier: Path
+    number: int
 
 
 class ScheduleIn(BaseModel):
@@ -1945,55 +1973,72 @@ def create_app(h: Harness) -> FastAPI:
         d, _ = exclusion.redact_obj(record)
         return d
 
-    def _redo_target(bot: Bot, body: TaskIn) -> tuple[Any, dict[str, str], tuple[str, int, str], Path, int]:
-        """What a redo sends back, or a 422: (the conversation, the version the helper started from as an
-        attachment and its (slug, number, name), the helper's numbered copy, its number). Only the newest
-        exchange, a helper's, that made a revision whose kept source is still there."""
+    def _redo_target(bot: Bot, body: TaskIn) -> RedoTarget:
+        """What a redo sends back, or a 422. Only the newest exchange, a helper's, that made a site version n whose
+        kept source is still there; it started from the highest version below n with an attachment in this
+        conversation, which must still hold the helper's page."""
         conv = h.conversations.get(body.conversation_id) if body.conversation_id else h.conversations.current(bot.id)
-        if not body.conversation or conv is None or conv.owner != bot.id or not conv.exchanges \
-                or conv.exchanges[-1].session_id != body.redo_of:
+        if (not body.conversation or conv is None or conv.owner != bot.id or not conv.exchanges
+                or conv.exchanges[-1].session_id != body.redo_of):
             raise HTTPException(422, "only the newest change can be redone")
         ex = conv.exchanges[-1]
         helper = h.bots.get(ex.bot) if ex.bot else None
         if helper is None or not helper.places or ex.set_aside:
             raise HTTPException(422, "only a helper's change can be redone")
         root = h.config.vault_root
-        mine = next(((a, rev) for a in ex.attachments if (rev := design_studio.revision_of(root, Path(a["path"])))), None)
+        mine = next(((a, rev) for a in ex.attachments
+                     if (rev := design_studio.revision_of(root, Path(a.get("path") or "")))), None)
         if mine is None:
             raise HTTPException(422, "that change made no new version of the design")
-        att, (slug, number, name) = mine
-        earlier = [(a, rev) for e in conv.exchanges for a in e.attachments
-                   if (rev := design_studio.revision_of(root, Path(a["path"]))) and rev[0] == slug and rev[2] == name
-                   and rev[1] < number]
-        if not earlier or design_studio.before_of(root, Path(att["path"])) is None:
+        att, (slug, _, page) = mine
+        hist = design_sites.history(root, slug, conv)
+        ref = design_sites.site_ref(att)
+        number = (ref[1] if ref is not None and ref[0] == slug
+                  else next((v.version for v in hist if att["id"] in v.att_ids), None))
+        if number is None:
+            raise HTTPException(422, "that change made no new version of the design")
+        started = max((v for v in hist if v.version < number and v.att_ids), key=lambda v: v.version, default=None)
+        if started is None or page not in started.pages or design_studio.before_of(root, Path(att["path"])) is None:
             raise HTTPException(422, studio_helpers.NO_EARLIER)
-        prev, prev_rev = max(earlier, key=lambda t: t[1][1])
-        return conv, prev, prev_rev, Path(att["path"]), number
+        earlier = root.resolve() / "designs" / slug / ".versions" / started.pages[page]
+        return RedoTarget(conv, slug, started, page, Path(att["path"]), earlier, number)
 
     def _comment_addendum(bot: Bot, body: TaskIn, comments: list[dict[str, str]],
-                          redo: tuple[Any, dict[str, str], tuple[str, int, str], Path, int] | None = None,
-                          conv: Any = None) -> str:
-        """The block for a task's design comments, or a 422: they must name the newest design revision
-        of the conversation the task joins (`conv` when the route resolved it; a redo: the version the helper
-        started from). Checked before anything is created, and again after the routing await."""
+                          redo: RedoTarget | None = None, conv: Any = None) -> str:
+        """The block for a task's design comments, or a 422: they must name the newest site version of the
+        conversation the task joins (`conv` when the route resolved it; a redo: the version the helper started
+        from), and each a page that version holds (empty: its entry page, which is written into the comment).
+        Checked before anything is created, and again after the routing await."""
         if redo is not None:
-            _, att, (slug, version, name), _, _ = redo
-            if any(c["attachment_id"] != att["id"] for c in comments):
+            slug, v = redo.slug, redo.started
+            if any(c["attachment_id"] not in v.att_ids for c in comments):
                 raise HTTPException(422, "comments belong on the version the helper started from")
-            return design_studio.comment_block(f"designs/{slug}/{name}", version, comments)
-        if not body.conversation:
-            raise HTTPException(422, "design comments need a conversation")
-        conv = conv if conv is not None else _task_conv(bot, body)
-        if conv is not None and conv.owner != bot.id:
-            conv = None
-        newest = next(((a, rev) for ex in reversed(conv.exchanges if conv else []) for a in reversed(ex.attachments)
-                       if (rev := design_studio.revision_of(h.config.vault_root, Path(a["path"])))), None)
-        if newest is None:
-            raise HTTPException(422, "this conversation has no design to comment on")
-        att, (slug, version, name) = newest
-        if any(c["attachment_id"] != att["id"] for c in comments):
-            raise HTTPException(422, "comments belong on the newest version of the design")
-        return design_studio.comment_block(f"designs/{slug}/{name}", version, comments)
+        else:
+            if not body.conversation:
+                raise HTTPException(422, "design comments need a conversation")
+            conv = conv if conv is not None else _task_conv(bot, body)
+            if conv is not None and conv.owner != bot.id:
+                conv = None
+            found = design_sites.newest(h.config.vault_root, conv) if conv is not None else None
+            if found is None:
+                raise HTTPException(422, "this conversation has no design to comment on")
+            slug, v = found
+            if any(c["attachment_id"] not in v.att_ids for c in comments):
+                raise HTTPException(422, "comments belong on the newest version of the design")
+        if any((c.get("page") or v.entry) not in v.pages for c in comments):
+            raise HTTPException(422, design_sites.NOT_IN_VERSION.format(n=v.version))
+        for c in comments:
+            c["page"] = c.get("page") or v.entry
+        return design_studio.comment_block(slug, v.version, comments)
+
+    def _check_design_page(bot: Bot, body: TaskIn) -> None:
+        """422 unless the task's `design_page` is a page of the newest site version of the conversation it joins."""
+        conv = _task_conv(bot, body) if body.conversation else None
+        found = design_sites.newest(h.config.vault_root, conv) if conv is not None and conv.owner == bot.id else None
+        if found is None:
+            raise HTTPException(422, "this conversation has no design")
+        if body.design_page not in found[1].pages:
+            raise HTTPException(422, design_sites.NOT_IN_VERSION.format(n=found[1].version))
 
     def serve_attachment(path: str, *, opened: bool = False, preview: bool = False, studio: bool = False) -> FileResponse | Response:
         """A file a bot attached, in a room or a one-to-one task. A page that runs script (HTML, SVG) may run
@@ -3703,9 +3748,10 @@ def create_app(h: Harness) -> FastAPI:
             asked = next((ex for ex in conv.exchanges if ex.session_id == body.answers_to), None)
             if asked is None:
                 raise HTTPException(422, "answers_to is not a reply in this conversation")
-        newest = studio_helpers.newest_revision(h.config.vault_root, conv)
-        if newest is None:
+        found = design_sites.newest(h.config.vault_root, conv)
+        if found is None:
             return None
+        slug, v = found
         helpers = [b for b in h.bots.values() if b.places]
         if not helpers:
             return None
@@ -3715,12 +3761,19 @@ def create_app(h: Harness) -> FastAPI:
             helper = h.bots.get(asked.bot) if asked.bot else None
             if helper is None or not helper.places:
                 return None
-            att, (slug, version, name) = newest
-            scope = asked.comments if asked.comments and all(c.get("attachment_id") == att["id"] for c in asked.comments) else []
-            block = design_studio.comment_block(f"designs/{slug}/{name}", version, scope) if scope else ""
-            return h.start_helper(helper, bot, conv, task, scope, block, protected=protected, answers_to=body.answers_to)
+            scope = ([{**c, "page": c.get("page") or v.entry} for c in asked.comments]
+                     if asked.comments and all(c.get("attachment_id") in v.att_ids for c in asked.comments) else [])
+            page = _turn_page(scope, body, v)
+            if page is None:
+                return None
+            block = design_studio.comment_block(slug, v.version, scope) if scope else ""
+            return h.start_helper(helper, bot, conv, task, scope, block, protected=protected, answers_to=body.answers_to,
+                                  page=page)
         if h.scorer is None or body.route != "auto" or body.redo_of:
             return None
+        page = _turn_page(comments, body, v)
+        if page is None:
+            return None  # comments on two pages: only the Designer works on several pages at once
         chosen = await studio_help.pick(h.scorer, h.ledger, bot, helpers, task, comments)
         # the scorer call is an await: another task may have started (or ended, adding a revision) meanwhile
         _require_idle(bot, body, conv)
@@ -3728,7 +3781,15 @@ def create_app(h: Harness) -> FastAPI:
             _comment_addendum(bot, body, comments, conv=conv)  # still the newest revision, or the same 422
         if chosen is None:
             return None
-        return h.start_helper(h.bots[chosen], bot, conv, task, comments, addendum, protected=protected)
+        return h.start_helper(h.bots[chosen], bot, conv, task, comments, addendum, protected=protected, page=page)
+
+    def _turn_page(comments: list[dict[str, str]], body: TaskIn, v: design_sites.SiteVersion) -> str | None:
+        """The one page a helper's turn works on: the comments' page when they all name one, None when they name
+        two or more; with no comments, the page the pane shows (`design_page`), else the entry page."""
+        pages = {c.get("page") or v.entry for c in comments}
+        if len(pages) > 1:
+            return None
+        return next(iter(pages)) if pages else (body.design_page or v.entry)
 
     @app.post("/bots/{bot_id}/tasks", status_code=202)
     async def start_task(bot_id: str, body: TaskIn) -> dict[str, Any]:
@@ -3750,6 +3811,8 @@ def create_app(h: Harness) -> FastAPI:
             h.release_uploads(sending)
 
     async def _start_task(bot: Bot, body: TaskIn) -> dict[str, Any]:
+        if body.design_page:  # before any await: a page the newest version lacks starts nothing
+            _check_design_page(bot, body)
         # every file is read once, here, before the last check: no await lies between that check and the task
         files: list[tuple[chat_files.Upload, bytes]] = []
         for upload_id in dict.fromkeys(body.uploads):
@@ -3776,12 +3839,13 @@ def create_app(h: Harness) -> FastAPI:
             _require_idle(bot, body, conv)  # the routing await may have let another task start
         else:
             # everything is checked; from here no await until the task starts, so nothing else can start
-            conv, prev, (_, back, _), copy, number = redo
-            if why := studio_helpers.restore(h.config.vault_root, copy, Path(prev["path"])):
+            # only the helper's page goes back, from the copy the version it started from holds
+            conv = redo.conv
+            if why := studio_helpers.restore(h.config.vault_root, redo.copy, redo.earlier):
                 raise HTTPException(422, why)
             h.conversations.set_aside(conv.id, body.redo_of)
             h.ledger.append(Kind.design_part, conv.exchanges[-1].bot, body.redo_of, event="redo",
-                            set_aside=number, restored=back)
+                            set_aside=redo.number, restored=redo.started.version)
         try:
             session = h.start_task(bot, body.task.strip(), conversation_id=conversation_id,
                                    in_conversation=body.conversation,

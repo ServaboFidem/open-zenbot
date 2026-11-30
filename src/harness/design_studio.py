@@ -259,14 +259,14 @@ def _flat(s: str) -> str:
     return " ".join(s.split())
 
 
-def comment_block(file: str, version: int, comments: list[dict[str, str]]) -> str:
-    """The text a bot reads for the user's comments on one design revision. `file` is vault-relative with
-    forward slashes: the block reaches the ledger and the session API, so it carries no path on disk."""
-    lines = [f"Comments on the design ({file}, version {version}):"]
+def comment_block(slug: str, version: int, comments: list[dict[str, str]]) -> str:
+    """The text a bot reads for the user's comments on one site version of design `slug`. Each comment names its
+    page; the block reaches the ledger and the session API, so it carries no path on disk."""
+    lines = [f"Comments on the design (designs/{_flat(slug)}/, Version {version}):"]
     for i, c in enumerate(comments, 1):
         text = _flat(c.get("text", ""))
-        lines.append(f"{i}. [{_flat(c.get('element_id', '')) or _flat(c['selector'])}] <{_flat(c['tag'])}>"
-                     + (f' "{text}"' if text else "") + f": {_flat(c['note'])}")
+        lines.append(f"{i}. on {_flat(c.get('page', ''))} [{_flat(c.get('element_id', '')) or _flat(c['selector'])}] "
+                     f"<{_flat(c['tag'])}>" + (f' "{text}"' if text else "") + f": {_flat(c['note'])}")
     lines.append("Change only these elements. Leave the rest of the file as it is unless a change requires it, "
                  "and say so if it does.")
     return "\n".join(lines)

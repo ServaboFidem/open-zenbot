@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import design_images, design_parts, design_studio
+from . import design_images, design_parts, design_sites, design_studio
 from .design_parts import Change, PartRefused, Slot
 
 RULES = ("You are helping on a design another bot owns. Change only what the list above names, through the tools. "
@@ -29,11 +29,13 @@ ATTACH_REFUSED = ("Not attached: the design is attached for you when you finish.
 class PartTurn:
     kind: str  # "text" | "images"
     slug: str
-    name: str  # the design file's name
-    version: int  # the numbered copy the user was looking at
-    source: str  # the working file's text when the worksheet was read
+    name: str  # the page's file name (the same as `page`)
+    version: int  # the site version the user was looking at
+    source: str  # the working page's text when the worksheet was read
     slots: dict[str, Slot]
     sheet: list[str]  # ids on the worksheet
+    page: str  # the one page of the site the turn works on
+    copy: str  # the page copy (`.versions/<copy>`) the worksheet was read from
     changes: dict[str, Change] = field(default_factory=dict)
 
 
@@ -116,22 +118,24 @@ def _too_large(html: bytes, folder: Path) -> bool:
     return len(data) > design_studio.BRIDGE_MAX_BYTES or any(why == design_images.TOO_LARGE for _, why in notes)
 
 
-def prepare(vault_root: Path, conv: Any, places: list[str],
-            comments: list[dict[str, str]]) -> tuple[PartTurn, str] | None:
-    """The turn and its worksheet block for a helper that places `places` in this conversation's newest
-    design, or None: no design, a working file that is not the newest copy, a copy already too
-    large (`_too_large`), or nothing on the worksheet.
-    With comments, the worksheet holds the picked elements that are slots; without, every slot of the kind."""
-    found = newest_revision(vault_root, conv)
+def prepare(vault_root: Path, conv: Any, places: list[str], comments: list[dict[str, str]],
+            page: str | None = None) -> tuple[PartTurn, str] | None:
+    """The turn and its worksheet block for a helper that places `places` on one page (`page`, else the entry
+    page) of this conversation's newest site version, or None: no design, a page that version does not hold,
+    working files that are not exactly that version, a copy already too large (`_too_large`), or nothing on the
+    worksheet. With comments, the worksheet holds the picked elements that are slots; without, every slot of the kind."""
+    found = design_sites.newest(vault_root, conv)
     if found is None:
         return None
-    att, (slug, version, name) = found
+    slug, v = found
+    page = page or v.entry
     folder = design_dir(vault_root, slug)
-    if folder is None:
+    if folder is None or page not in v.pages:
         return None
+    name, version, copy = page, v.version, v.pages[page]
     live = folder / name
     raw = _read_source(live)
-    if raw is None or not design_studio.is_current(vault_root, live, Path(att["path"])) or _read_source(live) != raw:
+    if raw is None or not design_sites.is_current(vault_root, slug, v) or _read_source(live) != raw:
         return None
     if _too_large(raw, folder):  # the helper's copy would be refused, so the Designer takes it
         return None
@@ -150,7 +154,7 @@ def prepare(vault_root: Path, conv: Any, places: list[str],
             break
     else:
         return None
-    turn = PartTurn(kind, slug, name, version, source, all_slots, [s.id for s in sheet])
+    turn = PartTurn(kind, slug, name, version, source, all_slots, [s.id for s in sheet], page=name, copy=copy)
     return turn, design_parts.block(f"designs/{slug}/{name}", version, sheet, kind, sizes)
 
 
@@ -213,7 +217,7 @@ def apply(vault_root: Path, turn: PartTurn) -> Applied:
     except PartRefused as e:
         return Applied(None, "refused", f"My changes were not applied: {e}.")
     if new == raw:
-        start = folder / ".versions" / f"{turn.version}.{turn.name}"  # the copy the worksheet was read from
+        start = folder / ".versions" / turn.copy  # the page copy the worksheet was read from
         if design_studio.is_current(vault_root, live, start):
             return Applied(None, "no change")
         return _pictures_changed(vault_root, live, folder, raw)

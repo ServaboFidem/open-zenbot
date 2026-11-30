@@ -1724,16 +1724,16 @@ async def test_task_with_comments_reaches_the_bot_and_the_next_history(client, h
     last = harness.provider.calls[-1][-1]
     root = str(harness.config.vault_root)
     assert last.role == "user" and last.content.startswith("tweak\n\n")
-    assert "Comments on the design (designs/landing/index.html, version 2):" in last.content
+    assert "Comments on the design (designs/landing/, Version 2):" in last.content
     assert root not in last.content and root not in (await client.get(f"/sessions/{sid}")).text
     starts = [e for e in harness.ledger.iter() if e.session_id == sid and e.data.get("event") == "start"]
     assert starts and all(root not in json.dumps(e.data) for e in starts)
     assert harness.sessions[sid].recall_query == "tweak"
-    assert '1. [hero] <h1> "Hi": Make this bigger' in last.content and ".versions" not in last.content
+    assert '1. on index.html [hero] <h1> "Hi": Make this bigger' in last.content and ".versions" not in last.content
     assert harness.sessions[sid].task == "tweak" and harness.sessions[sid].protected["task"] == "tweak"
     text = (await client.get(f"/conversations/{cid}")).text
     ex = json.loads(text)["exchanges"][-1]
-    assert ex["user"] == "tweak" and ex["comments"] == [_comment(second["id"])] and "addendum" not in ex
+    assert ex["user"] == "tweak" and ex["comments"] == [{**_comment(second["id"]), "page": "index.html"}] and "addendum" not in ex
     assert "addendum" not in text and str(harness.config.vault_root) not in text
     harness.provider.script = [completion("Next.")]
     sid = (await client.post("/bots/des/tasks", json={"task": "more"})).json()["session_id"]
@@ -1750,9 +1750,9 @@ async def test_comments_are_pinned_as_constraints_so_compaction_keeps_them(clien
     await wait_for(client, sid, {"done"})
     await harness.tasks[sid]
     assert harness.sessions[sid].protected == {"task": "tweak", "constraints": [
-        "Comments on the design (designs/landing/index.html, version 2):",
-        '1. [hero] <h1> "Hi": Make this bigger',
-        '2. [hero] <h1> "Hi": Line one Line two',
+        "Comments on the design (designs/landing/, Version 2):",
+        '1. on index.html [hero] <h1> "Hi": Make this bigger',
+        '2. on index.html [hero] <h1> "Hi": Line one Line two',
         "Change only these elements. Leave the rest of the file as it is unless a change requires it, and say so if it does.",
     ]}
 
@@ -1799,6 +1799,36 @@ async def test_comment_caps(client, harness: Harness):
         r = await client.post("/bots/des/tasks", json={"task": "tweak", "design_comments": comments})
         assert r.status_code == 422
     assert len(harness.sessions) == n
+
+
+async def test_comments_on_a_page_not_in_the_newest_version_are_refused(client, harness: Harness):
+    cid, first, second = await _two_revisions(client, harness)
+    sessions, exchanges = len(harness.sessions), len(harness.conversations.get(cid).exchanges)
+    r = await client.post("/bots/des/tasks", json={"task": "tweak", "design_comments": [
+        {**_comment(second["id"]), "page": "biography.html"}]})
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 2."
+    assert len(harness.sessions) == sessions and len(harness.conversations.get(cid).exchanges) == exchanges
+
+
+async def test_a_comment_with_no_page_is_on_the_entry_page(client, harness: Harness):
+    cid, first, second = await _two_revisions(client, harness)
+    harness.provider.script = [completion("Done.")]
+    sid = (await client.post("/bots/des/tasks", json={"task": "tweak", "design_comments": [_comment(second["id"])]})).json()["session_id"]
+    await wait_for(client, sid, {"done"})
+    await harness.tasks[sid]
+    assert '1. on index.html [hero] <h1> "Hi": Make this bigger' in harness.provider.calls[-1][-1].content
+    assert harness.conversations.get(cid).exchanges[-1].comments[0]["page"] == "index.html"
+
+
+async def test_a_design_page_not_in_the_newest_version_is_refused_before_anything_starts(client, harness: Harness):
+    cid, first, second = await _two_revisions(client, harness)
+    sessions, exchanges = len(harness.sessions), len(harness.conversations.get(cid).exchanges)
+    r = await client.post("/bots/des/tasks", json={"task": "tweak", "design_page": "biography.html"})
+    assert r.status_code == 422 and r.json()["detail"] == "This page is not in Version 2."
+    assert len(harness.sessions) == sessions and len(harness.conversations.get(cid).exchanges) == exchanges
+    harness.provider.script = [completion("Done.")]
+    r = await client.post("/bots/des/tasks", json={"task": "tweak", "design_page": "index.html"})
+    assert r.status_code == 202
 
 
 async def test_select_conversation_hides_addendum_and_paths(client, harness: Harness):
