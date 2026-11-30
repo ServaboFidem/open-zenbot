@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
-import { DESKTOP_LINE, SECTION_NOTE, canSwitch, countdown, curlLine, expiresLine, pairLink, pollMs, qrModules, switchedOn } from './phone.js';
+import { DESKTOP_LINE, SECTION_NOTE, canSwitch, createCodeActions, countdown, curlLine, expiresLine, pairLink, pollMs, qrModules, switchedOn } from './phone.js';
 import { createLatest } from './skilltuner.js';
 import './mail.css';
 
@@ -72,16 +72,26 @@ export function PhoneSettings({ api, online, notify }) {
     finally { setBusy(''); await load(); }
   }
   const toggle = on => act('serve', () => phones.serve(on));
-  async function makeCode() {
-    const r = await act('code', () => phones.makeCode());
-    if (!r) return;
-    if (!alive.current) { phones.voidCode().catch(() => {}); return; }  // the section went while the code was made
-    live.current = true; setCode(r); setNow(Date.now());
-  }
-  async function voidCode() {
-    live.current = false; setCode(null);
-    await act('void', () => phones.voidCode());
-  }
+  // Make and Cancel (phone.js createCodeActions): Make stays busy until its code is shown, a code that arrives after
+  // the section has gone is voided, and Cancel takes the code off screen only once the harness voided it.
+  const fresh = useRef({});
+  fresh.current = { phones, load };  // the actions are made once; they reach this render's api and load
+  const codes = useRef(null);
+  if (!codes.current) codes.current = createCodeActions({
+    makeCode: () => fresh.current.phones.makeCode(),
+    voidCode: () => fresh.current.phones.voidCode(),
+  }, {
+    alive: () => alive.current,
+    show: c => {
+      latest.current.bump();  // a read sent before this change cannot put the old state back
+      if (c) { live.current = true; setCode(c); setNow(Date.now()); } else { live.current = false; setCode(null); }
+    },
+    error: e => setError(e ? message(e) : ''),
+    busy: setBusy,
+    reload: () => fresh.current.load(),
+  });
+  const makeCode = () => codes.current.make();
+  const voidCode = () => codes.current.cancel();
   const revoke = p => { if (window.confirm(`Sign out ${p.name}?`)) act('revoke', () => phones.revoke(p.id), 'Phone signed out'); };
   const revokeAll = () => { if (window.confirm('Sign out all phones?')) act('revokeAll', () => phones.revokeAll(), 'All phones signed out'); };
   async function copy(text) {

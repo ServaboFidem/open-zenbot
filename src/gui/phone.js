@@ -38,3 +38,40 @@ export function countdown(expiresAt, now) {
 export const expiresLine = phone => `Signs out if unused after ${new Date(phone.expires_at).toLocaleDateString()}`;
 
 export const pollMs = pairing => (pairing && pairing.live ? 3000 : 30000);
+
+// Making and cancelling the pairing code, one at a time. `view` is the section: alive(), show(code or null),
+// error(e), busy(label or ''), reload(). Make stays busy until its code is shown (so a second click starts
+// nothing and a late answer cannot replace a newer code); a code that arrives after the section has gone is voided.
+// Cancel takes the code off screen only once the harness has voided it: on a failure the code and its Cancel stay,
+// with the error, so it can be tried again. A failed Make shows its error and can be tried again.
+export function createCodeActions(phones, view) {
+  let out = false;  // a make or cancel is under way: until its answer is applied, another starts nothing
+  async function run(label, fn, apply) {
+    if (out) return null;
+    out = true;
+    view.busy(label); view.error('');
+    let value, failed = false;
+    try { value = await fn(); } catch (e) { failed = true; if (view.alive()) view.error(e); }
+    try {
+      if (!view.alive()) return apply(value, failed, false);
+      const r = apply(value, failed, true);
+      view.busy('');
+      return r;
+    } finally {
+      out = false;
+      if (view.alive()) await view.reload();
+    }
+  }
+  return {
+    make: () => run('code', () => phones.makeCode(), (code, failed, alive) => {
+      if (failed || !code) return null;
+      if (!alive) { phones.voidCode().catch(() => {}); return null; }  // the section went while the code was made
+      view.show(code);
+      return code;
+    }).then(r => r ?? null),
+    cancel: () => run('void', () => phones.voidCode(), (_, failed, alive) => {
+      if (!failed && alive) view.show(null);
+      return !failed;
+    }).then(r => r ?? false),
+  };
+}

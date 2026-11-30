@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { canSwitch, switchedOn, pairLink, curlLine, qrModules, countdown, expiresLine, pollMs, SECTION_NOTE, DESKTOP_LINE } from '../../src/gui/phone.js';
+import { createCodeActions, canSwitch, switchedOn, pairLink, curlLine, qrModules, countdown, expiresLine, pollMs, SECTION_NOTE, DESKTOP_LINE } from '../../src/gui/phone.js';
 
 test('off, on and funnel can be switched', () => {
   for (const s of ['off', 'on', 'funnel']) assert.equal(canSwitch(s), true, s);
@@ -52,8 +52,91 @@ test('the line that carries the pairing code has no Copy button', () => {
     assert.ok(!/copy\(/i.test(line), line.trim());
   assert.ok(!/copy\([^)]*code/.test(src));
 });
-test('a code made after the section is gone is voided', () => {
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+// A stand-in for the section: what the code actions tell it, and an api whose calls answer when the test says.
+function rig() {
+  const calls = { make: [], void: [] };
+  const phones = {
+    makeCode: () => { const d = deferred(); calls.make.push(d); return d.promise; },
+    voidCode: () => { const d = deferred(); calls.void.push(d); return d.promise; },
+  };
+  const seen = { shown: [], errors: [], busy: [], reloads: 0, alive: true };
+  const view = {
+    alive: () => seen.alive,
+    show: c => seen.shown.push(c),
+    error: e => seen.errors.push(e),
+    busy: b => seen.busy.push(b),
+    reload: async () => { seen.reloads += 1; },
+  };
+  return { calls, seen, actions: createCodeActions(phones, view) };
+}
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+test('a second Make while one is out starts nothing, and busy holds until the code is shown', async () => {
+  const { calls, seen, actions } = rig();
+  const first = actions.make();
+  const second = actions.make();
+  await tick();
+  assert.equal(calls.make.length, 1);
+  assert.equal(await second, null);
+  assert.deepEqual(seen.busy, ['code']);
+  calls.make[0].resolve({ code: 'A' });
+  await first;
+  assert.deepEqual(seen.shown, [{ code: 'A' }]);
+  assert.deepEqual(seen.busy, ['code', '']);  // cleared only once the code was shown
+  const third = actions.make();  // free again once the code is applied
+  await tick();
+  assert.equal(calls.make.length, 2);
+  calls.make[1].resolve({ code: 'B' });
+  await third;
+  assert.deepEqual(seen.shown, [{ code: 'A' }, { code: 'B' }]);
+});
+test('a failed Make shows its error and can be tried again', async () => {
+  const { calls, seen, actions } = rig();
+  const p = actions.make();
+  calls.make[0].reject(new Error('nope'));
+  assert.equal(await p, null);
+  assert.equal(seen.errors.at(-1)?.message, 'nope');
+  assert.deepEqual(seen.shown, []);
+  assert.equal(seen.busy.at(-1), '');
+  const again = actions.make();
+  await tick();
+  assert.equal(calls.make.length, 2);
+  calls.make[1].resolve({ code: 'C' });
+  await again;
+  assert.deepEqual(seen.shown, [{ code: 'C' }]);
+});
+test('a code made after the section is gone is voided, not shown', async () => {
+  const { calls, seen, actions } = rig();
+  const p = actions.make();
+  seen.alive = false;
+  calls.make[0].resolve({ code: 'late' });
+  await p;
+  assert.deepEqual(seen.shown, []);
+  assert.equal(calls.void.length, 1);
+});
+test('Cancel clears the code only once the harness voided it; a failure keeps it to retry', async () => {
+  const { calls, seen, actions } = rig();
+  let p = actions.cancel();
+  await tick();
+  assert.deepEqual(seen.shown, []);  // still shown while the void is out
+  calls.void[0].reject(new Error('offline'));
+  assert.equal(await p, false);
+  assert.deepEqual(seen.shown, []);  // the code and its Cancel stay
+  assert.equal(seen.errors.at(-1)?.message, 'offline');
+  assert.equal(seen.busy.at(-1), '');
+  p = actions.cancel();
+  await tick();
+  calls.void[1].resolve();
+  assert.equal(await p, true);
+  assert.deepEqual(seen.shown, [null]);
+});
+test('the section goes through the code actions', () => {
   const src = readFileSync(new URL('../../src/gui/PhoneSettings.jsx', import.meta.url), 'utf8');
-  const body = src.slice(src.indexOf('async function makeCode'), src.indexOf('async function voidCode'));
-  assert.ok(/!alive\.current/.test(body) && /voidCode\(\)\.catch/.test(body), body);
+  assert.ok(src.includes('createCodeActions('));
+  assert.ok(!/live\.current = false; setCode\(null\);\s*\n\s*await act\('void'/.test(src));
 });

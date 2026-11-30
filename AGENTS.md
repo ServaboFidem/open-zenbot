@@ -603,7 +603,10 @@ only in tests, against a fake CLI (see Unverified).
   ends when ZenBot quits: restart ZenBot to end it." (`DESKTOP_LINE`). It reads `/tailscale/status` and `/phones`
   when opened, then every 3 s while a code is live and every 30 s otherwise (`pollMs`; the next read is armed after
   each read, failed or not, and only the newest read is applied, `createLatest`); leaving the section voids a code it
-  made, and a code whose answer arrives after the section has gone is voided at once. It stores no code or credential in `localStorage` or `sessionStorage`.
+  made, and a code whose answer arrives after the section has gone is voided at once. Make and Cancel go through
+  `phone.js` `createCodeActions`, one at a time: Make stays busy until its code is shown, so a second click starts
+  nothing and a late answer cannot replace a newer code, and a failed Make can be tried again; Cancel takes the code
+  off screen only once the harness has voided it, and on a failure the code and its Cancel stay, with the error. It stores no code or credential in `localStorage` or `sessionStorage`.
 - **Ledger.** Kind `phones`: `code_made`, `pair_refused` (written only for a wrong try a live code counted, so at
   most five a code; it carries only `reason`: `wrong`, or `voided` on the fifth, the try that voids the code; no
   entry when no code is live, it is expired, spent or voided, for a malformed body (422), while serve is not on, or
@@ -656,7 +659,7 @@ only in tests, against a fake CLI (see Unverified).
   - The `curl` line's single-quoted JSON works in a POSIX shell, not in Windows PowerShell 5.1.
   - How a `Foreground` session and a non-boolean `AllowFunnel` value look in a real `serve status --json`.
   - The Settings section has not been seen on screen: only `npm test` and the build have run it, and
-    `PhoneSettings.jsx` has no unit tests.
+    `PhoneSettings.jsx` has no unit tests (its decisions and the code actions in `phone.js` do).
 
 Rules for contributors: only `src/tailscale/cli.py` runs `tailscale`, from an argument array with no shell, and only the
 four commands above; never `funnel`, never `sudo`, never an admin prompt. Never change a serve setup ZenBot did not
