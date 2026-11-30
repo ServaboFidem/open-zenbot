@@ -619,3 +619,208 @@ def test_catch_up_of_a_hard_linked_page_is_refused(tmp_path):
         catch_up(s.vault, s.conv)
     assert (e.value.status, e.value.message) == (409, "Ask the Designer to show the design again.")
     assert sorted(p.name for p in (s.folder / ".versions").glob("site-*.json")) == ["site-1.json"]
+
+
+# ---- restore and ZIP of the whole site -----------------------------------------------------------------
+
+def _two(tmp_path: Path) -> SimpleNamespace:
+    """Version 1: index.html and styles.css "p{}"; Version 2 (a catch-up, recorded): index.html changed,
+    biography.html added and styles.css "a{}"."""
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")}, "p{}")
+    (s.folder / "index.html").write_text(LINKED.format(i="home", t="Changed"), encoding="utf-8")
+    (s.folder / "biography.html").write_text(LINKED.format(i="bio", t="Bio"), encoding="utf-8")
+    (s.folder / "styles.css").write_text("a{}", encoding="utf-8")
+    v = catch_up(s.vault, s.conv)
+    _attach(s, v, v.entry)
+    return s
+
+
+def _attach(s: SimpleNamespace, v, page: str) -> None:
+    """Attach site version `v` opening on `page`, as the routes do."""
+    s.conv.exchanges.append(SimpleNamespace(outcome="edit", bot="", reply="Changes.", attachments=[
+        {"id": f"a{len(s.conv.exchanges) + 1}", "title": "Site", "path": str(s.folder / ".versions" / v.pages[page]),
+         "version": v.version, "design": "site", "page": page, "site": True}]))
+
+
+def _rec(s: SimpleNamespace, n: int) -> dict:
+    return json.loads((s.folder / ".versions" / f"site-{n}.json").read_text(encoding="utf-8"))
+
+
+def test_a_site_restore_writes_every_page_back_and_removes_the_newer_ones(tmp_path):
+    s = _two(tmp_path)
+    made = restore(s.vault, s.conv, 1, 2)
+    assert made.version == 3 and made.page == "index.html" and (made.site.by, made.site.restored) == ("restore", 1)
+    assert sorted(p.name for p in s.folder.glob("*.html")) == ["index.html"]
+    assert (s.folder / "index.html").read_text(encoding="utf-8") == LINKED.format(i="home", t="Home")
+    assert (s.folder / "styles.css").read_text(encoding="utf-8") == "p{}"
+    assert (s.folder / ".versions" / "1.biography.html").exists()  # history keeps the copy
+    rec = _rec(s, 3)
+    assert (rec["by"], rec["restored"], rec["removed"]) == ("restore", 1, ["biography.html"])
+    assert sorted(rec["changed"]) == ["index.html", "styles.css"] and sorted(rec["pages"]) == ["index.html"]
+    vdir = s.folder / ".versions"
+    assert (vdir / rec["styles"]).read_bytes() == (vdir / _rec(s, 1)["styles"]).read_bytes() == b"p{}"
+    assert (vdir / rec["pages"]["index.html"]).read_bytes() == (vdir / _rec(s, 1)["pages"]["index.html"]).read_bytes()
+    assert sorted(p.name for p in vdir.glob("site-*.json")) == ["site-1.json", "site-2.json", "site-3.json"]
+
+
+def test_a_site_restore_brings_back_a_page_the_newest_lacks(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
+    (s.folder / "about.html").unlink()
+    v = catch_up(s.vault, s.conv)
+    assert v.removed == ("about.html",)
+    _attach(s, v, "index.html")
+    made = restore(s.vault, s.conv, 1, 2)
+    assert made.version == 3 and _rec(s, 3)["added"] == ["about.html"]
+    assert (s.folder / "about.html").read_text(encoding="utf-8") == LINKED.format(i="ab", t="About")
+
+
+def test_a_site_restore_opens_on_the_page_shown_when_the_old_version_has_it(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
+    (s.folder / "about.html").write_text(LINKED.format(i="ab", t="Us"), encoding="utf-8")
+    (s.folder / "biography.html").write_text(LINKED.format(i="bio", t="Bio"), encoding="utf-8")
+    v = catch_up(s.vault, s.conv)
+    _attach(s, v, "about.html")  # Version 2 shown on about.html, which Version 1 has
+    assert restore(s.vault, s.conv, 1, 2).page == "about.html"
+    s2 = _two(tmp_path / "again")
+    v2 = design_sites.history(s2.vault, "site", s2.conv)[-1]
+    _attach(s2, v2, "biography.html")  # Version 2 shown on biography.html, which Version 1 lacks: its entry
+    assert restore(s2.vault, s2.conv, 1, 2).page == "index.html"
+
+
+def test_a_site_restore_takes_out_a_style_sheet_the_old_version_lacks(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")})
+    (s.folder / "styles.css").write_text("a{}", encoding="utf-8")
+    v = catch_up(s.vault, s.conv)
+    _attach(s, v, "index.html")
+    made = restore(s.vault, s.conv, 1, 2)
+    assert made.version == 3 and not (s.folder / "styles.css").exists()
+    assert _rec(s, 3)["styles"] is None and _rec(s, 3)["removed"] == ["styles.css"]
+    assert (s.folder / ".versions" / "1.styles.css").read_bytes() == b"a{}"  # its copy stays in history
+
+
+def test_a_newer_page_with_a_second_link_is_never_removed(tmp_path, monkeypatch):
+    s = _two(tmp_path)
+    try:
+        (tmp_path / "elsewhere.html").hardlink_to(s.folder / "biography.html")
+    except OSError:
+        pytest.skip("hard links cannot be made here")
+    before = _all(s)
+    monkeypatch.setattr(studio_edits.design_sites, "is_current", lambda *a, **k: True)  # past the stale check
+    with pytest.raises(EditRefused) as e:
+        restore(s.vault, s.conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, NOT_RESTORABLE)
+    assert _all(s) == before and (tmp_path / "elsewhere.html").exists()
+
+
+def test_a_newer_style_sheet_that_is_a_link_is_never_removed(tmp_path, monkeypatch):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")})
+    (tmp_path / "outside.css").write_text("a{}", encoding="utf-8")
+    try:
+        (s.folder / "styles.css").symlink_to(tmp_path / "outside.css")
+    except OSError:
+        pytest.skip("symlinks cannot be created here")
+    s.conv.exchanges.append(SimpleNamespace(outcome="edit", bot="", reply="Changes.", attachments=[
+        {"id": "a2", "title": "Site", "path": str(s.folder / ".versions" / "1.index.html"), "version": 2,
+         "design": "site", "page": "index.html", "site": True}]))
+    (s.folder / ".versions" / "site-2.json").write_text(json.dumps({
+        "version": 2, "pages": {"index.html": "1.index.html"}, "styles": "1.styles.css", "tweaks": None,
+        "changed": [], "added": ["styles.css"], "removed": [], "entry": "index.html", "by": "catch_up"}), encoding="utf-8")
+    (s.folder / ".versions" / "1.styles.css").write_text("a{}", encoding="utf-8")
+    monkeypatch.setattr(studio_edits.design_sites, "is_current", lambda *a, **k: True)
+    with pytest.raises(EditRefused) as e:
+        restore(s.vault, s.conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, NOT_RESTORABLE)
+    assert (s.folder / "styles.css").is_symlink() and (tmp_path / "outside.css").read_text() == "a{}"
+
+
+def test_a_version_holding_a_page_under_an_old_name_is_not_restored(tmp_path):
+    vault = tmp_path / "vault"
+    folder = vault.resolve() / "designs" / "site"
+    (folder / ".versions").mkdir(parents=True)
+    (folder / ".versions" / "1.Landing.HTML").write_text("<h1>Old</h1>", encoding="utf-8")
+    (folder / ".versions" / "site-1.json").write_text(json.dumps({
+        "version": 1, "pages": {"Landing.HTML": "1.Landing.HTML"}, "styles": None, "tweaks": None, "changed": [],
+        "added": [], "removed": [], "entry": "Landing.HTML", "by": "designer"}), encoding="utf-8")
+    (folder / "index.html").write_text(LINKED.format(i="home", t="Home"), encoding="utf-8")
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    assert v.version == 2 and v.removed == ("Landing.HTML",)
+    conv = SimpleNamespace(exchanges=[SimpleNamespace(outcome="done", bot="", reply="Here.", attachments=[
+        {"id": "a1", "title": "Site", "path": str(folder / ".versions" / v.pages["index.html"]), "version": 2,
+         "design": "site", "page": "index.html", "site": True}])])
+    s = SimpleNamespace(folder=folder)
+    before = _all(s)
+    with pytest.raises(EditRefused) as e:
+        restore(vault, conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, NOT_RESTORABLE)
+    assert _all(s) == before and not (folder / "Landing.HTML").exists()
+
+
+def test_a_failed_write_part_way_puts_every_file_back_and_records_nothing(tmp_path, monkeypatch):
+    s = _two(tmp_path)
+    before = _all(s)
+    calls: list[Path] = []
+    real = studio_edits._replace
+
+    def failing(live, data):
+        calls.append(live)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(live, data)
+
+    monkeypatch.setattr(studio_edits, "_replace", failing)
+    with pytest.raises(EditRefused) as e:
+        restore(s.vault, s.conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, studio_edits.NOT_SAVED)
+    assert _all(s) == before  # biography.html written back, index.html put back, no copy or record
+    assert len(calls) > 2
+
+
+def test_a_site_restore_whose_version_cannot_be_taken_puts_every_file_back(tmp_path, monkeypatch):
+    s = _two(tmp_path)
+    before = _all(s)
+
+    def refuse(*_a, **_k):
+        raise design_sites.SiteRefused("no")
+
+    monkeypatch.setattr(studio_edits.design_sites, "snapshot_site", refuse)
+    with pytest.raises(EditRefused) as e:
+        restore(s.vault, s.conv, 1, 2)
+    assert (e.value.status, e.value.message) == (409, studio_edits.NOT_SAVED) and _all(s) == before
+
+
+def test_zip_bytes_of_a_site_holds_every_page_and_the_shared_files(tmp_path):
+    import io
+    import zipfile
+
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")},
+              SITE_CSS, SITE_MANIFEST)
+    (s.folder / "images").mkdir()
+    (s.folder / "images" / "a.png").write_bytes(PNG)
+    (s.folder / "notes.txt").write_text("not the site", encoding="utf-8")
+    with zipfile.ZipFile(io.BytesIO(studio_edits.zip_bytes(s.vault, s.conv))) as z:
+        got = {n: z.read(n) for n in z.namelist()}
+    assert got == {n: (s.folder / n).read_bytes() for n in ("index.html", "about.html", "styles.css", "tweaks.json",
+                                                            "images/a.png")}
+    assert b'<link rel="stylesheet" href="styles.css">' in got["about.html"] and got["images/a.png"] == PNG
+
+
+def test_zip_bytes_counts_the_shared_files_in_the_cap(tmp_path, monkeypatch):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")}, SITE_CSS)
+    page, css = (len((s.folder / n).read_bytes()) for n in ("index.html", "styles.css"))
+    monkeypatch.setattr(studio_edits, "EXPORT_MAX_BYTES", page + css - 1)
+    with pytest.raises(EditRefused) as e:
+        studio_edits.zip_bytes(s.vault, s.conv)
+    assert (e.value.status, e.value.message) == (409, "This design is too large to export as a ZIP.")
+    monkeypatch.setattr(studio_edits, "EXPORT_MAX_BYTES", page + css)  # exactly at the cap
+    import io
+    import zipfile
+    assert sorted(zipfile.ZipFile(io.BytesIO(studio_edits.zip_bytes(s.vault, s.conv))).namelist()) == [
+        "index.html", "styles.css"]
+
+
+def test_zip_bytes_of_a_page_gone_from_the_folder_is_refused(tmp_path):
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
+    (s.folder / "about.html").unlink()
+    with pytest.raises(EditRefused) as e:
+        studio_edits.zip_bytes(s.vault, s.conv)
+    assert (e.value.status, e.value.message) == (409, "Ask the Designer to show the design again.")

@@ -266,7 +266,7 @@ async def test_the_zip_holds_the_page_and_its_pictures_only(client, harness: Har
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         assert set(z.namelist()) == {"index.html", "images/a.png"}
         assert z.read("index.html") == PAGE.encode("utf-8") and z.read("images/a.png") == PNG
-    assert _edits(harness) == [{"event": "export", "format": "zip", "version": 1}]
+    assert _edits(harness) == [{"event": "export", "format": "zip", "version": 1, "site_version": 1}]
 
 
 async def test_a_design_over_the_export_cap_answers_409_with_its_sentence(client, harness: Harness, monkeypatch):
@@ -558,3 +558,118 @@ async def test_the_save_ledger_entry_names_the_page_and_site_version(client, har
     assert [e for e in _edits(harness) if e["event"] == "version"] == [
         {"event": "version", "version": 2, "changed": 1, "added": 0, "removed": 0, "by": "you"}]
     assert "Quokka" not in harness.ledger.file.read_text(encoding="utf-8")
+
+
+# ---- restore and ZIP of the whole site -----------------------------------------------------------------
+
+async def _two_versions(client, h: Harness) -> tuple[str, Path]:
+    """Version 1: index.html and styles.css "p{}"; Version 2 (a catch-up): index.html changed, biography.html
+    added, styles.css "a{}"."""
+    cid, folder = _site_conv(h, {"index.html": INDEX}, "p{}")
+    (folder / "index.html").write_text(INDEX.replace("Welcome", "Changed"), encoding="utf-8")
+    (folder / "biography.html").write_text(BIO, encoding="utf-8")
+    (folder / "styles.css").write_text("a{}", encoding="utf-8")
+    assert (await client.get(f"/conversations/{cid}/design/slots")).json()["version"] == 2
+    return cid, folder
+
+
+async def test_restore_brings_back_every_page_and_removes_the_newer_ones(client, harness: Harness):
+    cid, folder = await _two_versions(client, harness)
+    r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == 3 and not (folder / "biography.html").exists()
+    assert (folder / "index.html").read_text(encoding="utf-8") == INDEX
+    assert (folder / ".versions" / "1.biography.html").exists()  # history keeps the copy
+    conv = harness.conversations.get(cid)
+    assert conv.exchanges[-1].reply == "You restored Version 1 as Version 3."
+    att = conv.exchanges[-1].attachments[0]
+    assert (att["version"], att["page"], att["site"], att["title"]) == (3, "index.html", True, "My site")
+    rec = _record_of(folder, 3)
+    assert (rec["by"], rec["restored"], rec["removed"]) == ("restore", 1, ["biography.html"])
+    assert _edits(harness)[-1] == {"event": "restore", "from": 1, "to": 3}
+    view = r.json()["conversation"]["exchanges"][-1]
+    assert view["reply"] == "You restored Version 1 as Version 3."
+
+
+async def test_restore_puts_back_the_style_sheet(client, harness: Harness):
+    cid, folder = await _two_versions(client, harness)
+    r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
+    assert r.status_code == 200, r.text
+    assert (folder / "styles.css").read_text(encoding="utf-8") == "p{}"
+    vdir = folder / ".versions"
+    assert (vdir / _record_of(folder, 3)["styles"]).read_bytes() == (vdir / _record_of(folder, 1)["styles"]).read_bytes()
+    assert "styles.css" in _record_of(folder, 3)["changed"]
+
+
+async def test_a_newer_page_that_is_a_hard_link_refuses_the_restore_and_changes_nothing(client, harness: Harness,
+                                                                                       tmp_path: Path):
+    cid, folder = await _two_versions(client, harness)
+    try:
+        (tmp_path / "elsewhere.html").hardlink_to(folder / "biography.html")
+    except OSError:
+        pytest.skip("hard links cannot be made here")
+    before = _tree(folder)
+    exchanges = len(harness.conversations.get(cid).exchanges)
+    r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
+    assert r.status_code == 409 and r.json()["detail"] == "This version cannot be restored."
+    assert _tree(folder) == before and (tmp_path / "elsewhere.html").exists()
+    assert len(harness.conversations.get(cid).exchanges) == exchanges
+    assert _edits(harness)[-1] == {"event": "refused", "action": "restore", "reason": 409, "site_version": 2}
+
+
+async def test_a_newer_page_that_is_a_link_refuses_the_restore_and_changes_nothing(client, harness: Harness,
+                                                                                  tmp_path: Path):
+    cid, folder = await _two_versions(client, harness)
+    outside = tmp_path / "outside.html"
+    outside.write_text(BIO, encoding="utf-8")
+    (folder / "biography.html").unlink()
+    try:
+        (folder / "biography.html").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks cannot be created here")
+    before = _tree(folder)
+    r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
+    assert r.status_code == 409 and r.json()["detail"] == "This version cannot be restored."
+    assert _tree(folder) == before and (folder / "biography.html").is_symlink() and outside.read_text() == BIO
+
+
+async def test_a_failed_write_part_way_puts_every_page_back(client, harness: Harness, monkeypatch):
+    cid, folder = await _two_versions(client, harness)
+    before = _tree(folder)
+    calls = []
+    real = studio_edits._replace
+
+    def failing(live, data):
+        calls.append(live)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(live, data)
+
+    monkeypatch.setattr(studio_edits, "_replace", failing)
+    r = await client.post(f"/conversations/{cid}/design/restore", json={"version": 1, "newest": 2})
+    assert r.status_code == 409 and r.json()["detail"] == studio_edits.NOT_SAVED
+    assert _tree(folder) == before
+    assert len(harness.conversations.get(cid).exchanges) == 2
+
+
+async def test_the_zip_holds_every_page_the_style_sheet_the_manifest_and_the_pictures(client, harness: Harness):
+    cid, folder = _site_conv(harness, {"index.html": INDEX, "about.html": ABOUT}, SITE_CSS, SITE_TWEAKS)
+    (folder / "notes.txt").write_text("not part of the site", encoding="utf-8")
+    r = await client.get(f"/conversations/{cid}/design/export.zip")
+    assert r.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert sorted(z.namelist()) == ["about.html", "images/a.png", "index.html", "styles.css", "tweaks.json"]
+        assert '<link rel="stylesheet" href="styles.css">' in z.read("about.html").decode()
+        for name in ("index.html", "about.html", "styles.css", "tweaks.json", "images/a.png"):
+            assert z.read(name) == (folder / name).read_bytes()
+    assert _edits(harness) == [{"event": "export", "format": "zip", "version": 1, "site_version": 1}]
+
+
+async def test_the_zip_after_a_catch_up_names_the_new_site_version(client, harness: Harness):
+    cid, folder = _site_conv(harness, {"index.html": INDEX}, SITE_CSS, SITE_TWEAKS)
+    (folder / "visit.html").write_text(ABOUT, encoding="utf-8")
+    r = await client.get(f"/conversations/{cid}/design/export.zip")
+    assert r.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert "visit.html" in z.namelist()
+    assert _edits(harness)[-1] == {"event": "export", "format": "zip", "version": 2, "site_version": 2}

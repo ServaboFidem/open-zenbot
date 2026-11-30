@@ -1,7 +1,7 @@
 """The user's own changes to a design, saved by the harness as one new site version: texts and pictures on any
 of its pages and tweak values for the whole site, with no bot in between. Also the version taken of a site the
-Designer changed without attaching it, and the list of what may be edited on a page. The routes record the
-exchange for each version made here.
+Designer changed without attaching it, the restore of an earlier site version, the list of what may be edited
+on a page and the ZIP of the whole site. The routes record the exchange for each version made here.
 
 Everything is checked before anything is written; every changed file (a page, `styles.css`) is written whole
 and one site version taken (`design_sites.snapshot_site`), and a version that cannot be taken puts every file
@@ -11,7 +11,9 @@ first check and its last write (`zip_bytes`, which writes nothing, runs in a thr
 from __future__ import annotations
 
 import io
+import os
 import re
+import stat
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +22,7 @@ from typing import Any
 from . import design_html, design_images, design_parts, design_sites, design_studio, design_tweaks
 from .design_sites import SiteRefused, SiteVersion, read_plain
 from .design_parts import Change, PartRefused, Slot
-from .studio_helpers import _decode_uri, _replace, _too_large, design_dir, newest_revision
+from .studio_helpers import _decode_uri, _replace, _too_large, design_dir
 
 MAX_TEXTS = 50
 MAX_IMAGES = 10
@@ -34,7 +36,7 @@ NOT_IMAGE = "That is not a picture of this design that can be changed."
 NOT_TWEAK = "That is not a tweak of this design."
 NOT_RESTORABLE = "This version cannot be restored."
 NOT_EARLIER = "That is not an earlier version of this design."
-EXPORT_MAX_BYTES = 100_000_000  # the working file and its pictures together, before compression
+EXPORT_MAX_BYTES = 100_000_000  # every page, the shared files and the pictures together, before compression
 EXPORT_TOO_LARGE = "This design is too large to export as a ZIP."
 
 
@@ -387,13 +389,31 @@ def _unembed(folder: Path, page: str) -> str:
     return "".join(pieces)
 
 
+def _absent(p: Path) -> bool:
+    return not p.exists() and not p.is_symlink()
+
+
+def _live_bytes(p: Path) -> bytes | None:
+    """The bytes of a file that is to be written over, None when there is none; a link, or anything but a
+    regular file under one name, is NOT_RESTORABLE."""
+    if _absent(p):
+        return None
+    data = read_plain(p)
+    if data is None:
+        raise EditRefused(409, NOT_RESTORABLE)
+    return data
+
+
 def restore(vault_root: Path, conv: Any, version: int, newest: int) -> Made | None:
-    """Make site version `version` the design again, as a new newest version whose page copy equals the old one
-    byte for byte. `newest` is the newest version the user saw. For now a site of one page whose name and
-    shared files are the same in both versions (anything else is 409 NOT_RESTORABLE). The working page gets the
-    copy's page with its pictures written back out to `images/`, and only when that page, embedded again, is
-    exactly the old copy (else 409 NOT_RESTORABLE, and nothing but pictures already written out has changed).
-    None when the newest version already shows that version. No copy or record is rewritten or removed."""
+    """Make site version `version` the design again, as a new newest version: every page of it written back,
+    each live page and shared file it lacks removed (their copies stay in history), its shared files written
+    back. `newest` is the newest version the user saw (else 409 CHANGED); `version` an earlier one (else 422
+    NOT_EARLIER). Every check comes before any write, and anything that cannot be put back exactly is 409
+    NOT_RESTORABLE: a page under an old name (a record sits where a bot can write: such a name is never written
+    to the folder), a page whose copy does not come back byte for byte once its pictures are written out to
+    `images/` and embedded again, a live file to remove that is a link, not a regular file or has a second hard
+    link. Pictures written out may stay when a later check fails. None when the folder already shows that
+    version. No copy or record is rewritten or removed."""
     d = _current(vault_root, conv)
     if not _whole(newest) or newest != d.site.version:
         raise EditRefused(409, CHANGED)
@@ -402,86 +422,131 @@ def restore(vault_root: Path, conv: Any, version: int, newest: int) -> Made | No
         old = next((v for v in design_sites.history(vault_root, d.slug, conv) if v.version == version), None)
     if old is None:
         raise EditRefused(422, NOT_EARLIER)
-    if len(old.pages) != 1 or set(old.pages) != set(d.site.pages) or (old.styles, old.tweaks) != (d.site.styles,
-                                                                                                  d.site.tweaks):
+    if any(not design_sites.PAGE.fullmatch(p) for p in old.pages):
         raise EditRefused(409, NOT_RESTORABLE)
-    [(name, copy)] = old.pages.items()
-    want = _read_copy(d.folder, copy)
-    if want is None:
-        raise EditRefused(422, NOT_EARLIER)
+    copies: dict[str, bytes] = {}  # the version's pages and shared files as it recorded them
+    for name, copy in [*old.pages.items(), (design_sites.STYLES, old.styles), (design_sites.TWEAKS, old.tweaks)]:
+        if copy is not None:
+            data = _read_copy(d.folder, copy)
+            if data is None:
+                raise EditRefused(422, NOT_EARLIER)
+            copies[name] = data
+
+    files: dict[str, tuple[bytes | None, bytes | None]] = {}  # name: (as read, as it will be: None removes it)
     try:
-        page = want.decode("utf-8")  # strict; a BOM stays as the first character, as `embed` keeps it
-    except UnicodeDecodeError:
+        live = design_sites.pages_of(d.folder)
+    except SiteRefused:
         raise EditRefused(409, NOT_RESTORABLE) from None
-    new = _unembed(d.folder, page).encode("utf-8")
-    if design_images.embed(new, d.folder, design_studio.BRIDGE_MAX_BYTES)[0] != want:
-        raise EditRefused(409, NOT_RESTORABLE)
-    raw, _source = _page(d, name)
-    if new == raw:
+    for name in [*live, design_sites.STYLES, design_sites.TWEAKS]:
+        if name in copies:
+            continue
+        now = _live_bytes(d.folder / name)  # only a regular file under one name, directly in the folder, is removed
+        if now is not None:
+            files[name] = (now, None)
+    for name in (design_sites.STYLES, design_sites.TWEAKS):
+        if name in copies and (now := _live_bytes(d.folder / name)) != copies[name]:
+            files[name] = (now, copies[name])
+    for name in sorted(old.pages):  # last: writing a picture out is the only write before the files
+        want = copies[name]
+        try:
+            page = want.decode("utf-8")  # strict; a BOM stays as the first character, as `embed` keeps it
+        except UnicodeDecodeError:
+            raise EditRefused(409, NOT_RESTORABLE) from None
+        new = _unembed(d.folder, page).encode("utf-8")
+        if design_images.embed(new, d.folder, design_studio.BRIDGE_MAX_BYTES)[0] != want:
+            raise EditRefused(409, NOT_RESTORABLE)
+        if (now := _live_bytes(d.folder / name)) != new:
+            files[name] = (now, new)
+    if not files:
         return None
-    v = _write_site(vault_root, d, conv, {name: (raw, new)}, design_sites.BY_RESTORE, restored=version)
+    v = _write_site(vault_root, d, conv, files, design_sites.BY_RESTORE, restored=version)
     if v is None:
         return None
-    return Made(v, name, {}, [])
+    shown = d.site.page or d.site.entry
+    return Made(v, shown if shown in v.pages else v.entry, {}, [])
 
 
 def zip_bytes(vault_root: Path, conv: Any) -> bytes:
-    """A ZIP of the newest design's working file and each regular, single-link file directly in its `images/`
-    folder whose name a design picture may have (no picture over the picture limit). No link is followed, no
+    """A ZIP of the newest site version as the folder holds it: every page (its `<link>` to `styles.css` kept),
+    `styles.css` and `tweaks.json` when the version has them, and each regular, single-link file directly in
+    `images/` whose name a design picture may have (no picture over the picture limit). No link is followed, no
     subfolder read, nothing else taken. More than EXPORT_MAX_BYTES in all is refused. Reads only: the export
     route runs it in a thread."""
-    found = newest_revision(vault_root, conv)
-    folder = design_dir(vault_root, found[1][0]) if found is not None else None
-    if found is None or folder is None:
+    found = _design(vault_root, conv)
+    if found is None:
         raise EditRefused(409, SHOW_AGAIN)
-    live = folder / found[1][2]
-    page = read_plain(live)
-    if page is None:
-        raise EditRefused(409, SHOW_AGAIN)
-    if len(page) > EXPORT_MAX_BYTES:
-        raise EditRefused(409, EXPORT_TOO_LARGE)
-    total = len(page)
-    pictures: list[tuple[str, bytes]] = []
+    _slug, folder, v = found
+    entries: list[tuple[str, bytes]] = []
+    total = 0
+
+    def add(name: str, data: bytes) -> None:
+        nonlocal total
+        total += len(data)
+        if total > EXPORT_MAX_BYTES:
+            raise EditRefused(409, EXPORT_TOO_LARGE)
+        entries.append((name, data))
+
+    shared = [n for n, copy in ((design_sites.STYLES, v.styles), (design_sites.TWEAKS, v.tweaks)) if copy is not None]
+    for name in [*sorted(v.pages), *shared]:
+        data = read_plain(folder / name)
+        if data is None:
+            raise EditRefused(409, SHOW_AGAIN)
+        add(name, data)
     d = folder / design_images.IMAGES
     try:
         names = sorted(p.name for p in design_images._images_dir(folder).iterdir()) if d.exists() else []
     except (design_images.ImageRefused, OSError):
-        names = []  # a link or an unreadable folder: the page alone
+        names = []  # a link or an unreadable folder: the site without its pictures
     for name in names:
         if not design_images.NAME.fullmatch(name):
             continue
         data = read_plain(d / name, design_images.PICTURE_MAX_BYTES)
         if data is not None:
-            total += len(data)
-            if total > EXPORT_MAX_BYTES:
-                raise EditRefused(409, EXPORT_TOO_LARGE)
-            pictures.append((name, data))
+            add(f"{design_images.IMAGES}/{name}", data)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(live.name, page)
-        for name, data in pictures:
-            z.writestr(f"{design_images.IMAGES}/{name}", data)
+        for name, data in entries:
+            z.writestr(name, data)
     return out.getvalue()
 
 
-def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[bytes, bytes]], by: str,
+def _remove(p: Path) -> None:
+    """Remove a regular file under one name only; a link (never followed) or anything else raises OSError."""
+    st = p.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        raise OSError("not a plain file")
+    os.unlink(p)
+
+
+def _write_site(vault_root: Path, d: _Site, conv: Any, files: dict[str, tuple[bytes | None, bytes | None]], by: str,
                 restored: int | None = None) -> SiteVersion | None:
-    """Write each file of `files` (name: (bytes as read, new bytes)) whole and take one site version. Every file
-    is checked unchanged before any is written; a write that fails, or a version that cannot be taken, puts
-    every file already written back. None when the site renders as the newest version already does."""
+    """Make each file of `files` (name: (bytes as read or None when absent, new bytes or None to remove it)) as
+    it will be, whole, and take one site version. Every file is checked unchanged before any is touched; removals
+    go first. A write or removal that fails, or a version that cannot be taken, puts every file already touched
+    back from the bytes read first. None when the site renders as the newest version already does."""
     for name, (old, _new) in files.items():
-        if read_plain(d.folder / name) != old:
+        p = d.folder / name
+        if (old is None and not _absent(p)) or (old is not None and read_plain(p) != old):
             raise EditRefused(409, CHANGED)
-    written: list[str] = []
+    gone = sorted(n for n, (_o, new) in files.items() if new is None)
+    done: list[str] = []
     try:
-        for name in sorted(files):
-            _replace(d.folder / name, files[name][1])
-            written.append(name)
+        for name in gone + sorted(n for n in files if n not in gone):
+            new = files[name][1]
+            if new is None:
+                _remove(d.folder / name)
+            else:
+                _replace(d.folder / name, new)
+            done.append(name)
         return design_sites.snapshot_site(vault_root, d.slug, conv, by, restored)
     except (OSError, SiteRefused, design_studio.SnapshotRefused):
-        for name in reversed(written):
+        for name in reversed(done):
+            old = files[name][0]
             try:
-                _replace(d.folder / name, files[name][0])
+                if old is None:
+                    _remove(d.folder / name)
+                else:
+                    _replace(d.folder / name, old)
             except OSError:
                 pass  # that file keeps the change with no version: the next request catches it up as a version
         raise EditRefused(409, NOT_SAVED) from None

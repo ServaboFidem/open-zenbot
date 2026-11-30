@@ -3398,11 +3398,14 @@ def create_app(h: Harness) -> FastAPI:
     def _slug(conv: Any) -> str:
         return design_sites.designs_of(h.config.vault_root, conv)[-1]  # the design `studio_edits` worked on
 
-    def _catch_up(conv: Any, action: str) -> None:
-        """Working files the Designer changed or added without attaching them become a site version first."""
+    def _catch_up(conv: Any, action: str, refused: str | None = None) -> None:
+        """Working files the Designer changed or added without attaching them become a site version first. A
+        catch-up that cannot take one answers its own sentence, or `refused` when given."""
         try:
             v = studio_edits.catch_up(h.config.vault_root, conv)
         except studio_edits.EditRefused as e:
+            if refused is not None:
+                e = studio_edits.EditRefused(e.status, refused)
             raise _edit_refused(conv, action, e) from None
         if v is not None:
             ex = _record_version(conv, _slug(conv), v, v.entry,
@@ -3483,7 +3486,7 @@ def create_app(h: Harness) -> FastAPI:
     @app.post("/conversations/{conv_id}/design/restore")
     async def restore_design_version(conv_id: str, body: DesignRestoreIn) -> dict[str, Any]:
         conv = _studio_design(conv_id)
-        _catch_up(conv, "restore")
+        _catch_up(conv, "restore", studio_edits.NOT_RESTORABLE)  # every live page is in the newest version first
         try:
             made = studio_edits.restore(h.config.vault_root, conv, body.version, body.newest)
         except studio_edits.EditRefused as e:
@@ -3500,7 +3503,7 @@ def create_app(h: Harness) -> FastAPI:
     async def export_design_zip(conv_id: str) -> Response:
         conv = _studio_design(conv_id)
         _catch_up(conv, "export")
-        _att, (slug, version, _name) = studio_helpers.newest_revision(h.config.vault_root, conv)
+        slug, version = _slug(conv), _site_version_now(conv)
         # The idle check and every write to the design and the conversation (the catch-up) come before this
         # route's only await; building the ZIP reads files only, off the event loop. After it the ledger records
         # the outcome.
@@ -3508,7 +3511,8 @@ def create_app(h: Harness) -> FastAPI:
             data = await asyncio.to_thread(studio_edits.zip_bytes, h.config.vault_root, conv)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "export", e) from None
-        h.ledger.append(Kind.design_edit, conv.owner, "", event="export", format="zip", version=version)
+        h.ledger.append(Kind.design_edit, conv.owner, "", event="export", format="zip", version=version,
+                        site_version=version)
         filename = re.sub(r"[^A-Za-z0-9._-]", "", slug) or "design"
         return Response(data, media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{filename}.zip"',
