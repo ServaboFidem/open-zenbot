@@ -218,10 +218,24 @@ def parse_page(html: str) -> tuple[list[dict], int]:
         data, _ = json.JSONDecoder().raw_decode(html, found.end() - 1)
         events = data["search_data"]["events"]
         results = events["results"]
-        count = events["pagination"]["page_count"]
     except (ValueError, KeyError, TypeError, RecursionError):
         raise SourceError("source_changed") from None
-    if not isinstance(results, list) or not isinstance(count, int) or isinstance(count, bool):
+    if not isinstance(results, list):
+        raise SourceError("source_changed")
+    if results == []:
+        # Empty results are valid even with a missing or malformed pagination.
+        try:
+            count = events["pagination"]["page_count"]
+        except (KeyError, TypeError, AttributeError):
+            return [], 1
+        if not isinstance(count, int) or isinstance(count, bool):
+            return [], 1
+        return [], max(1, min(count, MAX_PAGE_COUNT))
+    try:
+        count = events["pagination"]["page_count"]
+    except (KeyError, TypeError, AttributeError):
+        raise SourceError("source_changed") from None
+    if not isinstance(count, int) or isinstance(count, bool):
         raise SourceError("source_changed")
     rows = results[:MAX_ROWS]
     kept = [e for e in map(_event, rows) if e is not None]
@@ -299,6 +313,15 @@ class Eventbrite:
                     if not pages:
                         raise
                     return ReadResult(events, pages, e.kind)
+                if not pages and month == MONTHS[0] and page == 1 and not found:
+                    # One retry of an empty first page: a transient empty resolves,
+                    # a stable empty is accepted. Counted like any other page.
+                    await self._sleep(GAP_S)
+                    try:
+                        found, total = parse_page(await self._page(page_url(place, month, page)))
+                    except SourceError:
+                        raise
+                    pages += 1
                 pages += 1
                 page += 1
                 for event in found:
