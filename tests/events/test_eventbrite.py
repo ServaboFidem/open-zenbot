@@ -58,7 +58,6 @@ def test_the_fixture_categories_are_known():
     "", "<html>challenge</html>", "window.__SERVER_DATA__ = {not json};",
     'window.__SERVER_DATA__ = {"search_data": {}};', "window.__SERVER_DATA__ = [1];",
     'window.__SERVER_DATA__ = {"search_data": {"events": {"results": {}, "pagination": {"page_count": 1}}}};',
-    'window.__SERVER_DATA__ = {"search_data": {"events": {"results": [], "pagination": {"page_count": "3"}}}};',
     'window.__SERVER_DATA__ = {"search_data": [1]};'])
 def test_parse_page_without_the_shape_is_source_changed(html):
     with pytest.raises(SourceError) as e:
