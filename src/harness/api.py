@@ -3601,14 +3601,14 @@ def create_app(h: Harness) -> FastAPI:
         return Response(data, media_type="text/html", headers={
             "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
 
-    @app.get("/conversations/{conv_id}/design/v/{n}/{page}")
-    async def conversation_design_page(conv_id: str, n: str, page: str, design: str = "", studio: str = "") -> Response:
+    @app.get("/conversations/{conv_id}/design/{slug}/v/{n}/{page}")
+    async def conversation_design_page(conv_id: str, slug: str, n: str, page: str, studio: str = "") -> Response:
+        """A page of a site version. The design is in the path, so a signature names it; only `studio` (which adds
+        the bridge) rides unsigned in the query."""
         conv = h.conversations.get(conv_id)
         if conv is None or not n.isascii() or not n.isdigit() or len(n) > 9:
             raise HTTPException(404, "no such design")
-        slugs = design_sites.designs_of(h.config.vault_root, conv)
-        slug = design or (slugs[-1] if slugs else "")
-        if slug not in slugs or not design_sites.page_name_ok(page):
+        if slug not in design_sites.designs_of(h.config.vault_root, conv) or not design_sites.page_name_ok(page):
             raise HTTPException(404, "no such design")
         return site_page(slug, int(n), page, studio == "1", conv)
 

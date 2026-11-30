@@ -9,7 +9,7 @@
     "/discover/events/123/image",
     "/music/covers/7",
     "/conversations/c1/design/export.zip",
-    "/conversations/c1/design/v/2/index.html"
+    "/conversations/c1/design/site/v/2/index.html"
   ],
   "not_signed": [
     "/",
@@ -34,7 +34,15 @@
     "/conversations/c1/design/v",
     "/conversations/c1/design/v/2",
     "/conversations/c1/design/v/2/",
+    "/conversations/c1/design/v/2/index.html",
     "/conversations/c1/design/v/2/index.html/x",
+    "/conversations/c1/design/site",
+    "/conversations/c1/design/site/v",
+    "/conversations/c1/design/site/v/2",
+    "/conversations/c1/design/site/v/2/",
+    "/conversations/c1/design/site/x/2/index.html",
+    "/conversations/c1/design/site/v/2/index.html/x",
+    "/conversations/c1/design/site/extra/v/2/index.html",
     "/rooms/r1",
     "/rooms/r1/attachments",
     "/rooms/r1/attachments/a1/open",

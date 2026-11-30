@@ -17,7 +17,7 @@ const SIGNED_ROUTES = [
   /^\/discover\/events\/[^/]+\/image$/,
   /^\/music\/covers\/[^/]+$/,
   /^\/conversations\/[^/]+\/design\/export\.zip$/,
-  /^\/conversations\/[^/]+\/design\/v\/[^/]+\/[^/]+$/,
+  /^\/conversations\/[^/]+\/design\/[^/]+\/v\/[^/]+\/[^/]+$/,
 ];
 
 const isSignedRoute = path => SIGNED_ROUTES.some(re => re.test(path));

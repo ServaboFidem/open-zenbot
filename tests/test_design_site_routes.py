@@ -75,37 +75,60 @@ def site(harness: Harness):
 
 async def test_a_page_of_a_version_is_served_closed_with_its_style_sheet(client, site):
     cid, _ = site
-    r = await client.get(f"/conversations/{cid}/design/v/1/about.html")
+    r = await client.get(f"/conversations/{cid}/design/site/v/1/about.html")
     assert r.status_code == 200 and r.headers["content-security-policy"] == PREVIEW_CSP
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["content-type"].startswith("text/html") and r.headers["content-disposition"] == "inline"
     assert "<style data-zen-site>" in r.text and CSS.strip() in r.text and "data-zen-bridge" not in r.text
-    assert "data-zen-bridge" in (await client.get(f"/conversations/{cid}/design/v/1/about.html?studio=1")).text
+    assert "data-zen-bridge" in (await client.get(f"/conversations/{cid}/design/site/v/1/about.html?studio=1")).text
 
 
 async def test_a_page_not_in_the_version_is_404_with_its_sentence(client, site):
     cid, _ = site
-    r = await client.get(f"/conversations/{cid}/design/v/1/biography.html")
+    r = await client.get(f"/conversations/{cid}/design/site/v/1/biography.html")
     assert r.status_code == 404 and r.json()["detail"] == "This page is not in Version 1."
 
 
 async def test_an_unknown_version_or_design_is_404(client, site):
     cid, _ = site
-    assert (await client.get(f"/conversations/{cid}/design/v/9/index.html")).status_code == 404
-    assert (await client.get(f"/conversations/{cid}/design/v/x/index.html")).status_code == 404
-    assert (await client.get(f"/conversations/{cid}/design/v/1/index.html?design=other")).status_code == 404
-    assert (await client.get("/conversations/nope/design/v/1/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/site/v/9/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/site/v/x/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/other/v/1/index.html")).status_code == 404
+    assert (await client.get("/conversations/nope/design/site/v/1/index.html")).status_code == 404
 
 
-async def test_the_design_query_picks_one_of_two_old_designs(client, harness):
+async def test_the_old_route_shape_with_the_design_in_the_query_is_gone(client, site):
+    cid, _ = site
+    assert (await client.get(f"/conversations/{cid}/design/v/1/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/v/1/index.html?design=site")).status_code == 404
+
+
+def _two_designs(harness: Harness) -> str:
     _make(harness, "a", {"index.html": _page("A1")})
     _make(harness, "a", {"index.html": _page("A2")})
     _make(harness, "b", {"index.html": _page("B1")})
-    cid = _conv(harness, [_att("x1", "a", 1, "index.html"), _att("x2", "a", 2, "index.html"),
-                          _att("y1", "b", 1, "index.html")])
-    assert "A2" in (await client.get(f"/conversations/{cid}/design/v/2/index.html?design=a")).text
-    assert (await client.get(f"/conversations/{cid}/design/v/2/index.html?design=b")).status_code == 404
-    assert "B1" in (await client.get(f"/conversations/{cid}/design/v/1/index.html")).text  # the newest design
+    return _conv(harness, [_att("x1", "a", 1, "index.html"), _att("x2", "a", 2, "index.html"),
+                           _att("y1", "b", 1, "index.html")])
+
+
+async def test_the_path_names_one_of_two_old_designs(client, harness):
+    cid = _two_designs(harness)
+    assert "A2" in (await client.get(f"/conversations/{cid}/design/a/v/2/index.html")).text
+    assert (await client.get(f"/conversations/{cid}/design/b/v/2/index.html")).status_code == 404
+    assert "B1" in (await client.get(f"/conversations/{cid}/design/b/v/1/index.html")).text
+    assert "A1" in (await client.get(f"/conversations/{cid}/design/a/v/1/index.html?design=b")).text  # no query picks
+
+
+async def test_a_signed_url_for_one_design_does_not_open_another(client, harness):
+    import time
+    cid = _two_designs(harness)
+    path = f"/conversations/{cid}/design/a/v/1/index.html"
+    q = harness.auth.sign(path, {}, time.time())
+    r = await client.get(path, params=q, extensions={"zen_bare": True})
+    assert r.status_code == 200 and "A1" in r.text
+    other = f"/conversations/{cid}/design/b/v/1/index.html"
+    r = await client.get(other, params=q, extensions={"zen_bare": True})
+    assert r.status_code == 401
 
 
 async def test_the_page_route_serves_while_a_task_runs_and_writes_nothing(client, harness, site):
@@ -113,20 +136,20 @@ async def test_the_page_route_serves_while_a_task_runs_and_writes_nothing(client
     harness.conversations.begin("des", "more", session_id="s2", conv_id=cid)  # a pending exchange
     versions = root / "designs" / "site" / ".versions"
     before = sorted(p.name for p in versions.iterdir())
-    assert (await client.get(f"/conversations/{cid}/design/v/1/index.html")).status_code == 200
+    assert (await client.get(f"/conversations/{cid}/design/site/v/1/index.html")).status_code == 200
     assert sorted(p.name for p in versions.iterdir()) == before
 
 
 async def test_the_page_route_needs_a_credential(client, site):
     cid, _ = site
-    r = await client.get(f"/conversations/{cid}/design/v/1/index.html", extensions={"zen_bare": True})
+    r = await client.get(f"/conversations/{cid}/design/site/v/1/index.html", extensions={"zen_bare": True})
     assert r.status_code == 401
 
 
 async def test_a_styles_copy_with_a_closing_style_tag_is_refused_without_a_path(client, site):
     cid, root = site
     (root / "designs" / "site" / ".versions" / "1.styles.css").write_text("a{}</STYLE><script>x()</script>", encoding="utf-8")
-    r = await client.get(f"/conversations/{cid}/design/v/1/index.html")
+    r = await client.get(f"/conversations/{cid}/design/site/v/1/index.html")
     assert r.status_code in (404, 409) and "script" not in r.text and str(root) not in r.text
 
 
@@ -150,7 +173,7 @@ async def test_a_site_attachment_opened_with_a_token_gets_the_open_policy_once(c
 
 async def test_a_huge_version_number_is_404_not_500(client, site):
     cid, _ = site
-    assert (await client.get(f"/conversations/{cid}/design/v/{'9' * 5000}/index.html")).status_code == 404
+    assert (await client.get(f"/conversations/{cid}/design/site/v/{'9' * 5000}/index.html")).status_code == 404
 
 
 # ---- a task's one site version, and the conversation view ----------------------------------------------
@@ -340,7 +363,7 @@ async def test_a_page_whose_copy_cannot_be_read_safely_is_409_not_500(client, si
     def refuse(*a, **k):
         raise design_sites.design_studio.SnapshotRefused("designs/site/.versions is a link")
     monkeypatch.setattr(design_sites, "page_html", refuse)
-    r = await client.get(f"/conversations/{cid}/design/v/1/index.html")
+    r = await client.get(f"/conversations/{cid}/design/site/v/1/index.html")
     assert r.status_code == 409 and r.json()["detail"] == "This page cannot be shown."
     assert ".versions" not in r.text
 

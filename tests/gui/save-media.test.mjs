@@ -34,7 +34,8 @@ test('names are made safe', () => {
 test('only harness media and attachment urls are fetched', () => {
   assert.ok(allowedUrl(BASE + '/media?url=https%3A%2F%2Fa%2Fb.png&ok=1', BASE));
   assert.ok(allowedUrl(BASE + '/rooms/r1/attachments/a1', BASE)); assert.ok(allowedUrl(BASE + '/conversations/c1/attachments/a1', BASE));
-  assert.ok(allowedUrl(BASE + '/conversations/c1/design/v/2/about.html?design=site&exp=1&sig=x', BASE));
+  assert.ok(allowedUrl(BASE + '/conversations/c1/design/site/v/2/about.html?exp=1&sig=x', BASE));
+  assert.ok(!allowedUrl(BASE + '/conversations/c1/design/v/2/about.html?design=site&exp=1&sig=x', BASE));  // the old shape
   assert.ok(!allowedUrl('https://images.pexels.com/a.png', BASE)); assert.ok(!allowedUrl(BASE + '/settings', BASE));
   assert.ok(!allowedUrl('http://127.0.0.1:9999/media?url=x', BASE));
   assert.ok(!allowedUrl(BASE + '/rooms/r1/attachments/a1/../../settings', BASE));

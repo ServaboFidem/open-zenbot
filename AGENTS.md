@@ -235,7 +235,7 @@ and does not close is in each feature's residual-risk paragraph below.
   `MAX_AHEAD_S` (12 hours and a minute) ahead, and refuses a signature on any query that holds a key twice (a `/media`
   signature for one `url` must not let the handler read another). The signed routes (`SIGNED_ROUTES`): `/media`,
   `/conversations/{c}/attachments/{a}`, `/rooms/{r}/attachments/{a}`, `/uploads/{id}`, `/discover/images/{card}`,
-  `/discover/events/{id}/image`, `/music/covers/{id}`, `/conversations/{c}/design/export.zip` and `/conversations/{c}/design/v/{n}/{page}` (a page of a design's site version, the pane's frame and the PDF and PNG export; its unsigned `?design=` is covered under `### Design studio`); a signature on any
+  `/discover/events/{id}/image`, `/music/covers/{id}`, `/conversations/{c}/design/export.zip` and `/conversations/{c}/design/{slug}/v/{n}/{page}` (a page of a design's site version, the pane's frame and the PDF and PNG export; the design is a path segment, so the signature names it, and only `studio` rides unsigned in its query); a signature on any
   other route is ignored. The list is kept three times, in `auth.py`, `url-sign.js` and `harness-auth.cjs`;
   `tests/fixtures/signed_routes.json` (one sample path per route and look-alikes that must not be signed) is checked
   against all three (`tests/test_signed_routes.py`, `tests/gui/signed-routes.test.mjs`), so a route added to one list
@@ -2878,17 +2878,17 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   the pick bridge (`design_bridge.js`, added by `design_studio.with_bridge`). A page whose served form is over
   `design_studio.BRIDGE_MAX_BYTES` (5 MB) goes without the bridge (Edit and Comment are off for it). The pane
   shows a new version when the task that attached it ends, not while it runs.
-  - *The page route* `GET /conversations/{c}/design/v/{n}/{page}` (`api.py` `conversation_design_page`, `site_page`;
-    a signed route, see `### Signing in to the harness API`) serves page `page` of site version `n` of the
-    conversation's design: the page's copy with each `<link rel="stylesheet" href="styles.css">` start tag (the `href`
+  - *The page route* `GET /conversations/{c}/design/{slug}/v/{n}/{page}` (`api.py` `conversation_design_page`, `site_page`;
+    a signed route, see `### Signing in to the harness API`) serves page `page` of site version `n` of design
+    `slug`: the page's copy with each `<link rel="stylesheet" href="styles.css">` start tag (the `href`
     exactly that) replaced by `<style data-zen-site>` and the version's styles copy (`design_sites.page_html`; a
     styles copy holding `</style` is refused), its pictures as the copy embeds them, the bridge added with `studio=1`
     and only within `BRIDGE_MAX_BYTES`, under `PREVIEW_CSP` with `nosniff`. 404 for a version that does not exist, a
     name that is not a page name (`page_name_ok`), a design the conversation has not attached, or "This page is not in
     Version N." for a page the version lacks; 409 "This page cannot be shown." when a copy cannot be read. `n` is
-    ASCII digits, at most 9. `?design=<slug>` names the design when the conversation holds several (default the newest
-    attached); **it is not signed**, so one signature opens the same page and version of another design of the same
-    conversation (a conversation has one design folder, so this reaches only an old conversation with two designs).
+    ASCII digits, at most 9. `slug` must be a design the conversation has attached (`design_sites.designs_of`), else
+    404 "no such design"; it is part of the signed path, so a signature for one design's page opens no other design's.
+    No query names the design; `?studio=1` (which only adds the bridge) is the one unsigned value it reads.
     An attachment a site version made (`site: true`) is served through the same code by the attachment route, with
     the `?open=` token handled as for any bot-made page.
 - **Bot-made pages are closed by default.** Every attachment a browser will run as a page (`api.CLOSED_SUFFIXES`:
@@ -3254,7 +3254,7 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     or a refusal shows as a line under the menu.
     - *PDF and PNG.* The renderer sends the conversation and design ids, the version, the page, the kind and a title over IPC
       `export-design` (refused unless from the app's own pages); the main process builds the signed page URL on the
-      harness's own origin (`export-design.cjs` `pageUrl`: `/conversations/<id>/design/v/<n>/<page>?design=<id>`, ids
+      harness's own origin (`export-design.cjs` `pageUrl`: `/conversations/<id>/design/<design>/v/<n>/<page>`, ids
       `[A-Za-z0-9_-]{1,80}`, a whole version number, a page name; served under `PREVIEW_CSP`, without the bridge, with the
       style sheet inlined),
       asks the Save dialog for the path (the last folder is shared with Save…: `save-media.cjs` `lastDir`,
@@ -3297,9 +3297,6 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
       see `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), so a bot's
       `shell` or `browser` can no longer call them. A bot can still write the design files through `files`, which a
       catch-up then makes a version, so a version is still not certainly the user's.
-    - `?design=` on the page route is not signed: one signature opens the same page and version of any other design
-      the same conversation has attached. A conversation has one design folder, so only an old conversation holding two
-      designs is affected.
     - A page under an old name (not `PAGE`: `Landing.HTML`, `index.htm`) opens in the pane from an old version but cannot
       be changed (see *Who may call*), is never offered to a helper, never written or removed by a restore, and shows as
       removed from the first version taken after the backfill. A design with no page under the rule cannot be

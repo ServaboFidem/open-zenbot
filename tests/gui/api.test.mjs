@@ -565,12 +565,12 @@ test('api.speak cancels the response body when the consumer stops early', async 
   assert.equal(cancelled, true);
 });
 
-test('designPageUrl is the signed page route with the design', () => {
+test('designPageUrl is the signed page route with the design in its path', () => {
   const { fetch } = fakeFetch();
   const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'tok', fetch });
-  const u = new URL(api.designPageUrl('c 1', 'site', 4, 'bio.html'));
-  assert.equal(u.pathname, '/conversations/c%201/design/v/4/bio.html');
-  assert.equal(u.searchParams.get('design'), 'site');
+  const u = new URL(api.designPageUrl('c 1', 'my site', 4, 'bio.html'));
+  assert.equal(u.pathname, '/conversations/c%201/design/my%20site/v/4/bio.html');
+  assert.equal(u.searchParams.get('design'), null);  // nothing unsigned names the design
   assert.ok(u.searchParams.get('exp') && u.searchParams.get('sig'));
 });
 test('designSlots asks for one page and startTask sends design_page only when given', async () => {

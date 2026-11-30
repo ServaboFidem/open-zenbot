@@ -41,9 +41,9 @@ function setup({ win = fakeWindow(), choose, timeoutMs } = {}) {
 }
 
 test('the page url is the signed site page route on the harness origin, built from checked parts', () => {
-  assert.equal(pageUrl('http://127.0.0.1:8765/', 'c1', 'site', 4, 'bio.html'), 'http://127.0.0.1:8765/conversations/c1/design/v/4/bio.html?design=site');
-  assert.equal(pageUrl(BASE, 'c1', 'a_B-9', 12, 'Old.htm'), `${BASE}/conversations/c1/design/v/12/Old.htm?design=a_B-9`);
-  for (const bad of [['c/1', 'site', 4, 'a.html'], ['c1', 'si te', 4, 'a.html'], ['c1', 'site', 0, 'a.html'], ['c1', 'site', 1.5, 'a.html'], ['c1', 'site', '4', 'a.html'], ['c1', 'site', 4, '../a.html'], ['c1', 'site', 4, 'a.css'], ['c1', 'site', 4, 'a/b.html'], ['c1', 'site', 4, 'a.html?x=1'], ['', 'site', 4, 'a.html'], [null, 'site', 4, 'a.html'], ['c1', 'x'.repeat(81), 4, 'a.html']])
+  assert.equal(pageUrl('http://127.0.0.1:8765/', 'c1', 'site', 4, 'bio.html'), 'http://127.0.0.1:8765/conversations/c1/design/site/v/4/bio.html');
+  assert.equal(pageUrl(BASE, 'c1', 'a_B-9', 12, 'Old.htm'), `${BASE}/conversations/c1/design/a_B-9/v/12/Old.htm`);
+  for (const bad of [['c/1', 'site', 4, 'a.html'], ['c1', 'si te', 4, 'a.html'], ['c1', 'site', 0, 'a.html'], ['c1', 'site', 1.5, 'a.html'], ['c1', 'site', '4', 'a.html'], ['c1', 'site', 4, '../a.html'], ['c1', 'site', 4, 'a.css'], ['c1', 'site', 4, 'a/b.html'], ['c1', 'site', 4, 'a.html?x=1'], ['', 'site', 4, 'a.html'], [null, 'site', 4, 'a.html'], ['c1', 'x'.repeat(81), 4, 'a.html'], ['c1', '..', 4, 'a.html'], ['c1', '', 4, 'a.html'], ['c1', 'a/b', 4, 'a.html']])
     assert.throws(() => pageUrl(BASE, ...bad), JSON.stringify(bad));
   assert.equal(WIDTH, 1440); assert.equal(VIEW_HEIGHT, 900); assert.equal(MAX_HEIGHT, 16000);
 });
@@ -70,8 +70,8 @@ test('a pdf is the page at 1440 px wide and its own height, written where the di
   assert.deepEqual(out, { saved: file });
   assert.equal(calls.windows.length, 1);
   const loaded = new URL(calls.windows[0].url);
-  assert.equal(`${loaded.origin}${loaded.pathname}`, `${BASE}/conversations/c1/design/v/4/bio.html`);
-  assert.deepEqual([...loaded.searchParams.keys()], ['design', 'exp', 'sig']);  // signed: the window holds no bearer
+  assert.equal(`${loaded.origin}${loaded.pathname}`, `${BASE}/conversations/c1/design/site/v/4/bio.html`);
+  assert.deepEqual([...loaded.searchParams.keys()], ['exp', 'sig']);  // signed: the window holds no bearer
   assert.deepEqual(calls.windows[0].opts, { width: WIDTH, height: VIEW_HEIGHT });
   assert.deepEqual(win.asked, [['pdf', { width: 1440, height: 900 }]]);
   assert.equal(fs.readFileSync(file, 'utf8'), '%PDF-fake');
@@ -293,10 +293,10 @@ test('with a token, pageUrl is signed with the harness algorithm', async () => {
   const token = vectors[0].token;
   const u = new URL(pageUrl(BASE, 'c1', 'site', 4, 'bio.html', token));
   assert.ok(u.searchParams.get('exp') && u.searchParams.get('sig'));
-  const again = new URL(signUrl(token, `${BASE}/conversations/c1/design/v/4/bio.html`, Date.now()));
+  const again = new URL(signUrl(token, `${BASE}/conversations/c1/design/site/v/4/bio.html`, Date.now()));
   assert.equal(u.searchParams.get('sig'), again.searchParams.get('sig'));
-  assert.equal(u.pathname, '/conversations/c1/design/v/4/bio.html');
-  assert.equal(u.searchParams.get('design'), 'site');
+  assert.equal(u.pathname, '/conversations/c1/design/site/v/4/bio.html');
+  assert.equal(u.searchParams.get('design'), null);
 });
 
 test('with the gate shut nothing is rendered: no dialog before, no window after one', async () => {
@@ -336,5 +336,5 @@ test('a failure whose message holds the signed url is logged without its query',
   assert.deepEqual(await exportDesign({ convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'png', name: 'P' }, deps), { error: 'The design could not be exported.' });
   assert.equal(calls.warned.length, 1);
   assert.doesNotMatch(calls.warned[0], /sig=|exp=|\?/);
-  assert.match(calls.warned[0], /^export-design: png failed: Error: ERR_FAILED \(-2\) loading 'http:\/\/127\.0\.0\.1:8765\/conversations\/c1\/design\/v\/4\/bio\.html'$/);
+  assert.match(calls.warned[0], /^export-design: png failed: Error: ERR_FAILED \(-2\) loading 'http:\/\/127\.0\.0\.1:8765\/conversations\/c1\/design\/site\/v\/4\/bio\.html'$/);
 });

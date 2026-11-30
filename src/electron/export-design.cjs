@@ -21,13 +21,13 @@ class TimedOut extends Error {}
 
 const PAGE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.html?$/i;
 
-/** One page of a site version, served closed and without the bridge: `<base>/conversations/<id>/design/v/<n>/<page>?design=<id>`, signed when there is a token. */
+/** One page of a site version, served closed and without the bridge: `<base>/conversations/<id>/design/<design>/v/<n>/<page>`, signed when there is a token (the design is in the signed path). */
 function pageUrl(harnessBase, convId, design, version, page, token = '') {
   for (const id of [convId, design]) if (typeof id !== 'string' || !ID.test(id)) throw new Error('not an id');
   if (!Number.isSafeInteger(version) || version < 1) throw new Error('not a version');
   if (typeof page !== 'string' || !PAGE.test(page)) throw new Error('not a page');
   const base = String(harnessBase).replace(/\/+$/, '');
-  const url = `${base}/conversations/${encodeURIComponent(convId)}/design/v/${version}/${encodeURIComponent(page)}?design=${encodeURIComponent(design)}`;
+  const url = `${base}/conversations/${encodeURIComponent(convId)}/design/${encodeURIComponent(design)}/v/${version}/${encodeURIComponent(page)}`;
   // the offscreen window fetches this itself, so the address carries a signature (it holds no bearer)
   return token ? signUrl(token, url, Date.now()) : url;
 }
