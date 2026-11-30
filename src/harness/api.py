@@ -3797,12 +3797,12 @@ def create_app(h: Harness) -> FastAPI:
         chosen = await studio_help.pick(h.scorer, h.ledger, bot, helpers, task, comments)
         # the scorer call is an await: another task may have started (or ended, adding a revision) meanwhile
         _require_idle(bot, body, conv)
-        if body.design_page:
-            _check_design_page(bot, body, conv)  # the newest version may no longer hold the page
         if comments:
             _comment_addendum(bot, body, comments, conv=conv)  # still the newest revision, or the same 422
         if chosen is None:
-            return None
+            return None  # the owner's turn: the route checks the page again before it starts the task
+        if body.design_page:
+            _check_design_page(bot, body, conv)  # the newest version may no longer hold the page
         return h.start_helper(h.bots[chosen], bot, conv, task, comments, addendum, protected=protected, page=page)
 
     def _turn_page(comments: list[dict[str, str]], body: TaskIn, v: design_sites.SiteVersion) -> str | None:

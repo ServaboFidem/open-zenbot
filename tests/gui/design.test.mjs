@@ -2,7 +2,7 @@
 // which picks become comments on the task.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentState, commentsFor, keepShownPage, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl, signedFrameUrl, withFragment, fragmentFor } from '../../src/gui/design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, clearsComposer, commentState, commentsFor, keepShownPage, MAX_PICKS, pageFor, shownPageFor, showingLine, withShownPage, picksFor, picksSent, pinsFor, siteVersions, versionLabel, withPicks, redoTarget, startedFrom, studioFrameUrl, signedFrameUrl, withFragment, fragmentFor, goTo, keepHeld, frameKey } from '../../src/gui/design.js';
 
 const win = {};
 const ok = { zen: 'pick', elementId: 'hero', selector: 'body > h1', tag: 'h1', text: 'Hi', rect: { x: 1, y: 2, w: 3, h: 4 } };
@@ -131,6 +131,27 @@ test('a fragment holds only for the page address it was asked for', () => {
   assert.equal(fragmentFor(held, 'http://h/a.html'), 'team');
   assert.equal(fragmentFor(held, 'http://h/b.html'), '');
   assert.equal(fragmentFor(null, 'http://h/a.html'), '');
+});
+
+test('every link to a page makes a new frame, so it is signed afresh and its fragment applied again', () => {
+  const a = 'http://h/a.html', b = 'http://h/b.html';
+  const g1 = goTo(null, { page: 'a.html', hash: 'team' }, a);
+  assert.deepEqual([fragmentFor(g1, a), frameKey(g1, a) !== frameKey(null, a)], ['team', true]);
+  const g2 = goTo(g1, { page: 'a.html', hash: 'team' }, a);  // the same link again: a new frame, the fragment again
+  assert.notEqual(frameKey(g2, a), frameKey(g1, a));
+  assert.equal(fragmentFor(g2, a), 'team');
+  const g3 = goTo(g2, { page: 'a.html', hash: '' }, a);  // the same page with no fragment: a new frame, never the old signature
+  assert.notEqual(frameKey(g3, a), frameKey(g2, a));
+  assert.equal(fragmentFor(g3, a), '');
+  assert.equal(frameKey(null, b), b);
+});
+test('a fragment is not kept once the frame shows another address', () => {
+  const a = 'http://h/a.html', b = 'http://h/b.html';
+  const g = goTo(null, { page: 'a.html', hash: 'team' }, a);
+  assert.equal(keepHeld(g, a), g);  // the page the link asked for
+  assert.equal(keepHeld(g, b), null);  // the picker opened another page: gone, so coming back to a.html has no fragment
+  assert.equal(fragmentFor(keepHeld(keepHeld(g, b), a), a), '');
+  assert.equal(keepHeld(null, a), null);
 });
 
 test('site versions come from the conversation record, oldest first, each with its change line', () => {

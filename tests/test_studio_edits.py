@@ -594,6 +594,25 @@ def test_a_page_changed_while_the_save_reads_refuses_it(tmp_path, monkeypatch):
     assert sorted(p.name for p in (s.folder / ".versions").iterdir()) == ["1.about.html", "1.index.html", "site-1.json"]
 
 
+def test_a_new_picture_that_fills_a_missing_reference_on_another_page_saves(tmp_path):
+    # about.html shows images/hero.png, missing; the user puts a picture named hero.png on index.html's slot.
+    # The save's own write-out fills about.html's picture: that is the save, never drift that refuses it.
+    vault = tmp_path / "vault"
+    folder = vault.resolve() / "designs" / "site"
+    (folder / "images").mkdir(parents=True)
+    (folder / "images" / "x.png").write_bytes(PNG)
+    (folder / "about.html").write_text('<html><body><img src="images/hero.png" alt="Hero"></body></html>', encoding="utf-8")
+    (folder / "index.html").write_text('<html><body><img data-zen-id="photo" src="images/x.png" alt="X"></body></html>',
+                                       encoding="utf-8")
+    v1 = design_sites.snapshot_site(vault, "site", None, "designer")
+    s = SimpleNamespace(vault=vault, folder=folder, conv=SimpleNamespace(exchanges=[]))
+    _attach(s, v1, "index.html")
+    made = save(vault, s.conv, 1, {"index.html": ({}, {"photo": Picture("hero.png", PNG2, None)})}, {})
+    assert made is not None and made.site.version == 2
+    assert (folder / "images" / "hero.png").read_bytes() == PNG2
+    assert 'src="images/hero.png"' in (folder / "index.html").read_text("utf-8")
+
+
 def test_the_limits_count_every_page(tmp_path):
     s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home"), "about.html": LINKED.format(i="ab", t="About")})
     texts = {f"t{i}": "x" for i in range(30)}

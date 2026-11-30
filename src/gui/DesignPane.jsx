@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Option } from '@fluentui/react-components';
 import { Comment20Regular, Dismiss16Regular, Edit20Regular, History20Regular, Options20Regular, PanelRightContract20Regular, PanelRightExpand20Regular, SplitVertical20Regular } from '@fluentui/react-icons';
-import { acceptGo, acceptPick, acceptReady, addPick, commentState, fragmentFor, MAX_PICKS, pageFor, pinsFor, showingLine, versionLabel } from './design.js';
+import { acceptGo, acceptPick, acceptReady, addPick, commentState, fragmentFor, frameKey, goTo, keepHeld, MAX_PICKS, pageFor, pinsFor, showingLine, versionLabel } from './design.js';
 import { body, canChange, count, EMPTY, frameMessages, HOLD, onPage as pendingOn, RESTORE_CONFIRM, restorable, saveLabel, saveWhy, setImage, setText, setTweak, slotFor, slotsBehind, unsavedLabel, whyNot } from './design-edits.js';
 import DesignCompare from './DesignCompare';
 import DesignEditor from './DesignEditor';
@@ -44,8 +44,9 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
   const pages = shown.pages || [];
   // the page's address unsigned: the frame signs it when it is made (PreviewFrame), keyed by this address
   const unsigned = useMemo(() => api.designPageAddress(convId, shown.design, shown.version, shownPage), [api, convId, shown.design, shown.version, shownPage]);
-  const [held, setHeld] = useState(null);  // the fragment a page link asked for, with the address it was asked for
+  const [held, setHeld] = useState(null);  // the last page link taken: its address, fragment and count (design.js `goTo`)
   const hash = fragmentFor(held, unsigned);
+  const key = frameKey(held, unsigned);  // every link makes a new frame, signed afresh
   const ready = loads > 0;
   const many = new Set(revisions.map(r => r.design)).size > 1;
   const newestName = `Version ${newest.version}`;
@@ -74,7 +75,7 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
       const l = latest.current;
       const go = acceptGo(e, win, l.pages);  // only a page the shown version lists; the same version, changes waiting or not
       if (go) {
-        setHeld({ url: l.addressOf(go.page), hash: go.hash });  // the fragment goes on after the frame's signature
+        setHeld(was => goTo(was, go, l.addressOf(go.page)));  // the fragment goes on after the frame's signature
         if (go.page !== l.shownPage) l.onPage(go.page);
         return;
       }
@@ -93,7 +94,9 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
     return () => window.removeEventListener('message', onMessage);
   }, []);
   // A new frame (another version or page, a new conversation, the pane shown again, Compare closed) starts unready, in no mode.
-  useLayoutEffect(() => { setLoads(0); setLoaded(false); setMode(null); }, [unsigned, open, comparing]);
+  useLayoutEffect(() => { setLoads(0); setLoaded(false); setMode(null); setHeld(h => keepHeld(h, unsigned)); }, [unsigned, open, comparing]);
+  // a link within the page shown makes a new frame too: it starts unready, in the same mode, and is sent it all again
+  useLayoutEffect(() => { setLoads(0); setLoaded(false); }, [key]);
   useEffect(() => { setShownKey(null); }, [newest.key]);  // a new version brings the pane to it (the app opens it on its page)
   useEffect(() => { if (reveal) setOpen(true); }, [reveal]);  // the app held a message for the pending changes: show them
   useEffect(() => { if ((mode === 'comment' && !canPick) || ((mode === 'edit' || mode === 'tweaks') && !changeable)) setMode(null); }, [mode, canPick, changeable]);
@@ -173,7 +176,7 @@ export default function DesignPane({ api, convId, revisions, page, onPage, onKee
     {comparing
       ? <DesignCompare revisions={revisions} page={shownPage} addressFor={(r, p) => api.designPageAddress(convId, r.design, r.version, p)} label={r => versionLabel(r, many)}/>
       : <div className="design-stage" ref={stage}>
-        <PreviewFrame key={unsigned} unsigned={unsigned} hash={hash} frameRef={frame} onLoad={() => setLoaded(true)} title={`${shown.title}: ${shownPage}, version ${shown.version}`}/>
+        <PreviewFrame key={key} unsigned={unsigned} hash={hash} frameRef={frame} onLoad={() => setLoaded(true)} title={`${shown.title}: ${shownPage}, version ${shown.version}`}/>
         {editing && <DesignEditor key={editing.slot.id} disabled={saving} slot={editing.slot} rect={editing.rect} stage={stage.current}
           text={onShown.texts[editing.slot.id] ?? editing.slot.text} picture={onShown.images[editing.slot.id]}
           onText={t => onPending(setText(pending, editPage, editing.slot.id, t, pageSlots))} onPicture={p => onPending(setImage(pending, editPage, editing.slot.id, p, pageSlots))}

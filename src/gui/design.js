@@ -105,6 +105,17 @@ export const withFragment = (src, hash) => (typeof hash === 'string' && HASH.tes
 // The fragment asked for with a page link holds only while the frame shows that page's address.
 export const fragmentFor = (held, unsigned) => (held && held.url === unsigned ? held.hash : '');
 
+// A page link the pane took: the address it opens, its fragment, and a count, so every link (the same one again, or
+// one to the page already shown) makes a new frame: signed afresh, the fragment applied again.
+export const goTo = (held, go, address) => ({ url: address, hash: go.hash, n: (held?.n || 0) + 1 });
+
+// What is kept of the last link once the frame's address is `unsigned`: nothing when it shows another address (a page
+// opened from the picker), so coming back later has no fragment.
+export const keepHeld = (held, unsigned) => (held && held.url === unsigned ? held : null);
+
+// The frame's key: its address, and the count of the link that opened it there.
+export const frameKey = (held, unsigned) => (held && held.url === unsigned ? `${unsigned}#${held.n}` : unsigned);
+
 // The frame's "my script runs" signal, again only from the pane's own frame and in its exact shape.
 export const acceptReady = (event, frameWindow) =>
   !!event && !!frameWindow && event.source === frameWindow && isObj(event.data) && sameKeys(event.data, ['zen']) && event.data.zen === 'ready';

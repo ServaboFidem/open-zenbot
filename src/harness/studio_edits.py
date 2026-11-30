@@ -281,6 +281,11 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
     if inline:  # every page that declares a variable gets it through its own knob: check them all first
         for page in sorted(d.site.pages):
             _inline_values(_page(d, page)[1], tweaks)
+    # every page this save touches has been read: the version taken holds every page, so the folder must still be
+    # what the user saw. Checked before the save's own pictures go into images/, which may fill a picture another
+    # page shows (that is the save, never drift); `_write_site` checks each written file's bytes again.
+    if not design_sites.is_current(vault_root, d.slug, d.site):
+        raise EditRefused(409, CHANGED)
 
     for page, (_texts, images) in pages.items():
         slots, changes = checked[page]
@@ -333,9 +338,6 @@ def save(vault_root: Path, conv: Any, version: int, pages: dict[str, tuple[dict[
         tweaked = list(sheet_values)
     if not files:
         return None
-    # the version taken holds every page: one this save does not write must still be what the user saw
-    if not design_sites.is_current(vault_root, d.slug, d.site):
-        raise EditRefused(409, CHANGED)
     v = _write_site(vault_root, d, conv, files, design_sites.BY_YOU)
     if v is None:
         return None

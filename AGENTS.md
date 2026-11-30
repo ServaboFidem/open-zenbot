@@ -3114,13 +3114,14 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     in the version, a text must name a text slot of its page and pass `design_parts.check_text`, a picture must name an
     image slot and be a PNG, JPEG, WebP or GIF by its first bytes (at most 1,500,000 bytes), its alt is checked by a dry
     run of `design_parts.apply`, and a tweak must be a knob of the site with a value `design_tweaks.fmt` accepts; any
-    failure is 422 with a sentence. A text or tweak equal to what the file holds is no change. Pictures are then
+    failure is 422 with a sentence. A text or tweak equal to what the file holds is no change. Once every page it
+    touches has been read, and before its own pictures go into `images/` (one may fill a picture another page shows:
+    that is the save, not drift), the whole site is checked again (`design_sites.is_current`; a page that changed while
+    the save read is 409 "The design has changed. Reload and try again."). Pictures are then
     written into `images/` (`design_images.write_out`: the user's file name as the stem, else the slot id; a file of
     that name with the same bytes is reused, one with other bytes is never overwritten and the name gets `-2`...),
     texts and pictures go in through `design_parts.apply`, and every changed file (each page, `styles.css`) is
-    written whole and **one** site version taken (`_write_site`, `by` `you`): just before, the whole site is checked
-    again (`design_sites.is_current`; a page the save does not write that changed while the save read is 409 "The
-    design has changed. Reload and try again."), files are checked unchanged before any
+    written whole and **one** site version taken (`_write_site`, `by` `you`): files are checked unchanged before any
     is touched, and any failure (a write or removal, a version that cannot be taken, a bug) puts every file already
     written back, a page the write made taken out again; a refusal answers 409 "The design could not be saved." (or,
     when putting a file back failed too, `NOT_PUT_BACK`: "The design could not be saved, and some pages may still hold
@@ -3209,7 +3210,10 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     page of the same version, changes waiting or not, scrolled to the link's fragment when it had one. The frame's
     address is signed when the frame is made (`PreviewFrame.jsx`, keyed by the unsigned address from
     `api.designPageAddress`; `design.js` `signedFrameUrl`), so a pane left open never holds a lapsed signature, and
-    the fragment goes on after the signature (`withFragment`, `fragmentFor`). Comment, Edit and Tweaks are exclusive modes, Edit and
+    the fragment goes on after the signature (`withFragment`, `fragmentFor`). Every link taken makes a new frame
+    (`goTo`, `frameKey`), the same `page#fragment` again or the page already shown included, so it is signed afresh
+    and its fragment applied again; the fragment is dropped once the frame shows another address (`keepHeld`), so a
+    page opened later from the picker opens at its top. Comment, Edit and Tweaks are exclusive modes, Edit and
     Tweaks only on the newest version with the frame ready, no task running, Compare off and the slots read for the page
     shown (`canChange`, `whyNot`; a frame that loaded but never became ready, as a page over 5 MB served without the
     bridge, gives "Changing is off for this file: it is too large."). A pick carries the page it was made on
@@ -3324,6 +3328,9 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
       removed from the first version taken after the backfill. A design with no page under the rule cannot be
       attached; the Designer is told the rule.
     - Comments on two pages of one message go to the Designer, not a helper. Redo puts back one page.
+    - A picture changed in place during a helper's turn that another page also shows refuses the helper's whole turn
+      (that page no longer renders as the version the worksheet was read from), even when the helper's own page did
+      not change.
     - A room takes one site version per `attach_file` and builds no old history; a room has no pane, so nothing there
       sees the versions. Only the first of two designs in one old conversation has its history versioned from the
       attachments. Because a room attach (`attach_target(site_now=True)`) builds no records from old attachments, a room

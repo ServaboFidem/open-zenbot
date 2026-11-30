@@ -1138,7 +1138,9 @@ def _drop_about(h: Harness, conv) -> None:
     h.conversations.finish(conv.id, sid, "done", "Dropped.", attachments=[att])
 
 
-@pytest.mark.parametrize("chosen", ["copywriter", None])
+# "copywriter": the helper's branch checks the page before its turn starts. None: routing succeeds and the owner takes
+# it, so `_helper_turn` returns and the route's own check after it refuses the task (no other check sees the page).
+@pytest.mark.parametrize("chosen", ["copywriter", None], ids=["helper", "owner-after-routing"])
 async def test_a_page_gone_during_the_routing_await_starts_nothing(harness: Harness, monkeypatch, chosen):
     from src.harness import studio_help
     conv, _, _ = _site(harness)
