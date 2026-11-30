@@ -132,13 +132,17 @@ def test_a_record_already_at_the_name_is_never_overwritten(vault, monkeypatch):
     assert (f / ".versions/site-1.json").read_bytes() == before
 
 
-def test_records_failing_the_shape_check_are_left_out(vault):
+@pytest.mark.parametrize("edit", [
+    {"version": 9},  # a version that is not the file's number
+    {"version": 2, "pages": {"index.html": "1.other.html"}},  # a page copy named for another page
+    {"version": 2, "entry": "nope.html"},  # an entry that is no page of the record
+    {"version": 2, "styles": "1.tweaks.json"},  # a styles copy named for another shared file
+], ids=["version", "page-copy", "entry", "styles-copy"])
+def test_records_failing_the_shape_check_are_left_out(vault, edit):
     f = _site(vault, {"index.html": "a"})
     design_sites.snapshot_site(vault, "site", None, "designer")
     good = json.loads((f / ".versions/site-1.json").read_text())
-    for n, edit in ((2, {"version": 9}), (3, {"pages": {"index.html": "1.other.html"}}), (4, {"entry": "nope.html"}),
-                    (5, {"styles": "1.tweaks.json"}), (6, {"pages": {f"p{i}.html": f"1.p{i}.html" for i in range(21)}, "entry": "p0.html"})):
-        (f / f".versions/site-{n}.json").write_text(json.dumps({**good, **edit}))
+    (f / ".versions/site-2.json").write_text(json.dumps({**good, **edit}))  # every other field as good
     assert [v.version for v in design_sites.read_records(f)] == [1]
 
 

@@ -179,33 +179,36 @@ test('saveWhy: Save waits for a task, and is refused while the slots name a newe
 const slotsBio = { version: 4, page: 'bio.html', texts: [{ id: 'bio-title', text: 'Bio' }], images: [], tweaks: [{ var: '--accent', label: 'Accent', type: 'color', value: '#2f6feb' }] };
 const slotsIndex = { version: 4, page: 'index.html', texts: [], images: [{ id: 'hero', name: 'h.png', alt: '' }], tweaks: [] };
 const pic = { name: 'a.png', dataUrl: 'data:image/png;base64,QUJD' };
-let p;
+// each test builds its own: one text on bio.html, one picture on index.html, one tweak
+const threeChanges = () => setTweak(setImage(setText(EMPTY, 'bio.html', 'bio-title', 'Hi', slotsBio), 'index.html', 'hero', pic, slotsIndex), '--accent', '#c2410c');
 test('changes are kept per page and counted across pages', () => {
-  p = setText(EMPTY, 'bio.html', 'bio-title', 'Hi', slotsBio);
-  p = setImage(p, 'index.html', 'hero', pic, slotsIndex);
-  p = setTweak(p, '--accent', '#c2410c');
+  const p = threeChanges();
   assert.deepEqual(Object.keys(p.pages).sort(), ['bio.html', 'index.html']);
   assert.equal(count(p), 3);
   assert.deepEqual(onPage(p, 'bio.html').texts, { 'bio-title': 'Hi' });
   assert.deepEqual(onPage(p, 'work.html'), { texts: {}, images: {} });
 });
 test("the frame gets only the shown page's changes, and every tweak", () => {
+  const p = threeChanges();
   const msgs = frameMessages(p, 'bio.html', slotsBio);
   assert.ok(msgs.some(m => m.zen === 'text' && m.id === 'bio-title'));
   assert.equal(msgs.some(m => m.zen === 'image'), false);
   assert.ok(msgs.some(m => m.zen === 'vars'));
 });
 test('switching page keeps every change; a newer version or Discard ends them all', () => {
+  const p = threeChanges();
   const m = withPending({}, 'c1', 'a4', p);
   assert.equal(count(pendingFor(m, 'c1', 'a4')), 3);
   assert.deepEqual(pendingFor(dropStale(m, 'c1', 'a5'), 'c1', 'a5'), EMPTY);
   assert.deepEqual(pendingFor(dropPending(m, 'c1'), 'c1', 'a4'), EMPTY);
 });
 test('a page gone from the newest version drops its changes', () => {
+  const p = threeChanges();
   assert.deepEqual(Object.keys(dropMissing(p, ['index.html']).pages), ['index.html']);
   assert.deepEqual(dropMissing(p, ['index.html']).tweaks, p.tweaks);
 });
 test('body sends every page, the shown one first, and the tweaks', () => {
+  const p = threeChanges();
   const b = body(p, 4, 'index.html');
   assert.equal(b.version, 4);
   assert.deepEqual(Object.keys(b.pages), ['index.html', 'bio.html']);

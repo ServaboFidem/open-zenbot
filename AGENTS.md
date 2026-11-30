@@ -2815,7 +2815,10 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
     the page as designs/<slug>/index.html and attach that."
   - *The record* `.versions/site-<n>.json` (`SiteVersion`, `read_records`): `version` (equal to the file's number),
     `pages` (page name to the numbered copy that holds it), `styles` and `tweaks` (a copy name, or null), `changed`,
-    `added` and `removed` (file names, `styles.css` and `tweaks.json` included; none on Version 1), `entry`, `by`
+    `added` and `removed` (file names; after Version 1 they include `styles.css` and `tweaks.json` when those came,
+    changed or went; Version 1, whether a first snapshot (`snapshot_site`) or an old design's first derived version
+    (`_derive`), lists every page it holds in `added`, has no `changed` or `removed`, and never has `styles.css` or
+    `tweaks.json` in `added`), `entry`, `by`
     (`designer`, a helper bot's id, `you`, `catch_up` or `restore`), `restored` (only on a restore: the version it put
     back) and `atts` (only on a version the backfill made: the ids of the old attachments it stands for). Copies are
     as before, the page as written with its pictures embedded (`design_images.embed`); **`styles.css` is never
