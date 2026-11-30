@@ -303,3 +303,59 @@ def test_the_pair_checks_come_before_the_code(store):
     with pytest.raises(PhoneError) as e:
         store.ready_to_pair("x")
     assert (e.value.status, str(e.value)) == (409, phones.DAMAGED)
+
+
+def test_a_missing_file_is_an_empty_store(tmp_path, clock):
+    s = PhoneStore(tmp_path / "vault", clock)
+    assert s.read_only is False and s.error == "" and s.listing(None) == []
+    assert not path(tmp_path).parent.exists() or not list(path(tmp_path).parent.glob("phones.json.bad-*"))
+
+
+def test_a_file_that_cannot_be_read_fails_closed_and_never_raises(tmp_path, clock, monkeypatch):
+    p = path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps({"phones": []}))
+    target = str(p)
+    real_stat, real_read = type(p).stat, type(p).read_text
+
+    def denied(*_a, **_k):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(type(p), "exists", lambda self, *a, **k: denied() if str(self) == target else True)
+    monkeypatch.setattr(type(p), "is_file", lambda self, *a, **k: denied() if str(self) == target else True)
+    monkeypatch.setattr(type(p), "stat", lambda self, *a, **k: denied() if str(self) == target else real_stat(self, *a, **k))
+    monkeypatch.setattr(type(p), "read_text",
+                        lambda self, *a, **k: denied() if str(self) == target else real_read(self, *a, **k))
+    s = PhoneStore(tmp_path / "vault", clock)
+    assert s.read_only is True and s.error == phones.DAMAGED
+    assert s.match("anything") is None
+
+
+def test_the_damaged_copy_is_made_new_and_owner_only(tmp_path, clock):
+    p = path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"{not json")
+    bad = p.with_name(f"{phones.FILE}.bad-{int(clock())}")
+    bad.write_bytes(b"older copy")  # a copy of that second already there is never written over
+    PhoneStore(tmp_path / "vault", clock)
+    assert bad.read_bytes() == b"older copy"
+    assert p.read_bytes() == b"{not json"
+    clock.t += 1
+    PhoneStore(tmp_path / "vault", clock)
+    fresh = p.with_name(f"{phones.FILE}.bad-{int(clock())}")
+    assert fresh.read_bytes() == b"{not json"
+    assert p.read_bytes() == b"{not json"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_the_damaged_copy_is_owner_only_even_under_a_loose_umask(tmp_path, clock):
+    p = path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"{not json")
+    old = os.umask(0)
+    try:
+        PhoneStore(tmp_path / "vault", clock)
+    finally:
+        os.umask(old)
+    (bad,) = p.parent.glob("phones.json.bad-*")
+    assert stat.S_IMODE(bad.stat().st_mode) == 0o600

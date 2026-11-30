@@ -544,8 +544,10 @@ only in tests, against a fake CLI (see Unverified).
   announces, Starlette's disconnect listener then cancels a streaming body's generator at once, so a revoked phone's
   open stream ends at once. Requests under the run token are never watched. The desktop's run token is not in the
   list: nothing stores it, and restarting ZenBot ends it (the section says so).
-- **Damaged file.** A `phones.json` that cannot be read whole (bad JSON, a malformed entry) is copied to
-  `phones.json.bad-<unix seconds>` and the store goes read-only: no phone signs in, nothing is written over the file,
+- **Damaged file.** A `phones.json` that cannot be read whole (bad JSON, a malformed entry, or a read that fails, a
+  permission refused included; only a missing file is an empty store) is copied to `phones.json.bad-<unix seconds>`
+  (`_keep_copy`: created new with `O_EXCL` and mode `0o600` before any byte is written, never over an existing copy;
+  the original is only read; best effort) and the store goes read-only: no phone signs in, nothing is written over the file,
   and `GET /phones` carries `error`, "The list of paired phones could not be read. No phone can sign in until it is
   fixed." (`DAMAGED`). Making a code and pairing are 409 with that sentence; a revoke there is 404. At start the
   harness writes one ledger entry, kind `phones` event `read_only`, with no path and no contents.

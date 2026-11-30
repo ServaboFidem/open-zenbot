@@ -92,8 +92,6 @@ class PhoneStore:
         self._load()
 
     def _load(self) -> None:
-        if not self.path.exists():
-            return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             items = raw["phones"]
@@ -109,17 +107,31 @@ class PhoneStore:
                 phones.append({"id": e["id"], "name": e["name"], "hash": e["hash"],
                                "paired_at": _parse(e["paired_at"]),
                                "last_seen_at": _parse(seen) if seen is not None else None})
-        except (OSError, ValueError, KeyError, TypeError):
+        except FileNotFoundError:
+            return  # no file yet: an empty store
+        except (OSError, ValueError, KeyError, TypeError):  # a file there that cannot be read whole: fail closed
             self.read_only = True
             self.error = DAMAGED
-            try:
-                bad = self.path.with_name(f"{FILE}.bad-{int(self.clock())}")
-                bad.write_bytes(self.path.read_bytes())
-            except OSError:
-                pass
+            self._keep_copy()
             return
         self._phones = phones
         self._written_seen = {p["id"]: p["last_seen_at"] for p in phones}
+
+    def _keep_copy(self) -> None:
+        """Copy the damaged file to `phones.json.bad-<unix seconds>`, made new (never over an existing file) and owner
+        only before any byte is written; the original is only read. Best effort: a failure is logged by class name."""
+        bad = self.path.with_name(f"{FILE}.bad-{int(self.clock())}")
+        try:
+            data = self.path.read_bytes()
+            fd = os.open(bad, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        except OSError as e:
+            log.warning("phones: could not copy the damaged phones file (%s)", type(e).__name__)
+            return
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            log.warning("phones: could not copy the damaged phones file (%s)", type(e).__name__)
 
     def _write(self) -> None:
         body = {"phones": [{"id": p["id"], "name": p["name"], "paired_at": _iso(p["paired_at"]),
