@@ -45,9 +45,9 @@ test('preload exposes only the workspace controls and named settings groups', as
   assert.equal(await exposed.openzenbot.pickDirectory(), 'F:/picked');
   assert.equal(await exposed.openzenbot.pickFile(), 'F:/picked');
   assert.equal(await exposed.openzenbot.saveMedia('http://127.0.0.1:8765/media?url=x&ok=1', 'a.png'), 'F:/picked');
-  assert.equal(await exposed.openzenbot.exportDesign('c1', 'a1', 'pdf', 'Page'), 'F:/picked');
+  assert.equal(await exposed.openzenbot.exportDesign('c1', 'site', 4, 'bio.html', 'pdf', 'Page'), 'F:/picked');
   assert.deepEqual(invoked, [['pick-directory'], ['pick-file'], ['save-media', { url: 'http://127.0.0.1:8765/media?url=x&ok=1', name: 'a.png' }],
-    ['export-design', { convId: 'c1', attId: 'a1', kind: 'pdf', name: 'Page' }]]);
+    ['export-design', { convId: 'c1', design: 'site', version: 4, page: 'bio.html', kind: 'pdf', name: 'Page' }]]);
   assert.equal(loadPreload({ ZEN_HARNESS_URL: 'http://127.0.0.1:9000' }).exposed.openzenbot.harnessUrl, 'http://127.0.0.1:9000');
 });
 
@@ -129,6 +129,7 @@ test('main registers the directory and file pickers, save, export, and the updat
   assert.equal((src.match(/ipcMain\.handle\(/g) || []).length, 7);  // five, the updates:* helper and the keeper's
   assert.match(src, /ipcMain\.handle\('export-design', \(event, args\) => \{\n    if \(!fromApp\(event\)\) throw/);
   assert.match(src, /require\('\.\/export-design\.cjs'\)/);
+  assert.match(src, /const \{ convId, design, version, page, kind, name \} = args \|\| \{\};\n    return exportDesign\(\{ convId, design, version, page, kind, name \}/);
   assert.match(src, /ipcMain\.handle\('open-vault', event => \{\n    if \(!fromApp\(event\)\) throw/);
   assert.match(src, /openVault\(\{ shell, base: vaultBase \}\)/);  // no argument from the page reaches it
   assert.deepEqual(src.match(/handle\('updates:[a-z-]+'/g), ["handle('updates:get'", "handle('updates:check'", "handle('updates:skip'", "handle('updates:set-auto'", "handle('updates:open'"]);

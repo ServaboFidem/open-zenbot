@@ -1,5 +1,5 @@
-// Export a design as PDF or PNG. The renderer sends two ids, a kind and a title, never a URL or a path: this module
-// builds the closed attachment URL on the harness's own origin (served under the preview policy, so the page loads
+// Export a design as PDF or PNG. The renderer sends ids, a version, a page name, a kind and a title, never a URL or a path: this module
+// builds the closed site page URL on the harness's own origin (served under the preview policy, so the page loads
 // nothing and has no pick bridge), the OS save dialog picks the path, and a window the main process makes
 // (deps.makeWindow) lays the page out at WIDTH x VIEW_HEIGHT, as in a normal window, and renders it whole: 1440 px wide
 // at its own height, capped at 16,000 px. The PDF is one page of that size. The page's own answer for its height is
@@ -19,11 +19,15 @@ const PX_PER_INCH = 96;  // CSS pixels; printToPDF's pageSize is in inches (Elec
 
 class TimedOut extends Error {}
 
-/** The numbered copy, served closed and without the bridge: `<base>/conversations/<id>/attachments/<id>`, signed when there is a token. */
-function pageUrl(harnessBase, convId, attId, token = '') {
-  for (const id of [convId, attId]) if (typeof id !== 'string' || !ID.test(id)) throw new Error('not an id');
+const PAGE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.html?$/i;
+
+/** One page of a site version, served closed and without the bridge: `<base>/conversations/<id>/design/v/<n>/<page>?design=<id>`, signed when there is a token. */
+function pageUrl(harnessBase, convId, design, version, page, token = '') {
+  for (const id of [convId, design]) if (typeof id !== 'string' || !ID.test(id)) throw new Error('not an id');
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error('not a version');
+  if (typeof page !== 'string' || !PAGE.test(page)) throw new Error('not a page');
   const base = String(harnessBase).replace(/\/+$/, '');
-  const url = `${base}/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(attId)}`;
+  const url = `${base}/conversations/${encodeURIComponent(convId)}/design/v/${version}/${encodeURIComponent(page)}?design=${encodeURIComponent(design)}`;
   // the offscreen window fetches this itself, so the address carries a signature (it holds no bearer)
   return token ? signUrl(token, url, Date.now()) : url;
 }
@@ -110,9 +114,9 @@ const withoutQueries = text => String(text).replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^
  * the run's token, or '' while the harness gate is shut (harness-auth.cjs createGate): asked before the dialog, and
  * again once it closes, when the page URL is signed, so a dialog left open for hours cannot outlive its signature.
  */
-async function exportDesign({ convId, attId, kind, name } = {}, deps) {
+async function exportDesign({ convId, design, version, page, kind, name } = {}, deps) {
   const { harnessBase, dialog, makeWindow, fs, storePath, paths, token = () => '', timeoutMs = TIMEOUT_MS, warn = console.warn } = deps;
-  try { pageUrl(harnessBase, convId, attId); } catch { return { error: 'That design cannot be exported.' }; }
+  try { pageUrl(harnessBase, convId, design, version, page); } catch { return { error: 'That design cannot be exported.' }; }
   if (!KINDS.has(kind)) return { error: 'That design cannot be exported.' };
   if (!token()) return { error: NOT_RUNNING };
   const file = suggestedName(name, kind);
@@ -122,7 +126,7 @@ async function exportDesign({ convId, attId, kind, name } = {}, deps) {
   const chosen = choice.filePath;
   const live = token();
   if (!live) return { error: NOT_RUNNING };
-  const url = pageUrl(harnessBase, convId, attId, live);
+  const url = pageUrl(harnessBase, convId, design, version, page, live);
   let bytes;
   try {
     bytes = await render(url, kind, makeWindow, timeoutMs);

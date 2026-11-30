@@ -392,11 +392,11 @@ app.whenReady().then(async () => {
     paths: { pictures: app.getPath('pictures'), downloads: app.getPath('downloads') },
     fs: require('node:fs'),
   }));
-  // Export as PDF or PNG: the page sends two ids, a kind and a title; the URL is built here and the dialog names the path
+  // Export as PDF or PNG: the page sends ids, a version, a page name, a kind and a title; the URL is built here and the dialog names the path
   ipcMain.handle('export-design', (event, args) => {
     if (!fromApp(event)) throw new Error('not allowed');
-    const { convId, attId, kind, name } = args || {};
-    return exportDesign({ convId, attId, kind, name }, {
+    const { convId, design, version, page, kind, name } = args || {};
+    return exportDesign({ convId, design, version, page, kind, name }, {
       harnessBase: harnessBase(), token: () => gate.token(),
       dialog: { showSaveDialog: opts => dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), opts) },
       makeWindow: makeExportWindow,

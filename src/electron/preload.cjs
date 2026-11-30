@@ -50,8 +50,8 @@ contextBridge.exposeInMainWorld('openzenbot', Object.freeze({
     refresh: () => ipcRenderer.invoke('briefing-keeper:refresh'),
   }),
   saveMedia: (url, name) => ipcRenderer.invoke('save-media', { url, name }),
-  // a design as PDF or PNG: two ids, never a URL; the main process builds the URL and the dialog picks the path
-  exportDesign: (convId, attId, kind, name) => ipcRenderer.invoke('export-design', { convId, attId, kind, name }),
+  // a page of a design as PDF or PNG: ids, a version and a page name, never a URL; the main process builds the URL and the dialog picks the path
+  exportDesign: (convId, design, version, page, kind, name) => ipcRenderer.invoke('export-design', { convId, design, version, page, kind, name }),
   // the main process tells the page to open Music > This week (the user clicked the new-digest notice); returns an unsubscribe
   onOpenMusic: cb => {
     const handler = () => cb();
