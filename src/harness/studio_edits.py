@@ -10,15 +10,14 @@ first check and its last write (`zip_bytes`, which writes nothing, runs in a thr
 from __future__ import annotations
 
 import io
-import os
 import re
-import stat
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from . import design_html, design_images, design_parts, design_studio, design_tweaks
+from .design_sites import read_plain
 from .design_parts import Change, PartRefused
 from .studio_helpers import _decode_uri, _read_source, _replace, _too_large, design_dir, newest_revision
 
@@ -256,7 +255,7 @@ def _read_copy(folder: Path, name: str, version: int) -> bytes | None:
             return None
     except OSError:
         return None
-    return _read_plain(vdir / f"{version}.{name}")
+    return read_plain(vdir / f"{version}.{name}")
 
 
 def _unembed(folder: Path, page: str) -> str:
@@ -322,32 +321,6 @@ def restore(vault_root: Path, conv: Any, version: int, newest: int) -> Made | No
     return Made(copy, n, texts=[], images=[], tweaks=[])
 
 
-def _read_plain(p: Path, limit: int | None = None) -> bytes | None:
-    """The bytes of `p` when it is a regular file under one name only, opened without following a link (and,
-    with `limit`, no larger than it). None otherwise."""
-    try:
-        if not hasattr(os, "O_NOFOLLOW") and p.is_symlink():  # Windows: no O_NOFOLLOW, so look first
-            return None
-        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-                     | getattr(os, "O_BINARY", 0))
-    except OSError:
-        return None
-    try:  # every check is on the file that was opened, before it is wrapped: on Linux a folder opens, and
-        st = os.fstat(fd)  # os.fdopen of it raises IsADirectoryError
-        plain = stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (limit is None or st.st_size <= limit)
-    except OSError:
-        plain = False
-    if not plain:
-        os.close(fd)
-        return None
-    with os.fdopen(fd, "rb") as f:
-        try:
-            data = f.read() if limit is None else f.read(limit + 1)
-        except OSError:
-            return None
-    return data if limit is None or len(data) <= limit else None
-
-
 def zip_bytes(vault_root: Path, conv: Any) -> bytes:
     """A ZIP of the newest design's working file and each regular, single-link file directly in its `images/`
     folder whose name a design picture may have (no picture over the picture limit). No link is followed, no
@@ -357,7 +330,7 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
     if found is None:
         raise EditRefused(409, SHOW_AGAIN)
     folder, live, _copy, _version = found
-    page = _read_plain(live)
+    page = read_plain(live)
     if page is None:
         raise EditRefused(409, SHOW_AGAIN)
     if len(page) > EXPORT_MAX_BYTES:
@@ -372,7 +345,7 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
     for name in names:
         if not design_images.NAME.fullmatch(name):
             continue
-        data = _read_plain(d / name, design_images.PICTURE_MAX_BYTES)
+        data = read_plain(d / name, design_images.PICTURE_MAX_BYTES)
         if data is not None:
             total += len(data)
             if total > EXPORT_MAX_BYTES:

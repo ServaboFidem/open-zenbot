@@ -90,23 +90,40 @@ def snapshot(vault_root: Path, target: Path) -> Path | None:
     if len(parts) != 2 or parts[0].startswith(".") or real.suffix.lower() not in _SUFFIXES or not real.is_file():
         return None
     # a symlinked .versions would send the copy elsewhere; refuse before any read, mkdir or write
-    vdir = _versions(real, parts[0])
-    name = real.name
-    have = _copies(vdir, name)
+    vdir = versions_dir(real.parent)
     data = design_images.embed(real.read_bytes(), real.parent, BRIDGE_MAX_BYTES)[0]  # the copy is fixed: its pictures go inside it
+    return copy_bytes(vdir, real.name, data)
+
+
+def copy_bytes(vdir: Path, name: str, data: bytes) -> Path:
+    """The newest fixed `<k>.<name>` in `vdir` holding `data`, else a new `<k+1>.<name>` created exclusively
+    (never truncating or following what is already at the name). A number in use stays reserved, whatever sits
+    there. Raises SnapshotRefused when the new name is already taken."""
+    have = _named_copies(vdir, name)
     n = 0
     if have:
-        n, newest = max(have)  # a number in use stays reserved, whatever sits there
+        n, newest = max(have)
         if _fixed(newest) and newest.read_bytes() == data:
             return newest
     vdir.mkdir(exist_ok=True)
     copy = vdir / f"{n + 1}.{name}"
     try:
-        with open(copy, "xb") as out:  # exclusive: never truncates or follows what is already at the name
+        with open(copy, "xb") as out:
             out.write(data)
     except FileExistsError:
-        raise SnapshotRefused(f"designs/{parts[0]}/.versions/{copy.name} is already there; attach again") from None
+        raise SnapshotRefused(f"designs/{vdir.parent.name}/.versions/{copy.name} is already there; attach again") from None
     return copy
+
+
+def _named_copies(vdir: Path, name: str) -> list[tuple[int, Path]]:
+    have: list[tuple[int, Path]] = []
+    if vdir.is_dir():
+        suffix = f".{name}"
+        for p in vdir.iterdir():
+            head = p.name[: -len(suffix)] if p.name.endswith(suffix) else ""
+            if head.isascii() and head.isdigit():
+                have.append((int(head), p))
+    return have
 
 
 def _copies(vdir: Path, name: str) -> list[tuple[int, Path]]:
@@ -119,12 +136,16 @@ def _copies(vdir: Path, name: str) -> list[tuple[int, Path]]:
     return have
 
 
-def _versions(real: Path, slug: str) -> Path:
+def versions_dir(folder: Path) -> Path:
     """The design's `.versions` folder, refused when it is a link or not a folder (as `snapshot` refuses it)."""
-    vdir = real.parent / ".versions"
+    vdir = folder / ".versions"
     if vdir.is_symlink() or (vdir.exists() and vdir.resolve() != vdir):
-        raise SnapshotRefused(f"designs/{slug}/.versions is a link or not a folder; remove it and attach again")
+        raise SnapshotRefused(f"designs/{folder.name}/.versions is a link or not a folder; remove it and attach again")
     return vdir
+
+
+def _versions(real: Path, slug: str) -> Path:
+    return versions_dir(real.parent)
 
 
 def next_number(vault_root: Path, live: Path) -> int:
