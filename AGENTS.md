@@ -570,9 +570,12 @@ only in tests, against a fake CLI (see Unverified).
   when opened, then every 3 s while a code is live and every 30 s otherwise (`pollMs`; the next read is armed after
   each read, failed or not, and only the newest read is applied, `createLatest`); leaving the section voids a code it
   made. It stores no code or credential in `localStorage` or `sessionStorage`.
-- **Ledger.** Kind `phones`: `code_made`, `pair_refused` (`reason` `wrong`, or `voided` once five wrong tries voided
-  the code; one entry per refused pair), `paired` (id), `revoked` (id; one per phone for revoke-all) and `expired`
-  (id). Kind `tailscale`: `serve` (`on` true or false, `ok`, `error`: empty, `refused` with the `state`, or the CLI's
+- **Ledger.** Kind `phones`: `code_made`, `pair_refused` (written only when `POST /phones/pair` gets past the serve
+  check and `Pairing.take` refuses the code; a malformed body (422), a refusal while serve is not on, and a refusal
+  after the code matched (a bad name, the eleventh phone, a read-only store, a failed write) write none; it carries
+  only `reason`: `voided` for every refusal from the fifth wrong try against a live code until the next code is made,
+  else `wrong`, for a wrong code and equally for no live code, an expired code or a spent code; wrong tries are
+  counted only against a live code), `paired` (id), `revoked` (id; one per phone for revoke-all) and `expired` (id). Kind `tailscale`: `serve` (`on` true or false, `ok`, `error`: empty, `refused` with the `state`, or the CLI's
   error kind). Never a name, a code, a credential, a hash, an address or the program's output. A read writes no entry.
 - **Logs and error reports.** `src/tailscale/` and `phones.py` log an exception's class name only. The access log
   keeps no query and never a body; the harness's Sentry sends no request bodies (`max_request_body_size="never"`) and

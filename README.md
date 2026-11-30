@@ -266,8 +266,8 @@ when you press Refresh.
 Good to know:
 
 - **Not tried against AgentMail itself yet.** The tests use a stand-in; the first key you save is the first real check.
-- **Bots and the mail.** No bot has a mail tool. But like the calendar, the harness's local API has no login, so a bot
-  allowed to run shell commands or drive the browser could read the mail through it. See `AGENTS.md`, `### AgentMail`.
+- **Bots and the mail.** No bot has a mail tool, and the harness's local API needs the run's token or a paired phone's
+  credential, which a bot's shell commands and browser are not given. See `AGENTS.md`, `### AgentMail`.
 
 ## Text reminders
 
