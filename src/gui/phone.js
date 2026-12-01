@@ -12,6 +12,26 @@ export const canSwitch = state => state === 'off' || state === 'on' || state ===
 // (the harness switches off only its own handler).
 export const switchedOn = state => state === 'on' || state === 'funnel';
 
+// ZenBot is served on its own HTTPS port (Settings > Phone, default 8443) so it can sit beside other `tailscale serve`
+// handlers. The harness's sentences, word for word (src/tailscale/service.py, routes.py).
+export const PORT_BUSY = 'Turn off Reach ZenBot from your phone first.';
+export const BAD_PORT = 'Pick a port from 1 to 65535.';
+
+// The sentence a typed port is refused with, or null: digits only, no leading zero, 1 to 65535.
+export function portProblem(text) {
+  const t = String(text ?? '').trim();
+  if (!/^[1-9][0-9]{0,4}$/.test(t) || Number(t) > 65535) return BAD_PORT;
+  return null;
+}
+
+// The port changes only while ZenBot's handler is not on (the harness refuses it in on and in funnel on its own handler).
+export const canChangePort = state => state !== 'on' && state !== 'funnel';
+
+// The host a phone pairs with: the tailnet name, with the port unless it is 443.
+/** The port draft to keep once a save of `submitted` worked: a newer draft typed meanwhile stays. */
+export const keptPortDraft = (current, submitted) => (current === submitted ? null : current);
+export const pairHost = (name, port) => (port && port !== 443 ? `${name}:${port}` : name);
+
 export const pairLink = (host, code) => `openzenbot-pair:v1?host=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}`;
 
 export const curlLine = (address, code) =>

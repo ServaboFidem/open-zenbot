@@ -23,11 +23,15 @@ def test_argv_is_exact():
     c, calls = make()
     c.status()
     c.serve_status()
-    c.serve_on(8765)
-    c.serve_off()
+    c.serve_on(8765, 8443)
+    c.serve_off(8443)
+    c.serve_on(8765, 443)
+    c.serve_off(443)
     assert calls == [
         ["/bin/ts", "status", "--json"],
         ["/bin/ts", "serve", "status", "--json"],
+        ["/bin/ts", "serve", "--bg", "--https=8443", "http://127.0.0.1:8765"],
+        ["/bin/ts", "serve", "--https=8443", "off"],
         ["/bin/ts", "serve", "--bg", "--https=443", "http://127.0.0.1:8765"],
         ["/bin/ts", "serve", "--https=443", "off"],
     ]
@@ -37,7 +41,7 @@ def test_argv_is_exact():
 def test_not_allowed_from_stderr(err):
     c, _ = make((1, "", err))
     with pytest.raises(TailscaleError) as e:
-        c.serve_on(8765)
+        c.serve_on(8765, 8443)
     assert e.value.kind == "not_allowed"
 
 
@@ -163,5 +167,5 @@ def test_default_run_decodes_utf8_whatever_the_locale():
 def test_unexpected_exception_is_failed_without_message():
     c, _ = make(ValueError("leaky-output"))
     with pytest.raises(TailscaleError) as e:
-        c.serve_on(8765)
+        c.serve_on(8765, 8443)
     assert e.value.kind == "failed" and "leaky-output" not in str(e.value)

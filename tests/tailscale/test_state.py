@@ -10,9 +10,9 @@ def fx(name):
     return json.loads((FX / name).read_text(encoding="utf-8"))
 
 
-def check(st, want, address=""):
+def check(st, want, address="", port=443):
     assert st.state == want
-    assert st.sentence == state.SENTENCES[want]
+    assert st.sentence == state.SENTENCES[want].format(port=port)
     assert st.address == address
 
 
@@ -208,3 +208,55 @@ def test_funnel_still_wins_over_a_foreground_taken():
     serve["Foreground"] = {"session-1": {"TCP": {"443": {"HTTPS": True}},
                                          "AllowFunnel": {"pc.tail1234.ts.net:443": True}}}
     check(state.read(fx("status_running.json"), serve, 8765), "funnel")
+
+
+# ZenBot on its own port (8443 by default): beside another server's handler on 443
+
+
+def test_shared_443_is_someone_else_and_8443_is_zenbot():
+    st = state.read(fx("status_running.json"), fx("serve_shared.json"), 8765, https_port=8443)
+    check(st, "on", "https://pc.tail1234.ts.net:8443/", port=8443)
+
+
+def test_on_8443_alone():
+    st = state.read(fx("status_running.json"), fx("serve_ours_8443.json"), 8765, https_port=8443)
+    check(st, "on", "https://pc.tail1234.ts.net:8443/", port=8443)
+    assert state.ours(fx("serve_ours_8443.json"), "pc.tail1234.ts.net", 8765, https_port=8443)
+    assert not state.ours(fx("serve_ours_8443.json"), "pc.tail1234.ts.net", 8765)
+
+
+def test_443_taken_by_another_server_names_the_port():
+    st = state.read(fx("status_running.json"), fx("serve_shared.json"), 8765, https_port=443)
+    check(st, "taken", port=443)
+    assert st.sentence == ("Tailscale already serves something on port 443 of this computer. "
+                           "Pick another port for ZenBot, or remove it.")
+
+
+def test_8443_taken_by_another_server():
+    st = state.read(fx("status_running.json"), fx("serve_other_8443.json"), 8765, https_port=8443)
+    check(st, "taken", port=8443)
+    assert "port 8443" in st.sentence
+
+
+def test_someone_on_443_is_no_concern_on_8443():
+    check(state.read(fx("status_running.json"), fx("serve_other.json"), 8765, https_port=8443), "off")
+
+
+def test_a_foreground_handler_on_our_port_is_taken():
+    serve = fx("serve_empty.json")
+    serve["Foreground"] = {"s": {"TCP": {"8443": {"HTTPS": True}}}}
+    check(state.read(fx("status_running.json"), serve, 8765, https_port=8443), "taken", port=8443)
+
+
+def test_zenbot_on_443_is_off_when_the_port_is_8443():
+    check(state.read(fx("status_running.json"), fx("serve_ours.json"), 8765, https_port=8443), "off")
+
+
+def test_zen_ports_finds_zenbots_exact_handler_on_any_port():
+    assert state.zen_ports(fx("serve_ours.json"), 8765) == frozenset({443})
+    assert state.zen_ports(fx("serve_shared.json"), 8765) == frozenset({8443})
+    assert state.zen_ports(fx("serve_other.json"), 8765) == frozenset()
+    assert state.zen_ports(fx("serve_ours.json"), 9000) == frozenset()  # another harness's handler is not ours
+    assert state.zen_ports({"Web": {"pc.tail1234.ts.net:abc": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}}}},
+                           8765) == frozenset()
+    assert state.zen_ports({"Web": []}, 8765) == frozenset() and state.zen_ports(None, 8765) == frozenset()

@@ -4,6 +4,7 @@ export function createPhoneApi(call) {
   return {
     status: () => call('GET', '/tailscale/status'),
     serve: on => call('PUT', '/tailscale/serve', { on }),
+    setPort: port => call('PUT', '/tailscale/port', { port }),
     list: () => call('GET', '/phones'),
     makeCode: () => call('POST', '/phones/pairing', {}),
     voidCode: () => call('DELETE', '/phones/pairing'),

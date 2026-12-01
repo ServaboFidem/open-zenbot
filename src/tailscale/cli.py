@@ -117,8 +117,8 @@ class TailscaleCli:
     def serve_status(self) -> dict:
         return self._json("serve", "status", "--json")
 
-    def serve_on(self, port: int) -> None:
-        self._call("serve", "--bg", "--https=443", f"http://127.0.0.1:{port}")
+    def serve_on(self, local_port: int, https_port: int) -> None:
+        self._call("serve", "--bg", f"--https={https_port}", f"http://127.0.0.1:{local_port}")
 
-    def serve_off(self) -> None:
-        self._call("serve", "--https=443", "off")
+    def serve_off(self, https_port: int) -> None:
+        self._call("serve", f"--https={https_port}", "off")

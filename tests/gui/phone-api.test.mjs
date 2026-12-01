@@ -23,3 +23,10 @@ test('each function hits its route with the right method, path and body', async 
     ['POST', '/phones/revoke-all', {}, undefined],
   ]);
 });
+
+test('setPort puts the port', async () => {
+  const seen = [];
+  const api = createPhoneApi(async (method, path, body, params) => { seen.push([method, path, body, params]); return {}; });
+  await api.setPort(9443);
+  assert.deepEqual(seen, [['PUT', '/tailscale/port', { port: 9443 }, undefined]]);
+});

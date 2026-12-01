@@ -63,6 +63,8 @@ from src.harness.phones import Pairing, PhoneStore
 from src.tailscale.cli import TailscaleCli
 from src.tailscale.routes import tailscale_router
 from src.tailscale.service import TailscaleService
+from src.tailscale.settings import FILE as SERVE_PORT_FILE
+from src.tailscale.settings import ServePort
 from src.tailscale.state import State as TailscaleState
 
 import src.decider.adapters.decision_model  # noqa: F401 - registers the built-in scorer kind
@@ -295,7 +297,8 @@ class Harness:
             self.pairing = Pairing()
         if self.tailscale is None:
             # the default binary lookup only: tests make it find nothing (tests/conftest.py _tailscale_inert)
-            self.tailscale = TailscaleService(TailscaleCli(), c.port, self.ledger, on_change=self._tailscale_changed)
+            self.tailscale = TailscaleService(TailscaleCli(), c.port, self.ledger, on_change=self._tailscale_changed,
+                                              https=ServePort(settings_dir(c.vault_root) / SERVE_PORT_FILE))
         if self.tailscale_address is None:
             self.tailscale_address = lambda: self.tailscale.state.address if self.tailscale.state.state == "on" else None
         self.auth.phones = self.phones

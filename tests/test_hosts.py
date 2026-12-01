@@ -5,7 +5,8 @@ import pytest
 
 from src.harness.hosts import HostCheck
 
-ALLOWED = {"127.0.0.1", "localhost", "pc.tail1234.ts.net"}
+ALLOWED = {"127.0.0.1", "localhost", "pc.tail1234.ts.net:8443"}  # ZenBot on 8443
+ALLOWED_443 = {"127.0.0.1", "localhost", "pc.tail1234.ts.net", "pc.tail1234.ts.net:443"}  # on 443
 
 
 async def ok_app(scope, receive, send):
@@ -46,17 +47,19 @@ def body(sent):
 
 
 @pytest.mark.parametrize("host,want", [
-    (b"PC.TAIL1234.TS.NET:443", 200),
-    (b"pc.tail1234.ts.net", 200),
+    (b"pc.tail1234.ts.net:8443", 200),
+    (b"PC.TAIL1234.TS.NET:8443", 200),
+    (b"pc.tail1234.ts.net", 400),  # another server's port 443
+    (b"pc.tail1234.ts.net:443", 400),
+    (b"pc.tail1234.ts.net:80", 400),
+    (b"pc.tail1234.ts.net:08443", 400),
     (b"localhost:8765", 200),
     (b"127.0.0.1:8765", 200),
     (b"evil.ts.net", 400),
+    (b"evil.ts.net:8443", 400),
     (b"pc.tail1234.ts.net.evil.com", 400),
-    (b"pc.tail1234.ts.net:443.evil.com", 400),
+    (b"pc.tail1234.ts.net:8443.evil.com", 400),
     (b"localhost:abc", 400),
-    (b"pc.tail1234.ts.net:443", 200),
-    (b"pc.tail1234.ts.net:8443", 400),
-    (b"PC.tail1234.ts.net:80", 400),
     (b"localhost:443", 200),
     (b"127.0.0.1:9", 200),
     (b"", 400),
@@ -68,6 +71,17 @@ async def test_host_check_matches_the_name_exactly(host, want):
     assert status(sent) == want
     if want == 400:
         assert body(sent) == b"Invalid host header"
+
+
+@pytest.mark.parametrize("host,want", [
+    (b"PC.TAIL1234.TS.NET:443", 200),
+    (b"pc.tail1234.ts.net", 200),
+    (b"pc.tail1234.ts.net:8443", 400),
+    (b"pc.tail1234.ts.net:443.evil.com", 400),
+])
+async def test_host_check_on_443_takes_the_bare_name_too(host, want):
+    sent = await call(HostCheck(ok_app, allowed=lambda: ALLOWED_443), raw(host))
+    assert status(sent) == want
 
 
 async def test_allowed_is_read_on_every_request():
