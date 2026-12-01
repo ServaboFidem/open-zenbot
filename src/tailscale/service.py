@@ -12,7 +12,7 @@ from collections.abc import Callable
 from src.memory.ledger import Kind, Ledger
 from src.tailscale.cli import TailscaleCli, TailscaleError
 from src.tailscale.settings import ServePort, check_port
-from src.tailscale.state import State, ours, read
+from src.tailscale.state import State, ours, read, zen_ports
 
 log = logging.getLogger(__name__)
 
@@ -31,15 +31,16 @@ class ServeRefused(Exception):
 
 
 PORT_BUSY = "Turn off Reach ZenBot from your phone first."
+PORT_UNREAD = "ZenBot could not read Tailscale just now. Try again."
 
 
 class PortBusy(Exception):
-    """The port cannot change while ZenBot's handler is on; nothing was changed."""
+    """The port cannot change now (ZenBot's handler is on, or Tailscale could not be read); nothing was changed."""
 
-    def __init__(self, state: State) -> None:
-        super().__init__(PORT_BUSY)
+    def __init__(self, state: State, sentence: str = PORT_BUSY) -> None:
+        super().__init__(sentence)
         self.state = state
-        self.sentence = PORT_BUSY
+        self.sentence = sentence
 
 
 class PortNotSaved(Exception):
@@ -92,7 +93,20 @@ class TailscaleService:
             serve = await asyncio.to_thread(self.cli.serve_status)
         except TailscaleError as e:
             return read(None, None, self.port, e.kind), None
-        return read(status, serve, self.port, https_port=self.https_port), serve
+        st = read(status, serve, self.port, https_port=self.https_port)
+        # ZenBot's own handler alone on another port (served before the port setting existed, on 443, or a port saved
+        # behind a read that could not see it): that port is ZenBot's, so it is taken as the setting and never left behind
+        ports = zen_ports(serve, self.port)
+        if st.name and st.state != "on" and len(ports) == 1:
+            (p,) = ports
+            try:
+                self.https.set(p)
+            except OSError as e:
+                log.warning("tailscale port not saved: %s", type(e).__name__)
+                return st, serve
+            self.ledger.append(Kind.tailscale, "", "", event="port", port=p, adopted=True)
+            st = read(status, serve, self.port, https_port=p)
+        return st, serve
 
     def _allows(self, on: bool, st: State, serve: dict | None) -> bool:
         if on:
@@ -126,16 +140,16 @@ class TailscaleService:
             return self._set((await self._read())[0])
 
     async def set_port(self, n: int) -> State:
-        """Change the HTTPS port, read fresh first. ValueError for a bad port; PortBusy while ZenBot's handler is on
-        (`on`, or `funnel` on its own handler), so its handler is never left on the old port; PortNotSaved when the
-        file cannot be written. The same port writes nothing."""
+        """Change the HTTPS port, read fresh first. ValueError for a bad port; PortBusy while ZenBot's handler is on any
+        port, or when Tailscale could not be read (unless it is not installed), so its handler is never left behind;
+        PortNotSaved when the file cannot be written. The same port writes nothing."""
         check_port(n)
         async with self._lock:
             st, serve = await self._read()
             st = self._set(st)
-            busy = st.state == "on" or (st.state == "funnel" and serve is not None
-                                         and ours(serve, st.name, self.port, self.https_port))
-            if busy:
+            if serve is None and st.state != "missing":
+                raise PortBusy(st, PORT_UNREAD)
+            if st.state == "on" or zen_ports(serve, self.port):
                 raise PortBusy(st)
             if n == self.https_port:
                 return st

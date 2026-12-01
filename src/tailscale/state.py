@@ -64,6 +64,19 @@ def ours(serve, name: str, port: int, https_port: int = 443) -> bool:
     return isinstance(entry, dict) and entry.get("Handlers") == {"/": {"Proxy": f"http://127.0.0.1:{port}"}}
 
 
+def zen_ports(serve, port: int) -> frozenset[int]:
+    """The HTTPS ports whose top-level handler is exactly ZenBot's (`/` proxied to 127.0.0.1:<port>), on any name."""
+    web = serve.get("Web") if isinstance(serve, dict) else None
+    if not isinstance(web, dict):
+        return frozenset()
+    found = set()
+    for key, entry in web.items():
+        tail = key.rpartition(":")[2] if isinstance(key, str) else ""
+        if PORT.fullmatch(tail) and isinstance(entry, dict) and                 entry.get("Handlers") == {"/": {"Proxy": f"http://127.0.0.1:{port}"}}:
+            found.add(int(tail))
+    return frozenset(found)
+
+
 def read(status: dict | None, serve: dict | None, port: int, error: str = "",
          platform: str = sys.platform, https_port: int = 443) -> State:
     if error == "missing":

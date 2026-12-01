@@ -505,6 +505,10 @@ only in tests, against a fake CLI (see Unverified).
   (`ServeRefused`), and a `taken` setup is never touched. After a switch the state is read again. When the state
   changes and is not `on`, the live pairing code is voided (`Harness._tailscale_changed`). Tailscale keeps the serve
   setup itself across restarts; while ZenBot is not running the address answers Tailscale's own error.
+  Every good read that finds ZenBot's exact handler alone on a port other than the saved one (served on 443 before
+  the port setting existed, say) takes that port as the setting (saved, ledger `port` with `adopted: true`), so the
+  harness never strands its own handler; two such handlers on other ports are left alone and the port cannot change
+  until one is removed. A save that fails leaves the setting as it was.
 - **The host check** (`src/harness/hosts.py` `HostCheck`, pure ASGI, added last so it is outermost, in place of
   Starlette's `TrustedHostMiddleware`). It is the wall against DNS rebinding: the allowed names are `ZEN_HOST`,
   `127.0.0.1`, `localhost` and, only while the last good read's state is `on`, this machine's tailnet name
@@ -591,8 +595,9 @@ only in tests, against a fake CLI (see Unverified).
     answers 200 with the state that failure gives (`not_allowed`, `unknown`, `missing`). `PUT /port` `{port}` (read
     by hand, `src/tailscale/settings.py` `check_port`: a whole number 1 to 65535, else 422 "Pick a port from 1 to
     65535.", the body never echoed) reads fresh, refuses with 409 "Turn off Reach ZenBot from your phone first."
-    while ZenBot's handler is on (`on`, or `funnel` on its own handler; `PortBusy`), so its handler is never left on
-    an old port, saves `tailscale.json` (500 "The port could not be saved." when it cannot be written; the old port
+    while ZenBot's exact handler is on any port (`state.zen_ports`; `PortBusy`), and with 409 "ZenBot could not read
+    Tailscale just now. Try again." when the read failed (`unknown`, `not_allowed`; `missing` is allowed: nothing can
+    be served), so its handler is never left on an old port, saves `tailscale.json` (500 "The port could not be saved." when it cannot be written; the old port
     stays) and answers the state read again on the new port (so `taken` shows at once). The same port writes nothing.
   - Every POST takes a required JSON body (`NothingIn` where it needs nothing), and so does the PUT.
 - **The Settings section** (Settings > Phone, `PhoneSettings.jsx`, decisions in `phone.js`, through `phone-api.js`
@@ -624,7 +629,7 @@ only in tests, against a fake CLI (see Unverified).
   for a bad name, a full list or a read-only store, which are refused before the code is tried), `paired` (id),
   `revoked` (id; one per phone for revoke-all, also when the write failed), `expired` (id) and `read_only` (at start,
   when `phones.json` could not be read; nothing else). Kind `tailscale`: `serve` (`on` true or false, `ok`, `error`: empty, `refused` with the `state`, or the CLI's
-  error kind) and `port` (the new port number). Never a name, a code, a credential, a hash, an address or the program's output. A read writes no entry.
+  error kind) and `port` (the new port number; `adopted: true` when a read took the port of ZenBot's own handler). Never a name, a code, a credential, a hash, an address or the program's output. A read writes no entry.
 - **Logs and error reports.** `src/tailscale/` and `phones.py` log an exception's class name only. The access log
   keeps no query and never a body; the harness's Sentry sends no request bodies (`max_request_body_size="never"`) and
   no local variables, and masks every secret registered with the exclusion filter, the codes and credentials included.

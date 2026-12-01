@@ -250,3 +250,13 @@ def test_a_foreground_handler_on_our_port_is_taken():
 
 def test_zenbot_on_443_is_off_when_the_port_is_8443():
     check(state.read(fx("status_running.json"), fx("serve_ours.json"), 8765, https_port=8443), "off")
+
+
+def test_zen_ports_finds_zenbots_exact_handler_on_any_port():
+    assert state.zen_ports(fx("serve_ours.json"), 8765) == frozenset({443})
+    assert state.zen_ports(fx("serve_shared.json"), 8765) == frozenset({8443})
+    assert state.zen_ports(fx("serve_other.json"), 8765) == frozenset()
+    assert state.zen_ports(fx("serve_ours.json"), 9000) == frozenset()  # another harness's handler is not ours
+    assert state.zen_ports({"Web": {"pc.tail1234.ts.net:abc": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}}}},
+                           8765) == frozenset()
+    assert state.zen_ports({"Web": []}, 8765) == frozenset() and state.zen_ports(None, 8765) == frozenset()

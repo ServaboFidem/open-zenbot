@@ -376,3 +376,70 @@ async def test_set_port_save_failure(vault, tmp_path):
     with pytest.raises(PortNotSaved):
         await svc.set_port(9443)
     assert svc.https_port == 8443 and port_entries(svc) == []
+
+
+# Never leave ZenBot's handler behind: adopt a lone handler on another port; refuse a port change Tailscale cannot vouch for
+
+
+async def test_set_port_refused_after_a_failed_read(vault):
+    from src.tailscale.cli import TailscaleError
+    cli = FakeCli(serve="serve_ours_8443.json")
+    svc = port_svc(vault, cli)
+    assert (await svc.refresh()).state == "on"
+    cli.fail = TailscaleError("timeout")
+    with pytest.raises(PortBusy) as e:
+        await svc.set_port(9443)
+    assert e.value.sentence == "ZenBot could not read Tailscale just now. Try again."
+    assert svc.https_port == 8443 and port_entries(svc) == []
+
+
+async def test_set_port_refused_while_stopped_with_our_handler(vault):
+    svc = port_svc(vault, FakeCli(status="status_stopped.json", serve="serve_ours_8443.json"))
+    with pytest.raises(PortBusy):
+        await svc.set_port(9443)
+    assert svc.https_port == 8443
+
+
+async def test_set_port_allowed_when_tailscale_is_not_installed(vault):
+    from src.tailscale.cli import TailscaleError
+    cli = FakeCli()
+    svc = port_svc(vault, cli)
+    cli.fail = TailscaleError("missing")
+    await svc.set_port(9443)
+    assert svc.https_port == 9443
+
+
+async def test_a_lone_handler_on_another_port_is_adopted(vault, tmp_path):
+    path = tmp_path / "tailscale.json"  # no file: the upgrade from a ZenBot that served on 443
+    svc = port_svc(vault, FakeCli(serve="serve_ours.json"), path=path)
+    st = await svc.refresh()
+    assert (st.state, st.address) == ("on", f"https://{NAME}/")
+    assert svc.https_port == 443 and ServePort(path).get() == 443
+    assert port_entries(svc) == [{"event": "port", "port": 443, "adopted": True}]
+    assert svc.allowed_names() == frozenset({NAME, f"{NAME}:443"})
+
+
+async def test_a_port_moved_behind_a_failed_read_is_taken_back(vault):
+    cli = FakeCli(serve="serve_ours_8443.json")
+    svc = port_svc(vault, cli, port=9443)  # the saved port moved, ZenBot's handler still on 8443
+    st = await svc.refresh()
+    assert st.state == "on" and svc.https_port == 8443
+
+
+async def test_two_handlers_on_other_ports_are_not_adopted(vault):
+    serve = {"Web": {f"{NAME}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}},
+                     f"{NAME}:9443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}}}}
+    cli = FakeCli()
+    cli.serve_status = lambda: serve
+    svc = port_svc(vault, cli)
+    assert (await svc.refresh()).state == "off" and svc.https_port == 8443
+    with pytest.raises(PortBusy):
+        await svc.set_port(10000)
+
+
+async def test_adoption_that_cannot_be_saved_changes_nothing(vault, tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file", encoding="utf-8")
+    svc = port_svc(vault, FakeCli(serve="serve_ours.json"), path=blocker / "tailscale.json")
+    st = await svc.refresh()
+    assert st.state == "off" and svc.https_port == 8443 and port_entries(svc) == []
