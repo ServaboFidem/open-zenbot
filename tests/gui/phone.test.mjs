@@ -140,3 +140,23 @@ test('the section goes through the code actions', () => {
   assert.ok(src.includes('createCodeActions('));
   assert.ok(!/live\.current = false; setCode\(null\);\s*\n\s*await act\('void'/.test(src));
 });
+
+// ZenBot on its own HTTPS port (8443 by default) beside other `tailscale serve` handlers
+import { pairHost, portProblem, canChangePort, PORT_BUSY, BAD_PORT } from '../../src/gui/phone.js';
+
+test('the pairing host carries the port unless it is 443', () => {
+  assert.equal(pairHost('pc.t.ts.net', 8443), 'pc.t.ts.net:8443');
+  assert.equal(pairHost('pc.t.ts.net', 443), 'pc.t.ts.net');
+  assert.equal(pairHost('pc.t.ts.net', undefined), 'pc.t.ts.net');
+  assert.equal(pairLink(pairHost('pc.t.ts.net', 8443), 'a'), 'openzenbot-pair:v1?host=pc.t.ts.net%3A8443&code=a');
+});
+test('a port is a whole number from 1 to 65535, digits only', () => {
+  for (const ok of ['8443', ' 1 ', '65535', '443']) assert.equal(portProblem(ok), null, ok);
+  for (const bad of ['', '0', '65536', '84a3', '1.5', '-1', '08443', '1e3', ' ', undefined]) assert.equal(portProblem(bad), BAD_PORT, String(bad));
+  assert.equal(BAD_PORT, 'Pick a port from 1 to 65535.');
+});
+test('the port can change only while ZenBot is not served', () => {
+  for (const s of ['on', 'funnel']) assert.equal(canChangePort(s), false, s);
+  for (const s of ['off', 'taken', 'stopped', 'no_https', 'missing', 'unknown', 'not_allowed']) assert.equal(canChangePort(s), true, s);
+  assert.equal(PORT_BUSY, 'Turn off Reach ZenBot from your phone first.');
+});

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Switch } from '@fluentui/react-components';
+import { Button, Field, Input, Switch } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
-import { DESKTOP_LINE, SECTION_NOTE, canSwitch, createCodeActions, countdown, curlLine, expiresLine, pairLink, pollMs, qrModules, switchedOn } from './phone.js';
+import { DESKTOP_LINE, PORT_BUSY, SECTION_NOTE, canChangePort, canSwitch, createCodeActions, countdown, curlLine, expiresLine, pairHost, pairLink, pollMs, portProblem, qrModules, switchedOn } from './phone.js';
 import { createLatest } from './skilltuner.js';
 import './mail.css';
 
@@ -28,6 +28,7 @@ export function PhoneSettings({ api, online, notify }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [portText, setPortText] = useState(null);  // the port as typed; null until edited, then kept across polls
   const live = useRef(false);               // a code is out, to be voided on unmount
   const alive = useRef(true);
   const latest = useRef(createLatest());
@@ -72,6 +73,12 @@ export function PhoneSettings({ api, online, notify }) {
     finally { setBusy(''); await load(); }
   }
   const toggle = on => act('serve', () => phones.serve(on));
+  const portValue = portText ?? String(status?.port ?? '');
+  async function savePort(e) {
+    e.preventDefault();
+    const r = await act('port', () => phones.setPort(Number(portValue.trim())), 'Port saved');
+    if (r) setPortText(null);
+  }
   // Make and Cancel (phone.js createCodeActions): Make stays busy until its code is shown, a code that arrives after
   // the section has gone is voided, and Cancel takes the code off screen only once the harness voided it.
   const fresh = useRef({});
@@ -115,6 +122,21 @@ export function PhoneSettings({ api, online, notify }) {
         : <p className="field-hint"><code>{fix}</code> <Button size="small" appearance="outline" onClick={() => copy(fix)}>{copied ? 'Copied' : 'Copy'}</Button></p>)}
       <Switch label="Reach ZenBot from your phone" checked={switchedOn(status.state)} disabled={!canSwitch(status.state) || busy !== ''}
         onChange={(e, d) => toggle(d.checked)}/>
+      <form className="mail-key" onSubmit={savePort}>
+        <Field label="Port" hint={canChangePort(status.state)
+          ? 'The HTTPS port ZenBot uses on your tailnet name. Pick one no other Tailscale serve uses.'
+          : PORT_BUSY}
+          validationMessage={portText !== null && portProblem(portValue) ? portProblem(portValue) : undefined}>
+          <Input inputMode="numeric" value={portValue} disabled={!canChangePort(status.state) || busy !== ''}
+            onChange={(e, d) => setPortText(d.value)}/>
+        </Field>
+        <div className="mail-actions">
+          <Button appearance="primary" type="submit"
+            disabled={!canChangePort(status.state) || busy !== '' || portProblem(portValue) !== null || portValue.trim() === String(status.port)}>
+            {busy === 'port' ? 'Saving…' : 'Save port'}
+          </Button>
+        </div>
+      </form>
     </>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {on && status.address && <p className="field-hint">Address: <strong>{status.address}</strong></p>}
@@ -127,7 +149,7 @@ export function PhoneSettings({ api, online, notify }) {
       </div>}
       {code && <>
         {left ? <>
-          <Qr text={pairLink(status.name || '', code.code)}/>
+          <Qr text={pairLink(pairHost(status.name || '', status.port), code.code)}/>
           <p>Code: <code>{code.code}</code></p>
           <p className="field-hint">Or from a terminal:</p>
           {/* no Copy here: the line carries the code, which must not reach the clipboard unless copied by hand */}
