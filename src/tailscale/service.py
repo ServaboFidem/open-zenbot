@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 from src.memory.ledger import Kind, Ledger
 from src.tailscale.cli import TailscaleCli, TailscaleError
+from src.tailscale.settings import ServePort, check_port
 from src.tailscale.state import State, ours, read
 
 log = logging.getLogger(__name__)
@@ -29,27 +30,55 @@ class ServeRefused(Exception):
         self.state = state
 
 
+PORT_BUSY = "Turn off Reach ZenBot from your phone first."
+
+
+class PortBusy(Exception):
+    """The port cannot change while ZenBot's handler is on; nothing was changed."""
+
+    def __init__(self, state: State) -> None:
+        super().__init__(PORT_BUSY)
+        self.state = state
+        self.sentence = PORT_BUSY
+
+
+class PortNotSaved(Exception):
+    """The port could not be written; the old one stays."""
+
+
 class TailscaleService:
     def __init__(self, cli: TailscaleCli, port: int, ledger: Ledger,
-                 on_change: Callable[[State], None] = lambda s: None, interval_s: float = 60) -> None:
+                 on_change: Callable[[State], None] = lambda s: None, interval_s: float = 60,
+                 https: ServePort | None = None) -> None:
         self.cli = cli
         self.port = port
+        # the HTTPS port ZenBot is served on; without a saved setting, 443 in memory (the harness always passes its file)
+        self.https = https if https is not None else ServePort(None, 443)
         self.ledger = ledger
         self.on_change = on_change
         self.interval_s = interval_s
         self.state: State = read(None, None, port, "missing")
-        # the tailnet name the host check admits: only while the last good read said `on`; any good read in another
-        # state (off, taken, no_https, stopped, funnel) takes it out, and a failed read keeps the last decision
+        # the tailnet host the host check admits, as the Host header carries it (`<name>:<port>`, and the bare name too
+        # on 443): only while the last good read said `on`; any good read in another state (off, taken, no_https,
+        # stopped, funnel) takes it out, and a failed read keeps the last decision
         self._names: frozenset[str] = frozenset()
         self._lock = asyncio.Lock()
+
+    @property
+    def https_port(self) -> int:
+        return self.https.get()
 
     def allowed_names(self) -> frozenset[str]:
         return self._names
 
+    def _hosts(self, name: str) -> frozenset[str]:
+        p = self.https_port
+        return frozenset({f"{name}:{p}", name}) if p == 443 else frozenset({f"{name}:{p}"})
+
     def _set(self, st: State) -> State:
         before, self.state = self.state, st
         if st.state == "on":
-            self._names = frozenset({st.name})
+            self._names = self._hosts(st.name)
         elif st.state not in FAILED_READS:
             self._names = frozenset()
         if st != before:
@@ -63,13 +92,13 @@ class TailscaleService:
             serve = await asyncio.to_thread(self.cli.serve_status)
         except TailscaleError as e:
             return read(None, None, self.port, e.kind), None
-        return read(status, serve, self.port), serve
+        return read(status, serve, self.port, https_port=self.https_port), serve
 
     def _allows(self, on: bool, st: State, serve: dict | None) -> bool:
         if on:
             return st.state in TURNS_ON
         if st.state == "funnel":  # Funnel may sit on someone else's setup: only ZenBot's own handler is switched off
-            return serve is not None and ours(serve, st.name, self.port)
+            return serve is not None and ours(serve, st.name, self.port, self.https_port)
         return st.state in TURNS_OFF
 
     async def refresh(self) -> State:
@@ -86,11 +115,35 @@ class TailscaleService:
                 self.ledger.append(Kind.tailscale, "", "", event="serve", on=on, ok=False, error="refused", state=st.state)
                 raise ServeRefused(st)
             try:
-                await asyncio.to_thread(self.cli.serve_on, self.port) if on else await asyncio.to_thread(self.cli.serve_off)
+                if on:
+                    await asyncio.to_thread(self.cli.serve_on, self.port, self.https_port)
+                else:
+                    await asyncio.to_thread(self.cli.serve_off, self.https_port)
             except TailscaleError as e:
                 self.ledger.append(Kind.tailscale, "", "", event="serve", on=on, ok=False, error=e.kind)
                 return self._set(read(None, None, self.port, e.kind))
             self.ledger.append(Kind.tailscale, "", "", event="serve", on=on, ok=True, error="")
+            return self._set((await self._read())[0])
+
+    async def set_port(self, n: int) -> State:
+        """Change the HTTPS port, read fresh first. ValueError for a bad port; PortBusy while ZenBot's handler is on
+        (`on`, or `funnel` on its own handler), so its handler is never left on the old port; PortNotSaved when the
+        file cannot be written. The same port writes nothing."""
+        check_port(n)
+        async with self._lock:
+            st, serve = await self._read()
+            st = self._set(st)
+            busy = st.state == "on" or (st.state == "funnel" and serve is not None
+                                         and ours(serve, st.name, self.port, self.https_port))
+            if busy:
+                raise PortBusy(st)
+            if n == self.https_port:
+                return st
+            try:
+                self.https.set(n)
+            except OSError:
+                raise PortNotSaved() from None
+            self.ledger.append(Kind.tailscale, "", "", event="port", port=n)
             return self._set((await self._read())[0])
 
     async def run(self, stop: asyncio.Event) -> None:
