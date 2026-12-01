@@ -31,14 +31,14 @@ class FakeCli:
         self.calls.append("serve_status")
         return fx(self.serve_fx)
 
-    def serve_on(self, port):
-        self.calls.append(("serve_on", port))
+    def serve_on(self, local_port, https_port):
+        self.calls.append(("serve_on", local_port, https_port))
         if self.serve_error:
             raise TailscaleError(self.serve_error)
-        self.serve_fx = "serve_ours.json"
+        self.serve_fx = "serve_ours.json" if https_port == 443 else f"serve_ours_{https_port}.json"
 
-    def serve_off(self):
-        self.calls.append("serve_off")
+    def serve_off(self, https_port):
+        self.calls.append(("serve_off", https_port))
         if self.serve_error:
             raise TailscaleError(self.serve_error)
         self.serve_fx = "serve_empty.json"
