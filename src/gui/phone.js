@@ -28,6 +28,8 @@ export function portProblem(text) {
 export const canChangePort = state => state !== 'on' && state !== 'funnel';
 
 // The host a phone pairs with: the tailnet name, with the port unless it is 443.
+/** The port draft to keep once a save of `submitted` worked: a newer draft typed meanwhile stays. */
+export const keptPortDraft = (current, submitted) => (current === submitted ? null : current);
 export const pairHost = (name, port) => (port && port !== 443 ? `${name}:${port}` : name);
 
 export const pairLink = (host, code) => `openzenbot-pair:v1?host=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}`;

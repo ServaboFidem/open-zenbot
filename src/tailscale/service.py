@@ -97,7 +97,7 @@ class TailscaleService:
         # ZenBot's own handler alone on another port (served before the port setting existed, on 443, or a port saved
         # behind a read that could not see it): that port is ZenBot's, so it is taken as the setting and never left behind
         ports = zen_ports(serve, self.port)
-        if st.name and st.state != "on" and len(ports) == 1:
+        if st.name and st.state != "on" and len(ports) == 1 and ports != {self.https_port}:
             (p,) = ports
             try:
                 self.https.set(p)
@@ -109,8 +109,8 @@ class TailscaleService:
         return st, serve
 
     def _allows(self, on: bool, st: State, serve: dict | None) -> bool:
-        if on:
-            return st.state in TURNS_ON
+        if on:  # never a second handler beside ZenBot's own on another port (one whose adoption could not be saved)
+            return st.state in TURNS_ON and not zen_ports(serve, self.port) - {self.https_port}
         if st.state == "funnel":  # Funnel may sit on someone else's setup: only ZenBot's own handler is switched off
             return serve is not None and ours(serve, st.name, self.port, self.https_port)
         return st.state in TURNS_OFF
@@ -147,7 +147,7 @@ class TailscaleService:
         async with self._lock:
             st, serve = await self._read()
             st = self._set(st)
-            if serve is None and st.state != "missing":
+            if (serve is None and st.state != "missing") or st.state == "unknown":
                 raise PortBusy(st, PORT_UNREAD)
             if st.state == "on" or zen_ports(serve, self.port):
                 raise PortBusy(st)

@@ -160,3 +160,10 @@ test('the port can change only while ZenBot is not served', () => {
   for (const s of ['off', 'taken', 'stopped', 'no_https', 'missing', 'unknown', 'not_allowed']) assert.equal(canChangePort(s), true, s);
   assert.equal(PORT_BUSY, 'Turn off Reach ZenBot from your phone first.');
 });
+
+test('keptPortDraft clears only the draft that was saved', async () => {
+  const { keptPortDraft } = await import('../../src/gui/phone.js');
+  assert.equal(keptPortDraft('9443', '9443'), null);
+  assert.equal(keptPortDraft('9444', '9443'), '9444');
+  assert.equal(keptPortDraft(null, '9443'), null);
+});

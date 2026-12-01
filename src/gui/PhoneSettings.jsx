@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Field, Input, Switch } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
-import { DESKTOP_LINE, PORT_BUSY, SECTION_NOTE, canChangePort, canSwitch, createCodeActions, countdown, curlLine, expiresLine, pairHost, pairLink, pollMs, portProblem, qrModules, switchedOn } from './phone.js';
+import { DESKTOP_LINE, PORT_BUSY, SECTION_NOTE, canChangePort, canSwitch, createCodeActions, countdown, curlLine, expiresLine, keptPortDraft, pairHost, pairLink, pollMs, portProblem, qrModules, switchedOn } from './phone.js';
 import { createLatest } from './skilltuner.js';
 import './mail.css';
 
@@ -76,8 +76,9 @@ export function PhoneSettings({ api, online, notify }) {
   const portValue = portText ?? String(status?.port ?? '');
   async function savePort(e) {
     e.preventDefault();
-    const r = await act('port', () => phones.setPort(Number(portValue.trim())), 'Port saved');
-    if (r) setPortText(null);
+    const submitted = portValue;
+    const r = await act('port', () => phones.setPort(Number(submitted.trim())), 'Port saved');
+    if (r) setPortText(prev => keptPortDraft(prev, submitted));
   }
   // Make and Cancel (phone.js createCodeActions): Make stays busy until its code is shown, a code that arrives after
   // the section has gone is voided, and Cancel takes the code off screen only once the harness voided it.

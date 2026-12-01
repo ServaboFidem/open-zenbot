@@ -443,3 +443,34 @@ async def test_adoption_that_cannot_be_saved_changes_nothing(vault, tmp_path):
     svc = port_svc(vault, FakeCli(serve="serve_ours.json"), path=blocker / "tailscale.json")
     st = await svc.refresh()
     assert st.state == "off" and svc.https_port == 8443 and port_entries(svc) == []
+
+
+# PR 69 review (CodeRabbit)
+
+
+async def test_funnel_on_the_saved_port_is_not_adopted_again_every_read(vault, tmp_path):
+    path = tmp_path / "tailscale.json"
+    svc = port_svc(vault, FakeCli(serve="serve_ours_funnel.json"), port=443, path=path)
+    assert (await svc.refresh()).state == "funnel"
+    await svc.refresh()
+    assert port_entries(svc) == [] and not path.exists()
+
+
+async def test_serve_on_refused_while_our_handler_sits_on_another_port(vault, tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file", encoding="utf-8")
+    cli = FakeCli(serve="serve_ours.json")  # ZenBot on 443; adopting it cannot be saved, so the read says off on 8443
+    svc = port_svc(vault, cli, path=blocker / "tailscale.json")
+    with pytest.raises(ServeRefused):
+        await svc.set_serve(True)
+    assert not any(c[0] == "serve_on" for c in cli.calls)
+
+
+async def test_set_port_refused_when_the_answer_is_not_understood(vault):
+    cli = FakeCli()
+    cli.serve_status = lambda: {"Web": []}
+    svc = port_svc(vault, cli)
+    with pytest.raises(PortBusy) as e:
+        await svc.set_port(9443)
+    assert e.value.sentence == "ZenBot could not read Tailscale just now. Try again."
+    assert svc.https_port == 8443 and port_entries(svc) == []

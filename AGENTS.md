@@ -500,12 +500,14 @@ only in tests, against a fake CLI (see Unverified).
 - **The read and the switch** (`src/tailscale/service.py` `TailscaleService`). Every CLI call runs in a worker thread
   under one lock. The state is read in the `lifespan` at start and every 60 s (`interval_s`) until shutdown; the loop
   outlives any exception (logged by class name). It starts as `missing` until the first read. `PUT /tailscale/serve`
-  (`set_serve`) reads fresh first, then: on only from `off`; off from `on`, or from `funnel` only when the handler
+  (`set_serve`) reads fresh first, then: on only from `off`, and never while ZenBot's exact handler sits on another port
+  (`state.zen_ports`; one whose adoption could not be saved), so no second handler is made; off from `on`, or from `funnel` only when the handler
   on the HTTPS port is exactly ZenBot's (Funnel may sit on someone else's setup). Anything else is refused with no change
   (`ServeRefused`), and a `taken` setup is never touched. After a switch the state is read again. When the state
   changes and is not `on`, the live pairing code is voided (`Harness._tailscale_changed`). Tailscale keeps the serve
   setup itself across restarts; while ZenBot is not running the address answers Tailscale's own error.
-  Every good read that finds ZenBot's exact handler alone on a port other than the saved one (served on 443 before
+  Every good read that finds ZenBot's exact handler alone on a port other than the saved one (a top-level handler only;
+  one on the saved port is never adopted again) (served on 443 before
   the port setting existed, say) takes that port as the setting (saved, ledger `port` with `adopted: true`), so the
   harness never strands its own handler; two such handlers on other ports are left alone and the port cannot change
   until one is removed. A save that fails leaves the setting as it was.
@@ -596,10 +598,10 @@ only in tests, against a fake CLI (see Unverified).
     by hand, `src/tailscale/settings.py` `check_port`: a whole number 1 to 65535, else 422 "Pick a port from 1 to
     65535.", the body never echoed) reads fresh, refuses with 409 "Turn off Reach ZenBot from your phone first."
     while ZenBot's exact handler is on any port (`state.zen_ports`; `PortBusy`), and with 409 "ZenBot could not read
-    Tailscale just now. Try again." when the read failed (`unknown`, `not_allowed`; `missing` is allowed: nothing can
-    be served), so its handler is never left on an old port, saves `tailscale.json` (500 "The port could not be saved." when it cannot be written; the old port
+    Tailscale just now. Try again." when the read failed or was not understood (`unknown`, `not_allowed`; `missing` is
+    allowed: nothing can be served), so its handler is never left on an old port, saves `tailscale.json` (500 "The port could not be saved." when it cannot be written; the old port
     stays) and answers the state read again on the new port (so `taken` shows at once). The same port writes nothing.
-  - Every POST takes a required JSON body (`NothingIn` where it needs nothing), and so does the PUT.
+  - Every POST takes a required JSON body (`NothingIn` where it needs nothing), and so do the PUTs.
 - **The Settings section** (Settings > Phone, `PhoneSettings.jsx`, decisions in `phone.js`, through `phone-api.js`
   `api.phones`; the `phone` panel and the `Reach ZenBot from your phone` section in `settings-index.js`, its tile
   icon in `SettingsHome.jsx`). The state's sentence and its fix (a link when it is an `https://` address, else the
@@ -669,6 +671,8 @@ only in tests, against a fake CLI (see Unverified).
   - A server announcing ASGI spec 2.4 or later would end a revoked phone's stream only at the stream's next message.
   - A paired phone keeps the address it paired with: after a port change it can no longer reach ZenBot and must pair
     again.
+  - A `Foreground` session (a serve run without `--bg`) holding exactly ZenBot's handler does not stop a port change:
+    ZenBot did not make it and cannot switch it off, and once the port moves the host check refuses that name and port.
 - **Unverified.**
   - No `tailscale` command has run against a real Tailscale, on Windows or Linux: the command shapes and JSON fields
     (`BackendState`, `Self.DNSName`, `CurrentTailnet.MagicDNSEnabled`, `CertDomains`, `Web`, `TCP`, `AllowFunnel`,
