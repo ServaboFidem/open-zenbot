@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -224,11 +224,28 @@ class AllowedFolders:
         """What the server gets, by access: the folders still on disk (it will not start on a missing one)."""
         return [f.path for f in self.folders if f.access == access and Path(f.path).is_dir()]
 
-    def server_args(self) -> dict[str, list[str]]:
+    def server_args(self, also_read_only: Iterable[Path] = ()) -> dict[str, list[str]]:
         """The harness's list variables for mcp.json: Full Access folders as plain args, Read-Only ones as
-        `--read-only-dir <path>` pairs (server-filesystem 2.3.0+; options go before its `--`)."""
-        ro = [a for p in self.existing(READ_ONLY) for a in ("--read-only-dir", p)]
+        `--read-only-dir <path>` pairs (server-filesystem 2.3.0+; options go before its `--`). `also_read_only`
+        are folders the harness hands over read-only itself (the skill folders, `skill_folders`), after the
+        user's; one that does not exist is left out, as the user's are."""
+        mine = self.existing(READ_ONLY)
+        extra = [str(p) for p in also_read_only if Path(p).is_dir() and str(p) not in mine]
+        ro = [a for p in [*mine, *extra] for a in ("--read-only-dir", p)]
         return {VAR: self.existing(FULL), READ_ONLY_VAR: ro}
+
+
+def skill_folders(skills_dir: Path, vault_root: Path) -> list[Path]:
+    """The folders skills live in, which bots may read and never write: the shipped `skills/` and the owner's
+    `<vault>-skills/` (recorded skills, and SkillTuner's `discovered/`). A skill's prompt names its folder, and its
+    steps tell the bot to read its own files there. The files server gets both read-only (it refuses every write
+    inside them); the shell check sees only the shipped one as read-only, since `<vault>-skills/` stays private
+    there: a bot that could write it could give itself a skill."""
+    found: list[Path] = []
+    for p in (Path(skills_dir).resolve(), user_skills_dir(vault_root)):
+        if p not in found:
+            found.append(p)
+    return found
 
 
 def full_access_roots(vault_root: Path, env: Mapping[str, str] | None = None) -> list[Path]:

@@ -74,6 +74,9 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
     from src.vault_settings import user_skills_dir
 
     folders = [user_skills_dir(config.vault_root), config.skills_dir]
+    # made now, so the files server is handed it read-only from the start (a folder made later would reach it
+    # only after a restart): a skill recorded or approved this run must be readable at once
+    folders[0].mkdir(parents=True, exist_ok=True)
     for folder in folders:
         for r in load_dir(folder, skill_config(config), skip={"discovered"} if folder == folders[0] else frozenset()):
             if r.ok:

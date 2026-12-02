@@ -238,3 +238,38 @@ def test_the_skilltuner_folder_is_private_and_refused(tmp_path: Path):
     tuner_dir(vault).mkdir(parents=True)
     with pytest.raises(FolderRefused):
         af.check(str(tuner_dir(vault)), private=af.private_folders(vault))
+
+
+def test_skill_folders_go_to_the_files_server_read_only(tmp_path: Path):
+    """Both skill folders are handed over read-only, after the user's, so a bot reads a skill's own files with the
+    files tools and never writes them; a folder that does not exist is left out, as the server would not start."""
+    vault = tmp_path / "vault"
+    shipped, mine, ref = tmp_path / "skills", user_skills_dir(vault), tmp_path / "ref"
+    for d in (vault, shipped, ref):
+        d.mkdir(parents=True)
+    skills = af.skill_folders(shipped, vault)
+    assert skills == [shipped.resolve(), mine]
+    s = AllowedFolders().place(ref, READ_ONLY)
+    assert s.server_args(skills)["ZEN_READ_ONLY_FOLDER_ARGS"] == ["--read-only-dir", str(ref),
+                                                                 "--read-only-dir", str(shipped.resolve())]
+    mine.mkdir()
+    assert s.server_args(skills)["ZEN_READ_ONLY_FOLDER_ARGS"][-2:] == ["--read-only-dir", str(mine)]
+    assert s.server_args([ref])["ZEN_READ_ONLY_FOLDER_ARGS"] == ["--read-only-dir", str(ref)]  # never twice
+    assert s.server_args(skills)["ZEN_ALLOWED_FOLDERS"] == []  # never writable
+    assert af.skill_folders(mine, vault) == [mine]  # one folder named twice is listed once
+
+
+async def test_the_files_server_is_started_with_the_skill_folders_read_only(vault: Path, tmp_path: Path):
+    shipped = tmp_path / "skills"
+    shipped.mkdir()
+    user_skills_dir(vault).mkdir()
+    cfg = HarnessConfig(vault_root=vault, skills_dir=shipped, mcp_config=tmp_path / "mcp.json")
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {
+        "echo": {"command": sys.executable, "args": [str(FIXTURE), "${ZEN_READ_ONLY_FOLDER_ARGS}", "--", "${ZEN_ALLOWED_FOLDERS}"]},
+    }}), encoding="utf-8")
+    cfg.validate()
+    h = Harness(config=cfg, provider=None, ledger=Ledger(vault), catalog=Catalog())
+    app = create_app(h)
+    async with app.router.lifespan_context(app):
+        assert h.mcps._servers["echo"].config.args == [
+            str(FIXTURE), "--read-only-dir", str(shipped.resolve()), "--read-only-dir", str(user_skills_dir(vault)), "--"]

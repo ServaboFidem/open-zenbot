@@ -44,6 +44,13 @@ def test_main_loads_the_user_skills_folder_with_the_switch_off(tmp_path: Path):
     assert h.catalog.skill("xray") is not None
 
 
+def test_main_makes_the_user_skills_folder_so_the_files_server_gets_it_from_the_start(tmp_path: Path, monkeypatch):
+    # handed to the files server read-only only when it exists: one made later would wait for a restart
+    assert not user_skills_dir(tmp_path / "vault").exists()
+    _harness(tmp_path, monkeypatch)
+    assert user_skills_dir(tmp_path / "vault").is_dir()
+
+
 def _put(folder: Path, name: str, title: str, use: str) -> None:
     (folder / name).mkdir(parents=True, exist_ok=True)
     (folder / name / "SKILL.md").write_text(f"---\nname: {title}\nuse: {use}\n---\nBody\n", encoding="utf-8")

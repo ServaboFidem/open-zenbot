@@ -70,7 +70,11 @@ class Skill:
             lines.append("Access: " + ", ".join(self.access))
         if self.path:
             # A bot's shell starts in its workspace, not here: the full path is how it finds the skill's own files.
-            lines.append(f"Folder: {Path(self.path).resolve().parent} (the files this skill names are relative to it)")
+            # The files server has every skill folder read-only (`allowed_folders.skill_folders`), so a read there
+            # never waits for the user, where a shell read of `<vault>-skills/` always does.
+            lines.append(f"Folder: {Path(self.path).resolve().parent} (the files this skill names are relative to "
+                         "it; read them by full path with the files tools if you have them, which never need the user's "
+                         "approval, else with the shell)")
         if self.steps:
             lines.append("Steps:")
             lines.extend(f"{n}. {s}" for n, s in enumerate(self.steps, 1))

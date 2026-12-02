@@ -6,7 +6,7 @@ access:
 - shell
 steps:
 - Follow the instructions below.
-- Its reference files are in references/ in its folder; read one with the shell only when the instructions point to it.
+- Its reference files are in references/ in its folder; read one with the files tools (else the shell) only when the instructions point to it.
 band_width: 0.1
 ---
 <!-- Vendored CRIT (Clarify) skill, v1.2.1, MIT: see LICENSE, README.md and NOTICE.md in this folder. The frontmatter above is this harness's; the instructions below are as vendored. Paths are relative to skills/clarify-crit/. -->

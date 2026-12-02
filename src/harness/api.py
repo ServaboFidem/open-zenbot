@@ -1304,9 +1304,14 @@ class Harness:
 
     def reach(self) -> allowed_folders.Folders:
         """Where bots may reach now: the workspace (the shell's working folder) with Full Access, then the
-        `files` server's folders. Read fresh, so a change on Settings > Allowed Folders applies at once."""
+        `files` server's folders, and the shipped skills read-only, so the shell check lets a bot read a skill's
+        own files (`<vault>-skills/` stays private here: see `allowed_folders.skill_folders`). Read fresh, so a
+        change on Settings > Allowed Folders applies at once."""
         f = allowed_folders.reachable(self.config.vault_root)
         f.full.insert(0, self.tools.cwd)
+        shipped = Path(self.config.skills_dir).resolve()
+        if shipped.is_dir() and shipped not in f.read_only:
+            f.read_only.append(shipped)
         return f
 
     def attach_target(self, bot_id: str, path: str, folder: str = "", site_now: bool = True) -> Path | str:
@@ -2130,7 +2135,8 @@ def create_app(h: Harness) -> FastAPI:
 
     def mcp_vars() -> dict[str, str | list[str]]:
         """What the harness itself hands mcp.json's ${VAR}s; never a key the user enters."""
-        return {"ZEN_VAULT_ROOT": str(h.config.vault_root), **AllowedFolders.load(h.config.vault_root).server_args()}
+        skills = allowed_folders.skill_folders(h.config.skills_dir, h.config.vault_root)
+        return {"ZEN_VAULT_ROOT": str(h.config.vault_root), **AllowedFolders.load(h.config.vault_root).server_args(skills)}
 
     def guard_folders() -> GuardFolders:
         """The folders a guarded server (magick, paddleocr) may reach: the files server's, read fresh on each call."""

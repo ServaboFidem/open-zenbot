@@ -38,7 +38,7 @@
           }
         }
       ],
-      "use": "Read, write, search, and list files and folders under the vault and the folders the user allowed in Settings (and ZEN_FS_ROOT when set); folders the user marked Read-Only can be read but never changed: notes, docs, project files, and anything a bot should keep on disk."
+      "use": "Read, write, search, and list files and folders under the vault and the folders the user allowed in Settings (and ZEN_FS_ROOT when set); folders the user marked Read-Only, and every skill's own reference files, can be read but never changed: notes, docs, project files, and anything a bot should keep on disk."
     },
     "browser": {
       "command": "npx",
