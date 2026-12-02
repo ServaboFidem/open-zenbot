@@ -179,6 +179,8 @@ def fit_fields(fitted: Fitted) -> dict[str, Any]:
     fields: dict[str, Any] = {"pieces": fitted.pieces, "context": fitted.context}
     if fitted.retried:
         fields["retried"] = True
+    if fitted.ceiling is not None:
+        fields["ceiling"] = fitted.ceiling
     return fields
 
 

@@ -12,12 +12,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from src.context.fit import CHARS_PER_TOKEN, ContextOverrun, ContextSource, ContextTooSmall, Overrun, parse_overrun, piece_chars
 from src.providers import tracing
-from src.providers.interface import Message, Provider, ProviderError
+from src.providers.interface import Message, Provider, ProviderError, failure_kind
 
 SUMMARY_SYSTEM = (
     "You write compact, faithful summaries of agent transcripts for later reuse as context. "
@@ -128,6 +129,7 @@ class Fitted:
     pieces: int  # how many pieces the transcript was split into
     context: int | None  # the tokens the split was sized for, None when unknown
     retried: bool  # a length refusal was learned and the step done again
+    ceiling: int | None = None  # the cap timeouts had set on a request's text, in characters; None when unset
 
 
 def _goal_line(goal: str | None) -> str:
@@ -277,33 +279,53 @@ class Generator:
 
     async def _fitted(self, rendered: str, previous: str, goal: str | None, limit: int | None, *, retried: bool,
                       rate: float = CHARS_PER_TOKEN) -> Fitted:
-        """One try: pieces sized for `limit` tokens at `rate` characters a token (unknown: 16,000
-        characters at most), summarised in parallel (at most AT_ONCE at a time, whatever the model)
-        and joined as Part N of M, then folded into `previous` in a request that fits."""
+        """One try: pieces sized for `limit` tokens at `rate` characters a token and the model's
+        answer budget (unknown: 16,000 characters), never above the ceiling a timeout set,
+        summarised in parallel (at most AT_ONCE at a time, whatever the model) and joined as
+        Part N of M, then folded into `previous` in a request that fits. A request that times
+        out halves the ceiling from the largest text this try sent (`context.timed_out`), and
+        the error is raised as it is."""
         at_once = AT_ONCE
+        ceiling = self.context.ceiling() if self.context is not None else None
+        max_output = self.context.max_output() if self.context is not None else None
+        largest = 0  # the longest request text this try has sent
+
+        def sent(n: int) -> None:
+            nonlocal largest
+            largest = max(largest, n)
+
         try:
-            piece = min(self.chunk_chars, piece_chars(limit, len(SUMMARY_SYSTEM) + len(_goal_line(goal)), rate))
-            fold_piece = piece_chars(limit, len(FOLD_SYSTEM) + len(_fold_user("", "")), rate)
+            piece = piece_chars(limit, len(SUMMARY_SYSTEM) + len(_goal_line(goal)), rate, max_output)
+            fold_piece = piece_chars(limit, len(FOLD_SYSTEM) + len(_fold_user("", "")), rate, max_output)
+            if ceiling is not None:
+                piece, fold_piece = min(piece, ceiling), min(fold_piece, ceiling)
             chunks = self.chunk(rendered, piece)
-            parts = _parts(await _all([self.summarize(c, goal=goal) for c in chunks], at_once)) if chunks else []
+            parts = _parts(await _all([self._summarize_sent(c, goal, sent) for c in chunks], at_once)) if chunks else []
             latest = "\n\n".join(parts)
             if not latest or not previous:
-                return Fitted(latest or previous, False, len(chunks), limit, retried)
-            if limit is not None and len(previous) + len(latest) > fold_piece:
-                # (an unknown limit folds in one call, as before) each brought under half a fold piece, so the two together fit one
-                previous = await self._fit([previous], piece, fold_piece // 2, goal, at_once)
-                latest = await self._fit(parts, piece, fold_piece // 2, goal, at_once)
+                return Fitted(latest or previous, False, len(chunks), limit, retried, ceiling)
+            if (limit is not None or ceiling is not None) and len(previous) + len(latest) > fold_piece:
+                # (an unknown limit with no ceiling folds in one call, as before) each brought under
+                # half a fold piece, so the two together fit one
+                previous = await self._fit([previous], piece, fold_piece // 2, goal, at_once, sent)
+                latest = await self._fit(parts, piece, fold_piece // 2, goal, at_once, sent)
+            sent(len(previous) + len(latest))
             summary = await self._ask(FOLD_SYSTEM, _fold_user(previous, latest), "fold-summaries")
-            return Fitted(summary, True, len(chunks), limit, retried)
+            return Fitted(summary, True, len(chunks), limit, retried, ceiling)
         except ContextTooSmall:
             raise ContextOverrun(Overrun(limit, None)) from None
+        except ProviderError as e:
+            if self.context is not None and failure_kind(e) == "timeout":
+                self.context.timed_out(largest)
+            raise
 
     async def _fit(self, texts: list[str], piece: int, target: int, goal: str | None,
-                   at_once: int | None = None) -> str:
+                   at_once: int | None = None, sent: Callable[[int], None] | None = None) -> str:
         """Summarise `texts` again, adjacent ones packed into requests of at most `piece`
         characters, until they join to at most `target`. Raises ContextTooSmall when a pass
         does not shorten the joined text: the length falls on every pass that goes on, so a
-        model that will not shrink its input cannot loop for ever."""
+        model that will not shrink its input cannot loop for ever. `sent` is told the length of
+        each text as its request goes out."""
         last: int | None = None
         for passes in range(MAX_FIT_PASSES + 1):
             joined = "\n\n".join(texts)
@@ -314,8 +336,14 @@ class Generator:
             if passes == MAX_FIT_PASSES:
                 break
             last = len(joined)
-            texts = await _all([self.summarize(g, goal=goal) for g in self._pack(texts, piece)], at_once)
+            texts = await _all([self._summarize_sent(g, goal, sent) for g in self._pack(texts, piece)], at_once)
         raise ContextTooSmall("the summaries need too many passes to fit the context")
+
+    async def _summarize_sent(self, text: str, goal: str | None, sent: Callable[[int], None] | None) -> str:
+        """Summarise `text`, telling `sent` its length as the request goes out."""
+        if sent is not None:
+            sent(len(text))
+        return await self.summarize(text, goal=goal)
 
     def _pack(self, texts: list[str], piece: int) -> list[str]:
         """Adjacent texts joined into groups of at most `piece` characters; a longer text is split first."""

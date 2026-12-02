@@ -438,6 +438,15 @@ class _Context:
         self.learned.append(o)
         self._limit = o.n_ctx
 
+    def max_output(self):
+        return None
+
+    def ceiling(self):
+        return None
+
+    def timed_out(self, piece):
+        pass
+
 
 async def test_fold_overrun_calls_back(tmp_path, ledger):
     from src.generation.generator import Generator
