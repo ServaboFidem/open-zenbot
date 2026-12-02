@@ -293,6 +293,9 @@ BROWSER_TOOL = {
 }
 
 
+REPLAY_GROUP = "replay-browser"  # the replay bot's one tool group
+
+
 async def replay(skill: Skill, provider: Any, driver: BrowserDriver, ledger: Any, *, cwd: Path, max_steps: int = 20) -> Any:
     """Run the draft headless: a bot with only this skill and a browser tool."""
     from src.harness.approvals import ApprovalStore
@@ -306,8 +309,12 @@ async def replay(skill: Skill, provider: Any, driver: BrowserDriver, ledger: Any
     async def browser(action: str, target: str, value: str | None = None) -> str:
         return await driver.run(Action(kind=action, target=target, value=value))
 
-    tools.register("browser", "Drive the headless browser: navigate, click, type, select, wait.", BROWSER_TOOL, browser)
-    bot = Bot(name="Replay", role="Replay a recorded browser skill exactly as its steps say, using the browser tool.", id="replay")
+    tools.register("browser", "Drive the headless browser: navigate, click, type, select, wait.", BROWSER_TOOL, browser,
+                   group=REPLAY_GROUP)
+    # closed: offered only its own group, no built-in tool (`shell` above all, which would run unchecked here: this loop
+    # has no write check), and the loop refuses a call to a tool it was not shown. A page it reads cannot widen that.
+    bot = Bot(name="Replay", role="Replay a recorded browser skill exactly as its steps say, using the browser tool.", id="replay",
+              closed=True, mcps=[REPLAY_GROUP])
     bot.attach_skill(skill)
     loop = TaskLoop(provider, ledger, ApprovalStore(), tools, max_steps=max_steps)
     try:

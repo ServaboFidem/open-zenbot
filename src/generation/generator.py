@@ -146,7 +146,7 @@ def _overrun(e: ProviderError) -> Overrun:
     return o
 
 
-AT_ONCE = 4  # summary requests in flight at once to a model whose context is known (a local server)
+AT_ONCE = 4  # summary requests in flight at once, to any model: a hosted one answered 9 to 17 at once with 429s
 MAX_FIT_PASSES = 6  # re-summarising passes `_fit` may make before the context counts as too small
 RETRY_RATE = 2.0  # characters a token for a retry the refusal did not measure, when the limit is unchanged
 
@@ -278,9 +278,9 @@ class Generator:
     async def _fitted(self, rendered: str, previous: str, goal: str | None, limit: int | None, *, retried: bool,
                       rate: float = CHARS_PER_TOKEN) -> Fitted:
         """One try: pieces sized for `limit` tokens at `rate` characters a token (unknown: 16,000
-        characters at most), summarised in parallel (at most AT_ONCE at a time when the limit is
-        known) and joined as Part N of M, then folded into `previous` in a request that fits."""
-        at_once = AT_ONCE if limit is not None else None
+        characters at most), summarised in parallel (at most AT_ONCE at a time, whatever the model)
+        and joined as Part N of M, then folded into `previous` in a request that fits."""
+        at_once = AT_ONCE
         try:
             piece = min(self.chunk_chars, piece_chars(limit, len(SUMMARY_SYSTEM) + len(_goal_line(goal)), rate))
             fold_piece = piece_chars(limit, len(FOLD_SYSTEM) + len(_fold_user("", "")), rate)

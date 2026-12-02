@@ -3670,8 +3670,8 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
   context gives pieces of about 8,300 characters.
 - **How a step is fitted** (`Generator.compact_and_fold(rendered, previous, goal=)`, returning `Fitted`: `summary`,
   `folded`, `pieces`, `context`, `retried`). The transcript is cut into pieces of `piece_chars`, summarised in parallel
-  and joined as Part N of M (at most `AT_ONCE` = 4 requests in flight when the context is known, so a local server is
-  not flooded; unlimited when unknown, as before), then folded into `previous`. The fold request must fit too: when the
+  and joined as Part N of M (at most `AT_ONCE` = 4 requests in flight, for any model: unlimited for a hosted one sent
+  9 to 17 at once and drew 429s from OpenRouter on 2026-12-02), then folded into `previous`. The fold request must fit too: when the
   previous summary and the new one together pass what one fold request holds, each is first brought under half of it
   (`_fit`: adjacent texts packed into requests of at most one piece and summarised again, pass after pass while the
   joined length keeps falling, at most `MAX_FIT_PASSES` = 6, then `ContextTooSmall`; with an unknown limit, a hosted
@@ -3689,7 +3689,16 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
 - **The ledger.** `compaction` and `conversation_fold` entries gain, on success, `pieces`, `context` (the tokens the
   split was sized for, or none) and `retried: true` when a refusal was recovered (`compaction.fit_fields`); on a
   failure that was a length problem, `overrun: true` with `n_ctx` and `n_prompt_tokens` (either may be none). Numbers
-  only: never a message, a summary or a model answer.
+  only: never a message, a summary or a model answer. A failed `compaction` entry also carries `retry_in_s`.
+- **Waiting after a failure** (`Compactor`, `RETRY_WAITS`). A failed compaction (any error, an overrun included) is not
+  tried again at the next step: the compactor waits 5 minutes, then 15, then 30 for each further failure in a row,
+  before it sends another summary request, and writes nothing while it waits (the history is kept whole). One
+  `Compactor` serves every session, so the wait holds for all of them. A success ends it; a change of summary model
+  makes a new `Compactor` (`Harness.rebind`), so a new model is tried at once. Before this, a summary model that timed
+  out (`scaledown/summarize` on OpenRouter, 2026-12-02) cost the 120 s timeout before every step: 18 times, about
+  36 of a 64-minute Designer task, while the context it never shrank grew from 14k to 98k prompt tokens. Conversation
+  folds do not wait: they run once per task, before it starts. Tests: `tests/test_compaction.py` (`test_a_failure_waits_*`,
+  `test_the_wait_holds_for_every_session`, `test_a_context_overrun_waits_too`).
 - **Telling the harness's own state.** `Compactor` takes `on_overrun(bot_id, session_id, overrun)` and `on_success`;
   `Conversations.fold_if_needed` takes `on_overrun(overrun)` and `on_success`. `Harness._flag_overrun` records the
   overrun in the `SummaryContext` and, only when the summary provider is local and the conversation is a one-to-one

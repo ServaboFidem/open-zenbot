@@ -67,8 +67,9 @@ class ToolRunner:
         self.register(
             "shell",
             f"Run a shell command on the local machine and return its output. It starts in your working folder, "
-            f"{self.cwd}: save files you make there (or elsewhere in the vault). A command that may write outside "
-            "the folders you may use waits for the user's approval.",
+            f"{self.cwd}: save files you make there (or elsewhere in the vault), scratch files included, never in "
+            "/tmp or another temp folder. A command that may write outside the folders you may use waits for the "
+            "user's approval.",
             {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
             self._shell,
         )

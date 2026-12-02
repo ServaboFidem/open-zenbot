@@ -9,6 +9,14 @@ generator (chunked, summarized in parallel, joined as Part N of M), each
 request sized to the summary model's context. The summary folds forward
 on the next round. On a generator error the full history is kept and the
 failure is in the ledger; a context too small is told to `on_overrun`.
+
+A failure is not tried again at the next step: compaction waits `RETRY_WAITS`
+(5, 15, then 30 minutes for each failure in a row) before the next try, for
+every session (one Compactor serves them all, and a summary model that is down
+or refusing is down for all of them). A success ends the wait, and a new
+summary model gets a new Compactor (`Harness.rebind`), so it is tried at once.
+Before this, a summary model that timed out cost 120 s on every step of a task
+(18 times in one 64-minute Designer task on 2026-12-02).
 """
 
 from __future__ import annotations
@@ -16,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -31,6 +40,7 @@ log = logging.getLogger(__name__)
 
 SUMMARY_HEADER = "## Summary of earlier work"
 CONTINUE_TEXT = "Continue the protected task. The summary above covers the earlier turns; the recent turns follow."
+RETRY_WAITS = (300.0, 900.0, 1800.0)  # seconds before the next try, after the 1st, 2nd and 3rd or later failure in a row
 
 
 @dataclass
@@ -85,12 +95,23 @@ class Compactor:
         *,
         on_overrun: Callable[[str, str, Overrun], None] | None = None,
         on_success: Callable[[], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.generator = generator
+        self.clock = clock
+        self.failures = 0  # failed tries in a row
+        self.wait_until = 0.0  # no try before this (`clock` time)
         self.ledger = ledger
         self.config = config or CompactionConfig()
         self.on_overrun = on_overrun  # (bot_id, session_id, overrun) when the summary model's context was too small
         self.on_success = on_success  # a compaction's summary was written
+
+    def _failed(self) -> float:
+        """Count a failed try and set the wait before the next; answers the wait in seconds."""
+        self.failures += 1
+        wait = RETRY_WAITS[min(self.failures, len(RETRY_WAITS)) - 1]
+        self.wait_until = self.clock() + wait
+        return wait
 
     async def maybe_compact(
         self,
@@ -117,6 +138,8 @@ class Compactor:
             keep -= 1
             cut = cut_index(messages, keep, body_start)
         old = [m for m in messages[body_start:cut] if not is_pinned(m) and not is_summary(m)]
+        if self.clock() < self.wait_until:  # a recent failure: keep the history, write nothing, try again later
+            return CompactResult(messages, summary, compacted=False)
         if not any(m.role == "assistant" for m in old):
             # nothing worth summarizing: the kept window or the system prompt alone is over budget
             self.ledger.append("compaction", bot_id, session_id, ok=True, skipped=True, before=len(messages), chars=size, kept_turns=keep)
@@ -127,14 +150,16 @@ class Compactor:
         except ContextOverrun as e:  # keep the full history, and say the context was the problem
             err, o = f"{type(e).__name__}: {e}", e.overrun
             self.ledger.append("compaction", bot_id, session_id, ok=False, error=err, before=len(messages), chars=size,
-                               overrun=True, n_ctx=o.n_ctx, n_prompt_tokens=o.n_prompt_tokens)
+                               overrun=True, n_ctx=o.n_ctx, n_prompt_tokens=o.n_prompt_tokens, retry_in_s=self._failed())
             notify(self.on_overrun, bot_id, session_id, o)
             return CompactResult(messages, summary, compacted=False, error=err, overrun=o)
         except Exception as e:  # noqa: BLE001 - keep the full history and say so
             err = f"{type(e).__name__}: {e}"
-            self.ledger.append("compaction", bot_id, session_id, ok=False, error=err, before=len(messages), chars=size)
+            self.ledger.append("compaction", bot_id, session_id, ok=False, error=err, before=len(messages), chars=size,
+                               retry_in_s=self._failed())
             return CompactResult(messages, summary, compacted=False, error=err)
         new_summary = fitted.summary
+        self.failures, self.wait_until = 0, 0.0
 
         out = head + [Message("system", block.render()), Message("system", SUMMARY_HEADER + "\n" + new_summary)]
         if messages[cut].role != "user":
