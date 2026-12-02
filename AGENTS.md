@@ -3663,7 +3663,8 @@ done on).
   learned or saved (below), else unknown.
 - **llama.cpp and Ollama.** `src/providers/llamacpp.py` `read_n_ctx` (GET `/props`, `default_generation_settings.n_ctx`,
   the context of one slot) and `src/providers/ollama.py` `read_context` (GET `/api/ps`, the `context_length` of the
-  entry whose `name` or `model` is the bound id, else the part after its last `/`) are the only code that reads those
+  entry whose `name` or `model` is the bound id, else the part after its last `/`; a name with no tag is read as
+  `<name>:latest` on both sides, as Ollama does, and an explicit tag stays distinct) are the only code that reads those
   two servers, under LM Studio's rules (GET only, the provider's key as a Bearer header, the same client); both take the
   address from `lmstudio.server_root` (the `base_url` without a trailing slash or `/v1`). Anything but a positive
   whole number in the expected place is None; neither raises. `src/providers/local_context.py` `loaded_context` asks
@@ -3685,7 +3686,8 @@ done on).
   `n_ctx` gives that number, source `refused`. An answer counts only when its `usage.prompt_tokens` is at least 90%
   (`ACCEPT_SHARE`) of `TEST_TOKENS`, since some servers cut an over-long prompt short instead of refusing it (Ollama's
   OpenAI-compatible endpoint, LM Studio with its context-overflow setting): then `context_length` is
-  `usage.prompt_tokens`, source `at_least`. Anything else (a timeout, another error, no `usage`, too few tokens read)
+  `usage.prompt_tokens`, source `at_least`, unless the reply's `model` names another model (`_other_model`), which
+  leaves the context unknown. Anything else (a timeout, another error, no `usage`, too few tokens read)
   leaves the context unknown and fails this step only; the model is still enabled. The step's detail says "loaded at
   4,096 tokens", "refused at 4,096 tokens", "at least 65,536 tokens" or "unknown". It is last because a server may go
   on reading the long request after the client gave up. When the chat answers came from another model the server had
@@ -3712,7 +3714,8 @@ done on).
   text (below), None until one does. `rebind(entry, model)` (called by `Harness.apply_models` and by
   `POST /settings/provider`, which gives it no entry since the summary then runs on the chat provider; `apply_models`
   is the only path that changes the summary role) drops what was read, learned and recorded, and the ceiling, when the
-  provider or model changes, and keeps them when they are the same. `record_overrun(where, overrun)` and `record_success()` keep, in memory only (lost at
+  provider or model changes, and keeps them when they are the same. A read under way when the binding changes keeps the
+  address, model and key it started with for every request, and what it finds is dropped. `record_overrun(where, overrun)` and `record_success()` keep, in memory only (lost at
   restart), the newest overrun (`at` as an ISO UTC time, `where` `task` or `fold`, `n_ctx`, `n_prompt_tokens`) and when
   a compaction or fold worked after it (`recovered_since`).
 - **The fitting numbers** (`src/context/fit.py`). `piece_chars(context, overhead_chars, rate=3)`: the context less the
@@ -3726,7 +3729,8 @@ done on).
   `folded`, `pieces`, `context`, `retried`, `ceiling`). The transcript is cut into pieces of `piece_chars` (never above
   the ceiling when one is set), summarised in parallel
   and joined as Part N of M (at most `AT_ONCE` = 4 requests in flight, for any model: unlimited for a hosted one sent
-  9 to 17 at once and drew 429s from OpenRouter on 2026-12-02), then folded into `previous`. The fold request must fit too: when the
+  9 to 17 at once and drew 429s from OpenRouter on 2026-12-02; the four are shared by every compaction and fold on the
+  summary model, so sessions compacting at once still send four in all: `Generator._requests`), then folded into `previous`. The fold request must fit too: when the
   previous summary and the new one together pass what one fold request holds, each is first brought under half of it
   (`_fit`: adjacent texts packed into requests of at most one piece and summarised again, pass after pass while the
   joined length keeps falling, at most `MAX_FIT_PASSES` = 6, then `ContextTooSmall`; with an unknown limit and no
@@ -3745,7 +3749,8 @@ done on).
   is smaller, never below `MAX_PIECE` (16,000). Every later try caps its pieces and its fold at it. The error is raised
   as it is, so the compaction fails, keeps the history and waits (below) before the next try. Another error (a parsed
   length refusal, which takes the retry, a 4xx after requests of at most 16,000 characters, a 5xx) leaves the
-  ceiling alone; a change of summary model clears it. Rejected: a longer summary timeout like dreaming's 600 s (a task
+  ceiling alone; a change of summary model clears it, and a timeout from a request sent before that change is dropped
+  (`SummaryContext.binding`, passed to `timed_out`). Rejected: a longer summary timeout like dreaming's 600 s (a task
   step could wait 10 minutes) and a fixed cap for hosted models.
 - **The retry.** A `ProviderError` whose text `parse_overrun` reads as a length refusal (LM Studio's and llama.cpp's
   `exceed_context_size_error` JSON with `n_ctx` and `n_prompt_tokens`, or the sentence "request (N tokens) exceeds the
