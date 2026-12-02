@@ -20,7 +20,7 @@ import threading
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
@@ -141,7 +141,7 @@ from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
 from src.phonon.files import PhononFiles
 from src.providers.models import ModelInfo, ModelLister, guess_kinds
-from src.providers.probe import ProbeFailed, ProbeJobs
+from src.providers.probe import CONTEXT_TIMEOUT, ProbeFailed, ProbeJobs, measure_context
 from src.providers.openrouter import OpenRouterHttp
 from src.providers.secrets import Secret
 from src.providers import local_context, lmstudio
@@ -286,6 +286,7 @@ class Harness:
     # the phone address, None unless serve is on; defaults to the service's (tests may replace it)
     tailscale_address: Callable[[], str | None] | None = field(default=None, repr=False)
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
+    summary_measure: Any = field(default=None, init=False, repr=False)  # the summary model's context test under way
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
     def __post_init__(self) -> None:
@@ -769,6 +770,71 @@ class Harness:
     async def close_summary_context(self) -> None:
         if self.summary_context is not None:
             await self.summary_context.aclose()
+
+    def start_summary_measure(self) -> None:
+        """Measure the summary model's context in the background (`measure_summary_context`); one at a time. The task
+        is kept in `summary_measure` and cancelled at shutdown (`stop_summary_measure`)."""
+        if self.summary_measure is not None and not self.summary_measure.done():
+            return
+        try:
+            self.summary_measure = asyncio.get_running_loop().create_task(self.measure_summary_context())
+        except RuntimeError:  # no loop to run it on
+            return
+
+    async def stop_summary_measure(self) -> None:
+        task = self.summary_measure
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def measure_summary_context(self) -> None:
+        """A local summary model enabled before the capability test measured contexts has none saved: measure it now
+        (`probe.measure_context`) and save `context_length` and `context_source` on that one model. Nothing for a
+        hosted provider or a model whose context has a source. Never raises (but a cancel)."""
+        try:
+            await self._measure_summary_context()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - a failed measurement leaves the model as it was
+            logging.getLogger(__name__).warning("summary context measurement failed: %s", type(e).__name__)
+
+    async def _measure_summary_context(self) -> None:
+        choice, store = self.model_roles().summary, self.provider_store
+        if choice is None or store is None:
+            return
+        try:
+            e = store.get(choice.provider)
+        except ProviderStoreError:
+            return
+        model = e.model(choice.model)
+        if not e.local() or model is None or model.context_source:
+            return
+        secret = store.secret(e.id)
+        base_url, raw_key = e.base_url, secret.reveal() if secret else None
+        http = OpenRouterHttp(secret, base_url=base_url, timeout=CONTEXT_TIMEOUT, transport=self.probes.transport)
+        reader = lmstudio.new_client()
+
+        async def read_loaded(model_id: str) -> int | None:
+            return await local_context.loaded_context(base_url, raw_key, model_id, reader)
+        try:
+            n, source, _ = await measure_context(http, model.id, read_loaded)
+        finally:
+            await http.aclose()
+            await reader.aclose()
+        try:
+            cur = store.get(e.id)
+        except ProviderStoreError:
+            return
+        now = store.secret(e.id)
+        if (cur.base_url, now.reveal() if now else None) != (base_url, raw_key):  # what was learned is about the old one
+            return
+        saved = cur.model(model.id)
+        if saved is None:  # no longer enabled: never bring it back
+            return
+        if n is not None:
+            fixed = replace(saved, context_length=n, context_source=source)
+            store.set_models(e.id, [fixed if m.id == saved.id else m for m in cur.models])
+        self.ledger.append(Kind.settings, "", "", event="summary_context", model=model.id, context=n, source=source)
 
     def _tuner_client(self) -> Any:
         """The CaseMark connector's client: no proxy from the environment, no redirect followed; closed at shutdown."""
@@ -2262,6 +2328,7 @@ def create_app(h: Harness) -> FastAPI:
             h.ledger.append(Kind.phones, "", "", event="read_only")
         keeping_phones = asyncio.create_task(keep_phones())
         tailscaling = asyncio.create_task(h.tailscale.run(stop))  # Tailscale's state now and every 60 s
+        h.start_summary_measure()  # a local summary model enabled before contexts were measured has none saved
         try:
             yield
         finally:
@@ -2298,6 +2365,7 @@ def create_app(h: Harness) -> FastAPI:
             await h.telnyx.close()
             await h.sonos.close()
             await h.speakers.close()
+            await h.stop_summary_measure()
             await h.close_summary_context()
             await h.close_tuner()  # after the dreamer: its pass may still be reading from CaseMark
             if h.speech is not None:
@@ -2765,6 +2833,7 @@ def create_app(h: Harness) -> FastAPI:
         except ProviderStoreError as ex:
             raise HTTPException(422, str(ex)) from None
         roles.save(h.config.vault_root)
+        h.start_summary_measure()  # a local summary model with no context saved is tested in the background
         if roles.dream != cur.dream and h.dreamer is not None:  # a new dreaming model (or none) deserves a fresh try
             h.dreamer.reset_attempts()
         h.ledger.append(Kind.settings, "", "", event="models", **{k: v for k, v in roles.to_dict().items()})

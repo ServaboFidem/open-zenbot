@@ -230,3 +230,168 @@ async def test_the_harness_reads_the_saved_summary_model_fresh(vault, tmp_path):
     async with api(h) as c:
         body = (await c.get("/settings/models/summary/context")).json()
     assert body["context"] == 1_000_000 and body["context_source"] == "listing" and body["ceiling"] is None
+
+
+# -- measuring a chosen local summary model's context -------------------------------------------------------
+
+import json  # noqa: E402
+
+import pytest  # noqa: E402
+
+from src.harness.model_roles import Choice, ModelRoles  # noqa: E402
+from src.providers import lmstudio  # noqa: E402
+
+
+def measuring(vault: Path, tmp_path: Path, monkeypatch, *, loaded: int | None = 4096, source: str | None = None,
+              kind: str = "openai-compatible", gate=None, mcp: bool = False):
+    """A harness whose summary role is model `m` on one provider, with stand-ins for its LM Studio list and its chat
+    route; the paths each was asked are recorded. `gate` (an async callable) runs before LM Studio answers."""
+    lm_paths: list[str] = []
+    chat_paths: list[str] = []
+
+    async def lm(request: httpx.Request) -> httpx.Response:
+        lm_paths.append(request.url.path)
+        if gate is not None:
+            await gate()
+        if request.url.path != "/api/v1/models":
+            return httpx.Response(404)
+        inst = [{"config": {"context_length": loaded}}] if loaded else []
+        return httpx.Response(200, json={"models": [
+            {"key": "m", "type": "llm", "max_context_length": 32768, "loaded_instances": inst}]})
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        chat_paths.append(request.url.path)
+        return httpx.Response(500)
+
+    monkeypatch.setattr(lmstudio, "new_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(lm)))
+    if mcp:
+        (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path, shell_cwd=tmp_path / "workspace",
+                        **({"mcp_config": tmp_path / "mcp.json"} if mcp else {}))
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+    h.probes.transport = httpx.MockTransport(chat)
+    store = h.provider_store
+    if kind == "openrouter":
+        e = store.add("OR", "openrouter", "https://openrouter.ai/api/v1", key="k-123456789")
+    else:
+        e = store.add("Local", kind, LOCAL, no_key=True)
+    store.set_models(e.id, [ModelInfo(id="m", name="m", kinds=["text"],
+                                      context_length=8192 if source else None, context_source=source),
+                            ModelInfo(id="other", name="other", kinds=["text"])])
+    ModelRoles(summary=Choice(e.id, "m")).save(vault)
+    return h, e.id, lm_paths, chat_paths
+
+
+def measured(h: Harness) -> list[dict]:
+    return [e.data for e in h.ledger.iter() if e.kind == "settings" and e.data.get("event") == "summary_context"]
+
+
+@pytest.mark.real_summary_measure
+async def test_a_local_summary_model_without_a_context_is_measured(vault, tmp_path, monkeypatch):
+    h, pid, lm_paths, chat_paths = measuring(vault, tmp_path, monkeypatch)
+    await h.measure_summary_context()
+    saved = h.provider_store.get(pid)
+    assert (saved.model("m").context_length, saved.model("m").context_source) == (4096, "loaded")
+    assert saved.model("other").context_source is None  # only the summary model is changed
+    assert [m.id for m in saved.models] == ["m", "other"]
+    assert lm_paths and not chat_paths  # the loaded context answered: no long request
+    assert measured(h) == [{"event": "summary_context", "model": "m", "context": 4096, "source": "loaded"}]
+
+
+@pytest.mark.real_summary_measure
+async def test_choosing_the_summary_model_starts_the_measurement(vault, tmp_path, monkeypatch):
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch)
+    ModelRoles().save(vault)  # nothing chosen yet
+    monkeypatch.setitem(registry._factories, "openai-compatible", lambda **kw: _local_provider())
+    async with api(h) as c:
+        r = await c.put("/settings/models", json={"chat": {"provider": pid, "model": "m"}, "scorer": "",
+                                                  "summary": {"provider": pid, "model": "m"}})
+        assert r.status_code == 200, r.text
+    assert h.summary_measure is not None
+    await h.summary_measure
+    assert h.provider_store.get(pid).model("m").context_source == "loaded"
+
+
+@pytest.mark.real_summary_measure
+async def test_harness_start_measures_the_summary_model_already_chosen(vault, tmp_path, monkeypatch):
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch, mcp=True)
+    app = create_app(h)
+    async with app.router.lifespan_context(app):
+        assert h.summary_measure is not None
+        await h.summary_measure
+    assert h.provider_store.get(pid).model("m").context_source == "loaded"
+
+
+@pytest.mark.real_summary_measure
+async def test_a_model_with_a_source_is_not_measured(vault, tmp_path, monkeypatch):
+    h, pid, lm_paths, chat_paths = measuring(vault, tmp_path, monkeypatch, source="listing")
+    await h.measure_summary_context()
+    assert not lm_paths and not chat_paths
+    assert h.provider_store.get(pid).model("m").context_source == "listing" and measured(h) == []
+
+
+@pytest.mark.real_summary_measure
+async def test_a_hosted_summary_model_is_not_measured(vault, tmp_path, monkeypatch):
+    h, pid, lm_paths, chat_paths = measuring(vault, tmp_path, monkeypatch, kind="openrouter")
+    await h.measure_summary_context()
+    assert not lm_paths and not chat_paths
+    assert h.provider_store.get(pid).model("m").context_source is None and measured(h) == []
+
+
+@pytest.mark.real_summary_measure
+async def test_a_provider_changed_while_measuring_saves_nothing(vault, tmp_path, monkeypatch):
+    reached, go = asyncio.Event(), asyncio.Event()
+
+    async def gate() -> None:
+        reached.set()
+        await go.wait()
+
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch, gate=gate)
+    h.start_summary_measure()
+    task = h.summary_measure
+    await asyncio.wait_for(reached.wait(), 5)
+    h.provider_store.update(pid, base_url="http://127.0.0.1:4321/v1")
+    go.set()
+    await task
+    assert h.provider_store.get(pid).model("m").context_source is None and measured(h) == []
+
+
+@pytest.mark.real_summary_measure
+async def test_a_model_disabled_while_measuring_is_not_brought_back(vault, tmp_path, monkeypatch):
+    reached, go = asyncio.Event(), asyncio.Event()
+
+    async def gate() -> None:
+        reached.set()
+        await go.wait()
+
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch, gate=gate)
+    h.start_summary_measure()
+    task = h.summary_measure
+    await asyncio.wait_for(reached.wait(), 5)
+    h.provider_store.set_models(pid, [ModelInfo(id="other", name="other", kinds=["text"])])
+    go.set()
+    await task
+    assert [m.id for m in h.provider_store.get(pid).models] == ["other"]
+
+
+@pytest.mark.real_summary_measure
+async def test_one_measurement_at_a_time_and_it_never_raises(vault, tmp_path, monkeypatch):
+    from src.harness import api as api_module
+
+    calls = 0
+
+    async def broken(*a, **kw):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(api_module, "measure_context", broken)
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch)
+    h.start_summary_measure()
+    first = h.summary_measure
+    h.start_summary_measure()
+    assert h.summary_measure is first
+    await first  # the failure is logged, never raised
+    assert calls == 1 and h.provider_store.get(pid).model("m").context_source is None

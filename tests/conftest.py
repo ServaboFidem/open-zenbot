@@ -94,6 +94,22 @@ def _kokoro_inert(monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_agent_probe: run agent_clis.probe for real (against fake CLIs)")
+    config.addinivalue_line("markers", "real_summary_measure: run Harness.measure_summary_context (against stand-ins)")
+
+
+@pytest.fixture(autouse=True)
+def _summary_measure_inert(request, monkeypatch):
+    """The harness measures a local summary model's context at start and when the summary role is chosen; that
+    sends a long request to the provider. No test may send one: the measurement does nothing, unless the test is
+    marked `real_summary_measure` and passes its own stand-ins (`h.probes.transport`, `lmstudio.new_client`)."""
+    if request.node.get_closest_marker("real_summary_measure"):
+        return
+    from src.harness.api import Harness
+
+    async def nothing(self) -> None:
+        return None
+
+    monkeypatch.setattr(Harness, "measure_summary_context", nothing)
 
 
 @pytest.fixture(autouse=True)
