@@ -9,7 +9,7 @@ access:
   - shell
 steps:
   - Pick the library from the quick reference below (pypdf, pdfplumber, reportlab) and write a short python script.
-  - For forms, read forms.md and run this skill's scripts with python from skills/anthropic/pdf in the harness repo.
+  - For forms, read forms.md and run this skill's scripts with python from its folder.
   - Check the result by reading it back, or by rendering pages when a tool for that is available.
 validation:
   - The output opens with pypdf and holds what was asked for.

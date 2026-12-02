@@ -6,7 +6,7 @@ access:
 - shell
 steps:
 - Follow the instructions below.
-- Its reference files live at skills/wondelai/hooked-ux/references/ in the harness repo; read one with the shell only when the instructions point to it.
+- Its reference files are in references/ in its folder; read one with the shell only when the instructions point to it.
 band_width: 0.1
 ---
 <!-- Vendored from wondelai/skills (https://github.com/wondelai/skills), hooked-ux v1.5.1, MIT: see LICENSE and NOTICE.md in skills/wondelai/. The frontmatter above is this harness's; the instructions below are as vendored. Paths are relative to skills/wondelai/hooked-ux/. -->

@@ -9,7 +9,7 @@ access:
   - shell
 steps:
   - Follow the process below. A skill for this harness is a directory under skills/ whose SKILL.md frontmatter has name and use (the loader rejects a skill without a use line) plus inputs, access, steps, validation, return, and band_width; see skills/example-brief/SKILL.md.
-  - Run this skill's scripts with python from skills/anthropic/skill-creator in the harness repo (package_skill.py zips a skill). quick_validate.py checks Anthropic's frontmatter and rejects this harness's keys, so check a harness skill with its loader instead: uv run python -c "from pathlib import Path; from src.skills.loader import load_skill; r = load_skill(Path('skills/NAME')); print(r.state, r.reason, r.detail)".
+  - Run this skill's scripts with python from its folder (package_skill.py zips a skill). quick_validate.py checks Anthropic's frontmatter and rejects this harness's keys, so check a harness skill with its loader instead: uv run python -c "from pathlib import Path; from src.skills.loader import load_skill; r = load_skill(Path('skills/NAME')); print(r.state, r.reason, r.detail)".
   - The eval loop (run_eval, run_loop, aggregate_benchmark, the viewer) drives Claude Code's `claude -p` and subagents; skip it where that CLI is not available and say so.
 validation:
   - The new or changed skill loads in this harness (the loader reports added).

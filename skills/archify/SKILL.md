@@ -11,7 +11,7 @@ access:
 steps:
   - Choose the artifact (native diagram or explainer) and the diagram type from the request.
   - Author the candidate JSON from the requirements (or Mermaid plus repository evidence), reading the type schema and example first.
-  - Run this skill's CLI with node from skills/archify in the harness repo (finalize validates, delivers, checks, and browser-checks).
+  - Run this skill's CLI with node from its folder (finalize validates, delivers, checks, and browser-checks).
   - Report the HTML link with reading notes, and keep any update notice the receipt requires.
 validation:
   - The finalize receipt passes for the delivered HTML.

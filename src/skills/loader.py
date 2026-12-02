@@ -68,6 +68,9 @@ class Skill:
             lines.append("Inputs: " + "; ".join(_fmt(i) for i in self.inputs))
         if self.access:
             lines.append("Access: " + ", ".join(self.access))
+        if self.path:
+            # A bot's shell starts in its workspace, not here: the full path is how it finds the skill's own files.
+            lines.append(f"Folder: {Path(self.path).resolve().parent} (the files this skill names are relative to it)")
         if self.steps:
             lines.append("Steps:")
             lines.extend(f"{n}. {s}" for n, s in enumerate(self.steps, 1))
