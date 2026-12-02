@@ -6,7 +6,7 @@ access:
 - shell
 steps:
 - Follow the instructions below.
-- Its reference files are in references/ in its folder; read one with the shell only when the instructions point to it.
+- Its reference files are in references/ in its folder; read one with the files tools (else the shell) only when the instructions point to it.
 - Run its scripts with python from its folder.
 band_width: 0.1
 ---

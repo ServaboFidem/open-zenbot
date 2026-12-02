@@ -284,3 +284,27 @@ async def test_harness_attaches_a_vault_file_and_starts_in_its_workspace(tmp_pat
     assert h.attachable(str(vault / "docs" / "beekeeping.html")) == (vault / "docs" / "beekeeping.html").resolve()
     assert h.rooms.attachable == h.attachable
     assert isinstance(h.attachable(str(tmp_path / "vault-ledger" / "ledger.jsonl")), str)
+
+
+def test_the_shell_check_sees_the_shipped_skills_read_only_and_vault_skills_still_private(tmp_path, monkeypatch):
+    """A bot reads a shipped skill's own files with the shell: the decider is shown that folder as read-only, so
+    the read is judged as one of a folder bots may read (the ledger's pause: `reads` no at 0.72, the skills folder
+    in no list). `<vault>-skills/` stays private to the shell, named or not: writing it gives a bot a skill."""
+    from src.harness.api import Harness
+    from src.skills.catalog import Catalog
+    from src.vault_settings import user_skills_dir
+
+    monkeypatch.delenv("ZEN_SHELL_CWD", raising=False)
+    vault, shipped = tmp_path / "vault", tmp_path / "repo" / "skills"
+    vault.mkdir()
+    (shipped / "typography" / "skills").mkdir(parents=True)
+    h = Harness(config=HarnessConfig(vault_root=vault, skills_dir=shipped), provider=ScriptedProvider(),
+                ledger=Ledger(vault), catalog=Catalog())
+    f = h.reach()
+    assert shipped.resolve() in f.read_only and shipped.resolve() not in f.full
+    assert user_skills_dir(vault) in f.private and user_skills_dir(vault) not in f.read_only
+    state = h.loop.write_check.state(f"ls -R {shipped}/typography/skills")
+    assert str(shipped.resolve()) in state["read_only_folders"]
+    assert named_protected(f"cat {shipped}/typography/SKILL.md", f.private) is None
+    assert named_protected(f"cat {user_skills_dir(vault)}/x/SKILL.md", f.private) == str(user_skills_dir(vault))
+    assert h.reach().read_only.count(shipped.resolve()) == 1  # read fresh, added once
