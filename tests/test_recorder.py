@@ -211,6 +211,24 @@ async def test_replay_runs_the_draft_headless_on_the_mock_provider(ledger: Ledge
     assert provider.calls[1][-1].role == "tool" and "ok navigate" in provider.calls[1][-1].content
 
 
+async def test_replay_offers_only_the_browser_and_refuses_the_shell(ledger: Ledger, tmp_path: Path):
+    # a replay reads web pages, so a page must not be able to steer it into a shell command: none is offered or run
+    rec, _ = make(ledger)
+    await rec.start("export invoices")
+    invoice_flow(rec)
+    recording = await rec.stop()
+    res = draft_skill(recording, name="Export invoices", use="u", skills_dir=tmp_path)
+    marker = tmp_path / "ran"
+    provider = ScriptedProvider([
+        completion(calls=[("c1", "shell", {"command": f"touch {marker}"})]),
+        completion("Done."),
+    ])
+    await replay(res.skill, provider, FakeDriver(), ledger, cwd=tmp_path)
+    assert provider.tools[0] == ["browser"]
+    assert not marker.exists()
+    assert provider.calls[1][-1].content == "error: shell is not available to this bot"
+
+
 @pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live: needs OPENROUTER_API_KEY")
 async def test_replay_live_on_openrouter(ledger: Ledger, tmp_path: Path):
     import src.providers.openrouter  # noqa: F401 - registers the provider
