@@ -593,10 +593,10 @@ async def test_no_more_than_four_summary_requests_at_once():
     assert out.pieces > 4 and len(provider.calls) == out.pieces
     assert provider.most_in_flight <= 4
 
-    # with the context unknown, every piece goes at once, as today
+    # with the context unknown (a hosted model) too: 9 to 17 at once drew 429s from OpenRouter
     unknown = CountingProvider(max_user=10**9, delay=0.01)
     out = await Generator(unknown, chunk_chars=4_000).compact_and_fold(big, "", goal="g")
-    assert out.pieces > 4 and unknown.most_in_flight == out.pieces
+    assert out.pieces > 4 and len(unknown.calls) == out.pieces and unknown.most_in_flight == 4
 
 
 # -- final review -----------------------------------------------------------
@@ -635,3 +635,59 @@ async def test_fit_stops_after_six_passes():
     with pytest.raises(ContextTooSmall):
         await gen._fit(["t" * 20_000], 30_000, 100, None)
     assert len(provider.calls) == MAX_FIT_PASSES == 6
+
+
+# -- waiting after a failure --------------------------------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_a_failure_waits_before_the_next_try_longer_each_time_in_a_row(ledger: Ledger):
+    """A summary model that times out was tried before every step, 120 s each (18 times in one task)."""
+    from src.context.compaction import RETRY_WAITS
+
+    provider = ScriptedProvider([ProviderUnavailable("timeout")] * 4 + [completion("summary")])
+    clock = Clock()
+    c = Compactor(Generator(provider), ledger, CompactionConfig(budget_chars=1_000, keep_recent_turns=2), clock=clock)
+    msgs = transcript(6)
+
+    async def go():
+        return await c.maybe_compact(msgs, BLOCK, bot_id="b", session_id="s")
+
+    res = await go()
+    assert res.error and len(provider.calls) == 1
+    assert ledger.tail(kind="compaction")[-1].data["retry_in_s"] == RETRY_WAITS[0] == 300
+    clock.now += 299
+    res = await go()  # still waiting: nothing sent, nothing written, the history kept
+    assert res.messages is msgs and not res.compacted and not res.error and len(provider.calls) == 1
+    assert len(ledger.tail(kind="compaction")) == 1
+    for n, wait in ((2, 900), (3, 1800), (4, 1800)):  # longer for each failure in a row, then 30 minutes each
+        clock.now = c.wait_until
+        await go()
+        assert len(provider.calls) == n and ledger.tail(kind="compaction")[-1].data["retry_in_s"] == wait
+    clock.now = c.wait_until
+    assert (await go()).compacted and (c.failures, c.wait_until) == (0, 0.0)  # a success ends the wait
+
+
+async def test_the_wait_holds_for_every_session(ledger: Ledger):
+    provider = ScriptedProvider([ProviderUnavailable("offline"), completion("summary")])
+    c = make(provider, ledger, budget=1_000)
+    await c.maybe_compact(transcript(6), BLOCK, bot_id="b", session_id="s1")
+    res = await c.maybe_compact(transcript(6), BLOCK, bot_id="other", session_id="s2")
+    assert not res.compacted and len(provider.calls) == 1  # the model is down for every session
+
+
+async def test_a_context_overrun_waits_too(ledger: Ledger):
+    provider = RefusingProvider(max_user=-1, n_ctx=4096)
+    c = fitted(provider, ledger, FakeContext(None))
+    await c.maybe_compact(transcript(6), BLOCK, bot_id="b", session_id="s")
+    sent = len(provider.calls)
+    assert ledger.tail(kind="compaction")[-1].data["retry_in_s"] == 300
+    await c.maybe_compact(transcript(6), BLOCK, bot_id="b", session_id="s")
+    assert len(provider.calls) == sent
