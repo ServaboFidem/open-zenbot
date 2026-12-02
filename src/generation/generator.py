@@ -163,11 +163,10 @@ MAX_FIT_PASSES = 6  # re-summarising passes `_fit` may make before the context c
 RETRY_RATE = 2.0  # characters a token for a retry the refusal did not measure, when the limit is unchanged
 
 
-async def _all(coros: list[Any], at_once: int | None = None) -> list[Any]:
-    """Run in parallel, at most `at_once` at a time when given; when one fails, cancel the
+async def _all(coros: list[Any], gate: asyncio.Semaphore | None = None) -> list[Any]:
+    """Run in parallel, each holding a slot of `gate` when given; when one fails, cancel the
     rest so no more of them is sent."""
-    if at_once is not None:
-        gate = asyncio.Semaphore(at_once)
+    if gate is not None:
 
         async def gated(c: Any) -> Any:
             try:
@@ -203,6 +202,14 @@ class Generator:
         self.model = model
         self.chunk_chars = chunk_chars
         self.context = context
+        self._gate: asyncio.Semaphore | None = None  # made on first use, inside the running loop
+
+    def _requests(self) -> asyncio.Semaphore:
+        """The one limit of AT_ONCE requests in flight that every compact_and_fold on this generator shares
+        (several sessions compacting at once on the one summary model included)."""
+        if self._gate is None:
+            self._gate = asyncio.Semaphore(AT_ONCE)
+        return self._gate
 
     async def _ask(self, system: str, user: str, step: str) -> str:
         """`step` names the Langfuse generation unless a caller already named the work (compaction does)."""
@@ -291,12 +298,14 @@ class Generator:
                       rate: float = CHARS_PER_TOKEN) -> Fitted:
         """One try: pieces sized for `limit` tokens at `rate` characters a token and the model's
         answer budget (unknown: 16,000 characters), never above the ceiling a timeout set,
-        summarised in parallel (at most AT_ONCE at a time, whatever the model) and joined as
+        summarised in parallel (at most AT_ONCE at a time, whatever the model, shared with every other
+        compact_and_fold on this generator) and joined as
         Part N of M, then folded into `previous` in a request that fits. A request that times
         out, or one refused with a 4xx that is no parsed length refusal after a text over
         MAX_PIECE was sent (`_halves`), halves the ceiling from the largest text this try sent
         (`context.timed_out`), and the error is raised as it is."""
-        at_once = AT_ONCE
+        gate = self._requests()
+        binding = self.context.binding() if self.context is not None else None  # a timeout counts for this model only
         ceiling = self.context.ceiling() if self.context is not None else None
         max_output = self.context.max_output() if self.context is not None else None
         largest = 0  # the longest request text this try has sent
@@ -311,17 +320,18 @@ class Generator:
             if ceiling is not None:
                 piece, fold_piece = min(piece, ceiling), min(fold_piece, ceiling)
             chunks = self.chunk(rendered, piece)
-            parts = _parts(await _all([self._summarize_sent(c, goal, sent) for c in chunks], at_once)) if chunks else []
+            parts = _parts(await _all([self._summarize_sent(c, goal, sent) for c in chunks], gate)) if chunks else []
             latest = "\n\n".join(parts)
             if not latest or not previous:
                 return Fitted(latest or previous, False, len(chunks), limit, retried, ceiling)
             if (limit is not None or ceiling is not None) and len(previous) + len(latest) > fold_piece:
                 # (an unknown limit with no ceiling folds in one call, as before) each brought under
                 # half a fold piece, so the two together fit one
-                previous = await self._fit([previous], piece, fold_piece // 2, goal, at_once, sent)
-                latest = await self._fit(parts, piece, fold_piece // 2, goal, at_once, sent)
-            sent(len(previous) + len(latest))
-            summary = await self._ask(FOLD_SYSTEM, _fold_user(previous, latest), "fold-summaries")
+                previous = await self._fit([previous], piece, fold_piece // 2, goal, gate, sent)
+                latest = await self._fit(parts, piece, fold_piece // 2, goal, gate, sent)
+            async with gate:
+                sent(len(previous) + len(latest))
+                summary = await self._ask(FOLD_SYSTEM, _fold_user(previous, latest), "fold-summaries")
             return Fitted(summary, True, len(chunks), limit, retried, ceiling)
         except ContextTooSmall:
             if limit is None:  # no known context (a hosted model's, under a timeout's ceiling): an ordinary failure
@@ -329,11 +339,11 @@ class Generator:
             raise ContextOverrun(Overrun(limit, None)) from None
         except ProviderError as e:
             if self.context is not None and _halves(e, largest):
-                self.context.timed_out(largest)
+                self.context.timed_out(largest, binding)
             raise
 
     async def _fit(self, texts: list[str], piece: int, target: int, goal: str | None,
-                   at_once: int | None = None, sent: Callable[[int], None] | None = None) -> str:
+                   gate: asyncio.Semaphore | None = None, sent: Callable[[int], None] | None = None) -> str:
         """Summarise `texts` again, adjacent ones packed into requests of at most `piece`
         characters, until they join to at most `target`. Raises ContextTooSmall when a pass
         does not shorten the joined text: the length falls on every pass that goes on, so a
@@ -349,7 +359,7 @@ class Generator:
             if passes == MAX_FIT_PASSES:
                 break
             last = len(joined)
-            texts = await _all([self._summarize_sent(g, goal, sent) for g in self._pack(texts, piece)], at_once)
+            texts = await _all([self._summarize_sent(g, goal, sent) for g in self._pack(texts, piece)], gate)
         raise ContextTooSmall("the summaries need too many passes to fit the context")
 
     async def _summarize_sent(self, text: str, goal: str | None, sent: Callable[[int], None] | None) -> str:

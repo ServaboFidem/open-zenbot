@@ -269,3 +269,48 @@ async def test_a_learned_limit_makes_the_next_limit_read_the_server_again():
     ctx.learn(Overrun(2048, 5000))
     assert await ctx.limit() == 2048
     assert server.calls > n
+
+
+async def test_a_rebind_during_a_read_sends_nothing_to_the_new_provider_and_keeps_its_cache_clean():
+    import asyncio
+
+    a, b = entry(url="http://127.0.0.1:1234/v1", id="a"), entry(url="http://127.0.0.1:5678/v1", id="b")
+    keys = {"now": "key-a"}
+    seen: list[tuple[int, str, str | None]] = []
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.port, request.url.path, request.headers.get("authorization")))
+        if len(seen) == 1:
+            started.set()
+            await release.wait()
+        if request.url.port == 5678 and request.url.path == "/api/v1/models":
+            return httpx.Response(200, json=v1(("mb", "llm", 32768, 8192)))
+        return httpx.Response(404)  # A answers none of LM Studio's routes: the old code went on to llama.cpp's
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    ctx = SummaryContext(entry=a, model="ma", key=lambda: keys["now"], client=client, clock=Clock())
+    pending = asyncio.ensure_future(ctx.limit())
+    await started.wait()
+    ctx.rebind(b, "mb")
+    keys["now"] = "key-b"
+    release.set()
+    await pending
+    assert not [s for s in seen if s[0] == 5678]  # the stale read stopped: nothing to B at all
+    assert not [s for s in seen if s[2] == "Bearer key-a" and s[0] != 1234]
+    st = await ctx.status(fresh=False, enabled=set())  # B's cache was left empty, so this reads B itself
+    assert st["loaded_context"] == 8192 and st["context"] == 8192
+    assert ("/api/v1/models" in [p for port, p, auth in seen if port == 5678 and auth == "Bearer key-b"])
+    await client.aclose()
+
+
+async def test_a_timeout_from_before_a_rebind_leaves_the_new_models_ceiling_alone():
+    ctx = make(Server(None))
+    before = ctx.binding()
+    ctx.rebind(entry(), "other")
+    ctx.timed_out(100_000, binding=before)
+    assert ctx.ceiling() is None
+    ctx.timed_out(100_000, binding=ctx.binding())
+    assert ctx.ceiling() == 50_000
+    ctx.rebind(entry(), "other")  # the same binding: a timeout from before still counts
+    assert ctx.binding() == before + 1

@@ -327,9 +327,13 @@ class FakeContext:
         self.learned: list[Overrun] = []
         self.timeouts: list[int] = []
         self._ceiling: int | None = None
+        self.bound = 0  # SummaryContext's binding number
 
     async def limit(self) -> int | None:
         return self._limit
+
+    def binding(self) -> int:
+        return self.bound
 
     def learn(self, o: Overrun) -> None:
         self.learned.append(o)
@@ -342,7 +346,9 @@ class FakeContext:
     def ceiling(self) -> int | None:
         return self._ceiling
 
-    def timed_out(self, piece: int) -> None:
+    def timed_out(self, piece: int, binding: int | None = None) -> None:
+        if binding is not None and binding != self.bound:
+            return
         self.timeouts.append(piece)
         current = self._ceiling if self._ceiling is not None else piece
         self._ceiling = max(16_000, min(piece, current) // 2)
@@ -893,3 +899,79 @@ async def test_an_unknown_context_under_a_ceiling_that_cannot_shrink_is_no_overr
     e = ledger.tail(kind="compaction", session_id="s")[0]
     assert e.data["ok"] is False and "overrun" not in e.data and e.data["ceiling"] == 20_000
     assert e.data["error"].startswith("ContextTooSmall")
+
+
+async def test_a_timeout_from_a_try_started_before_a_rebind_leaves_the_new_models_ceiling_alone():
+    from src.harness.summary_context import SummaryContext
+    from src.providers.store import ProviderEntry
+
+    hosted = ProviderEntry(id="or", name="OpenRouter", kind="openrouter", base_url="https://openrouter.ai/api/v1")
+    ctx = SummaryContext(entry=hosted, model="old", key=lambda: None, client=None)
+
+    class Rebinding(TimingOutProvider):
+        async def complete(self, messages, *, tools=None, model=None, session_id=None):
+            ctx.rebind(hosted, "new")  # the summary model changes while this request is out
+            return await super().complete(messages, tools=tools, model=model, session_id=session_id)
+
+    with pytest.raises(ProviderUnavailable):
+        await Generator(Rebinding(max_user=0), context=ctx).compact_and_fold("x" * 40_000, "", goal=None)
+    assert ctx.model == "new" and ctx.ceiling() is None
+
+
+class GatedProvider:
+    """Counts the requests in flight; each waits until `release` is set (or answers at once when `open`)."""
+
+    kind = "mock"
+
+    def __init__(self):
+        self.in_flight = self.most = self.started = 0
+        self.release = asyncio.Event()
+
+    async def complete(self, messages, *, tools=None, model=None, session_id=None):
+        self.in_flight += 1
+        self.started += 1
+        self.most = max(self.most, self.in_flight)
+        try:
+            await self.release.wait()
+            return completion("short summary")
+        finally:
+            self.in_flight -= 1
+
+    async def probe(self) -> bool:
+        return True
+
+
+async def _settle(n: int = 20) -> None:
+    for _ in range(n):
+        await asyncio.sleep(0)
+
+
+async def test_two_compactions_on_one_generator_share_the_four_request_limit():
+    provider = GatedProvider()
+    gen = Generator(provider, context=FakeContext(None))
+    rendered = "a line of the transcript\n" * 5_000  # 125,000 characters: 8 pieces each
+    a = asyncio.ensure_future(gen.compact_and_fold(rendered, "earlier", goal=None))
+    b = asyncio.ensure_future(gen.compact_and_fold(rendered, "earlier", goal=None))
+    await _settle()
+    assert provider.in_flight == 4
+    provider.release.set()
+    await asyncio.gather(a, b)
+    assert provider.most == 4 and provider.started == 2 * (8 + 1)
+
+
+async def test_a_cancelled_compaction_gives_back_its_slots():
+    provider = GatedProvider()
+    gen = Generator(provider, context=FakeContext(None))
+    rendered = "a line of the transcript\n" * 5_000
+    a = asyncio.ensure_future(gen.compact_and_fold(rendered, "", goal=None))
+    await _settle()
+    assert provider.in_flight == 4
+    a.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await a
+    assert provider.in_flight == 0
+    b = asyncio.ensure_future(gen.compact_and_fold(rendered, "", goal=None))
+    await _settle()
+    assert provider.in_flight == 4  # every slot came back
+    provider.release.set()
+    await b

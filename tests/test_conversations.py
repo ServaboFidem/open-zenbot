@@ -444,7 +444,10 @@ class _Context:
     def ceiling(self):
         return None
 
-    def timed_out(self, piece):
+    def binding(self):
+        return 0
+
+    def timed_out(self, piece, binding=None):
         pass
 
 

@@ -42,7 +42,8 @@ class ContextOverrun(Exception):
 
 class ContextSource(Protocol):
     """Where the usable window comes from, what a refusal teaches it, the model's answer
-    budget, and the cap on a request's size that timeouts have set."""
+    budget, and the cap on a request's size that timeouts have set; `binding` numbers the
+    bound model, so a timeout from a request sent to an earlier one is ignored."""
 
     async def limit(self) -> int | None: ...
 
@@ -52,7 +53,9 @@ class ContextSource(Protocol):
 
     def ceiling(self) -> int | None: ...
 
-    def timed_out(self, piece: int) -> None: ...
+    def binding(self) -> int: ...
+
+    def timed_out(self, piece: int, binding: int | None = None) -> None: ...
 
 
 _REFUSAL = re.compile(r"exceed_context_size_error|exceeds the available context size")

@@ -32,6 +32,7 @@ class SummaryContext:
         self._client = client
         self._clock = clock
         self._ttl = ttl
+        self._binding = 0  # bumped when the bound provider or model changes: a read or timeout from before is dropped
         self._reset()
 
     @property
@@ -64,14 +65,20 @@ class SummaryContext:
         if not fresh and self._read_at is not None and self._clock() - self._read_at < self._ttl:
             return self._models
         assert self._entry is not None
-        key = self._key()
-        self._models = await read_models(self._entry.base_url, key, self._client)
-        bound = self._bound()
+        # the binding as it is now, for every request of this read: a rebind meanwhile must not send this
+        # provider's key to another, nor store this model's numbers for the next
+        binding, base_url, model, key = self._binding, self._entry.base_url, self._model, self._key()
+        models = await read_models(base_url, key, self._client)
+        if binding != self._binding:
+            return self._models
+        bound = find(models, model) if models is not None else None
         if bound is not None and bound.loaded_context:
-            self._live = bound.loaded_context
+            live = bound.loaded_context
         else:
-            self._live = await loaded_context(self._entry.base_url, key, self._model, self._client)
-        self._read_at = self._clock()
+            live = await loaded_context(base_url, key, model, self._client)
+            if binding != self._binding:
+                return self._models
+        self._models, self._live, self._read_at = models, live, self._clock()
         return self._models
 
     def _bound(self) -> LmModel | None:
@@ -110,9 +117,15 @@ class SummaryContext:
     def ceiling(self) -> int | None:
         return self._ceiling
 
-    def timed_out(self, piece: int) -> None:
+    def binding(self) -> int:
+        """The current binding's number: what a request started now passes to `timed_out`."""
+        return self._binding
+
+    def timed_out(self, piece: int, binding: int | None = None) -> None:
         """A request of `piece` characters timed out: halve the ceiling (from the piece, or the ceiling when lower),
-        never below MAX_PIECE."""
+        never below MAX_PIECE. A timeout from a request sent under another binding (`binding`) is ignored."""
+        if binding is not None and binding != self._binding:
+            return
         current = self._ceiling if self._ceiling is not None else piece
         self._ceiling = max(MAX_PIECE, min(piece, current) // 2)
 
@@ -144,6 +157,7 @@ class SummaryContext:
         if same:
             return
         self._model = model
+        self._binding += 1
         self._reset()
 
     def _warning(self, bound: LmModel | None) -> str:
