@@ -180,3 +180,31 @@ async def test_settings_ledger_entry_holds_only_counts(client, vault):
     e = [x for x in found if x.get("kind") == "briefing"]
     assert len(e) == 1
     assert e[0]["data"] == {"event": "settings", "enabled": True, "lines": 2}
+
+
+async def test_text_route_answers_text_and_404_without_a_briefing(parts, client):
+    assert (await client.post("/briefings/morning/text", json={})).status_code == 404
+    assert (await client.post("/briefings/evening/text", json={})).status_code == 404
+    await client.put("/briefings/morning", json=BODY)
+    r = await client.post("/briefings/morning/text", json={})
+    assert r.status_code == 200 and r.json()["text"].startswith("Good morning") and r.json()["built_at"]
+
+
+async def test_text_route_build_failure_is_502_with_a_sentence(parts, client):
+    _, f, _ = parts
+    await client.put("/briefings/morning", json=BODY)
+
+    async def boom():
+        raise RuntimeError("SECRET-FAILURE")
+
+    f.build_hook = boom
+    r = await client.post("/briefings/morning/text", json={})
+    assert r.status_code == 502
+    assert r.json()["detail"] == "This morning's briefing could not be made. Try again in a moment."
+    assert "SECRET" not in r.text
+
+
+async def test_status_items_carry_today(client):
+    await client.put("/briefings/morning", json=BODY)
+    b = (await client.get("/briefings")).json()["briefings"][0]
+    assert set(b["today"]) == {"slot", "until", "sonos_played"}

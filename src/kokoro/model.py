@@ -34,6 +34,7 @@ class ModelFile:
     name: str
     size: int
     sha256: str
+    url: str = ""  # empty: BASE_URL + name
 
 
 BASE_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/"
@@ -74,10 +75,13 @@ def _allowed(url: httpx.URL) -> bool:
 
 
 class KokoroModel:
+    SUBDIR = "kokoro"
+    SOURCE = ""  # the ledger's `source` field, left out when empty
+
     def __init__(self, vault_root: Path, *, transport: httpx.AsyncBaseTransport | None = None,
                  free_bytes: Callable[[Path], int] = _free, ledger: Any = None,
-                 files: tuple[ModelFile, ModelFile] = FILES) -> None:
-        self.dir = models_dir(vault_root) / "kokoro"
+                 files: tuple[ModelFile, ...] = FILES) -> None:
+        self.dir = models_dir(vault_root) / self.SUBDIR
         self.files = files
         self.ledger = ledger
         self._transport = transport
@@ -89,6 +93,9 @@ class KokoroModel:
         self._error = ""
         self._verified: dict[str, tuple[int, int]] = {}  # name: (size, mtime_ns) when its hash last matched
         self._clear_parts()  # a part file left by a crash is never trusted
+
+    def allowed_url(self, url: httpx.URL) -> bool:
+        return _allowed(url)
 
     def path(self, name: str) -> Path:
         return self.dir / name
@@ -211,7 +218,7 @@ class KokoroModel:
         return True
 
     async def _fetch(self, client: httpx.AsyncClient, f: ModelFile) -> None:
-        url = httpx.URL(BASE_URL + f.name)
+        url = httpx.URL(f.url or BASE_URL + f.name)
         hops = 0
         while True:
             async with client.stream("GET", url) as r:
@@ -223,7 +230,7 @@ class KokoroModel:
                         url = httpx.URL(urljoin(str(url), location))
                     except (httpx.InvalidURL, ValueError) as e:
                         raise ModelError("source_changed") from e
-                    if not _allowed(url):
+                    if not self.allowed_url(url):
                         raise ModelError("source_changed")
                     hops += 1
                     continue
@@ -296,4 +303,6 @@ class KokoroModel:
     def _log(self, **data: Any) -> None:
         if self.ledger is not None:
             from src.memory.ledger import Kind  # local, as generation/speech.py does
+            if self.SOURCE:
+                data["source"] = self.SOURCE
             self.ledger.append(Kind.speech, "", "", event="model", **data)

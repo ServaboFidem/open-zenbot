@@ -29,6 +29,7 @@ NOT_READY = {
 NO_BRIEFING = "There is no such briefing."
 BAD_BODY = "The briefing could not be read. Check the days, times, speakers and volume."
 NOT_SAVED = "The briefing could not be saved."
+NOT_MADE = "This morning's briefing could not be made. Try again in a moment."
 
 
 def _parse(kind: str, body: Any, previous: Briefing | None) -> Briefing:
@@ -106,5 +107,17 @@ def briefing_router(service: BriefingService) -> APIRouter:
                 raise HTTPException(404, NO_BRIEFING) from None
             raise HTTPException(409, NOT_READY.get(e.reason, "The briefing is not ready.")) from None
         return service.status()
+
+    @r.post("/{kind}/text")
+    async def text(kind: str, body: NothingIn) -> dict[str, str]:
+        """Today's words for a phone that speaks them itself."""
+        known(kind)
+        try:
+            return await service.phone_text(kind)
+        except NotReady:
+            raise HTTPException(404, NO_BRIEFING) from None
+        except Exception as e:  # noqa: BLE001 - the frames may hold the words
+            log.warning("briefing text for a phone failed: %s", type(e).__name__)
+            raise HTTPException(502, NOT_MADE) from None
 
     return r
