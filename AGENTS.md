@@ -2464,8 +2464,11 @@ Design: `docs/superpowers/specs/2026-12-01-phone-speech-design.md` (git-ignored,
   /speech/phone/files/{name}` streams one file (`no-store`), 404 "No such file." for any name not pinned, 409 "The
   voice is not downloaded on the computer yet." until that file is in place with its pinned size. The phone checks
   each file's SHA-256 itself.
-- **Unverified.** No real download from Hugging Face has run through the harness (the pins and the redirects were
-  recorded by hand on 2026-12-01); no phone has fetched the files from it.
+- **Checked on 2026-12-02** with the owner's Galaxy S22 and the real harness: the download from Hugging Face through
+  `PhononFiles` (ledger `model` `download`, 65,051,089 bytes, `ok`), the phone fetching the four files and checking them,
+  `POST /speech/narrate` for a reply (ledger counts only), and `POST /briefings/morning/text` built once, then answered
+  from the kept text (`built: false`). Not checked: a download cut off part-way, and Hugging Face's redirect hosts as
+  they were on that run (not recorded).
 
 Rules for contributors: the phone fetches nothing but from the computer; the computer fetches only the four pinned
 files, through `PhononFiles`, with its redirect rule. The files route serves only `NAMES`. No text in a `speech` ledger
