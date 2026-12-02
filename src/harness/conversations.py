@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..context.compaction import fit_fields, notify
+from ..context.compaction import failure_fields, fit_fields, notify
 from ..context.fit import ContextOverrun, Overrun
 from ..context.render import render_transcript
 from ..memory.exclusion import exclusion
@@ -429,14 +429,14 @@ class Conversations:
             self.ledger.append(
                 "conversation_fold", conv.owner, "", conversation_id=conv.id, ok=False,
                 error=f"{type(e).__name__}: {e}", folded=conv.folded, chars_before=before,
-                overrun=True, n_ctx=o.n_ctx, n_prompt_tokens=o.n_prompt_tokens,
+                overrun=True, n_ctx=o.n_ctx, n_prompt_tokens=o.n_prompt_tokens, **failure_fields(generator),
             )
             notify(on_overrun, o)
             return False
         except Exception as e:  # noqa: BLE001 - a failed fold must not fail the task
             self.ledger.append(
                 "conversation_fold", conv.owner, "", conversation_id=conv.id, ok=False,
-                error=f"{type(e).__name__}: {e}", folded=conv.folded, chars_before=before,
+                error=f"{type(e).__name__}: {e}", folded=conv.folded, chars_before=before, **failure_fields(generator),
             )
             return False
         conv.summary, conv.folded = fitted.summary, end

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.context.fit import CHARS_PER_TOKEN, ContextOverrun, ContextSource, ContextTooSmall, Overrun, parse_overrun, piece_chars
+from src.context.fit import CHARS_PER_TOKEN, MAX_PIECE, ContextOverrun, ContextSource, ContextTooSmall, Overrun, parse_overrun, piece_chars
 from src.providers import tracing
 from src.providers.interface import Message, Provider, ProviderError, failure_kind
 
@@ -146,6 +146,16 @@ def _overrun(e: ProviderError) -> Overrun:
     if o is None:
         raise e
     return o
+
+
+def _halves(e: ProviderError, largest: int) -> bool:
+    """Whether a failed request should halve the ceiling: a timeout, or a request refused (another 4xx)
+    after a text over MAX_PIECE was sent that is not a length refusal `parse_overrun` reads (a hosted
+    provider's wording is not parsed, so its refusal of a too-large request converges by halving)."""
+    kind = failure_kind(e)
+    if kind == "timeout":
+        return True
+    return kind == "request" and largest > MAX_PIECE and parse_overrun(str(e)) is None
 
 
 AT_ONCE = 4  # summary requests in flight at once, to any model: a hosted one answered 9 to 17 at once with 429s
@@ -283,8 +293,9 @@ class Generator:
         answer budget (unknown: 16,000 characters), never above the ceiling a timeout set,
         summarised in parallel (at most AT_ONCE at a time, whatever the model) and joined as
         Part N of M, then folded into `previous` in a request that fits. A request that times
-        out halves the ceiling from the largest text this try sent (`context.timed_out`), and
-        the error is raised as it is."""
+        out, or one refused with a 4xx that is no parsed length refusal after a text over
+        MAX_PIECE was sent (`_halves`), halves the ceiling from the largest text this try sent
+        (`context.timed_out`), and the error is raised as it is."""
         at_once = AT_ONCE
         ceiling = self.context.ceiling() if self.context is not None else None
         max_output = self.context.max_output() if self.context is not None else None
@@ -313,9 +324,11 @@ class Generator:
             summary = await self._ask(FOLD_SYSTEM, _fold_user(previous, latest), "fold-summaries")
             return Fitted(summary, True, len(chunks), limit, retried, ceiling)
         except ContextTooSmall:
+            if limit is None:  # no known context (a hosted model's, under a timeout's ceiling): an ordinary failure
+                raise
             raise ContextOverrun(Overrun(limit, None)) from None
         except ProviderError as e:
-            if self.context is not None and failure_kind(e) == "timeout":
+            if self.context is not None and _halves(e, largest):
                 self.context.timed_out(largest)
             raise
 

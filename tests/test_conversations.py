@@ -499,3 +499,25 @@ def test_the_attached_line_names_the_page_and_the_site_version(tmp_path, ledger)
          "design": "site", "page": "biography.html"},
         {"id": "a2", "title": "Notes", "path": "x/notes.txt"}])
     assert "(Attached: Karina Mott (biography.html, Version 4); Notes (notes.txt))" in reply_text(ex)
+
+
+async def test_a_failed_fold_carries_the_ceiling(tmp_path, ledger):
+    from src.generation.generator import Generator
+
+    class Ceiling(_Context):
+        def ceiling(self):
+            return 32_000
+
+    convs = make(tmp_path, ledger)
+    conv = _fill(convs, 20)
+    gen = Generator(_SummaryModel(refuse=True), context=Ceiling(None))
+    assert await convs.fold_if_needed(conv, gen, budget_chars=6000, keep=6) is False
+    entry = ledger.tail(kind="conversation_fold")[-1]
+    assert entry.data["ok"] is False and entry.data["overrun"] is True and entry.data["ceiling"] == 32_000
+
+
+async def test_a_failed_fold_without_a_ceiling_has_none(tmp_path, ledger):
+    convs = make(tmp_path, ledger)
+    conv = _fill(convs, 20)
+    assert await convs.fold_if_needed(conv, FakeGenerator(fail=True), budget_chars=1000, keep=6) is False
+    assert "ceiling" not in ledger.tail(kind="conversation_fold")[-1].data

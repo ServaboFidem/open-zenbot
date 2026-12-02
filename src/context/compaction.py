@@ -150,13 +150,14 @@ class Compactor:
         except ContextOverrun as e:  # keep the full history, and say the context was the problem
             err, o = f"{type(e).__name__}: {e}", e.overrun
             self.ledger.append("compaction", bot_id, session_id, ok=False, error=err, before=len(messages), chars=size,
-                               overrun=True, n_ctx=o.n_ctx, n_prompt_tokens=o.n_prompt_tokens, retry_in_s=self._failed())
+                               overrun=True, n_ctx=o.n_ctx, n_prompt_tokens=o.n_prompt_tokens, retry_in_s=self._failed(),
+                               **failure_fields(self.generator))
             notify(self.on_overrun, bot_id, session_id, o)
             return CompactResult(messages, summary, compacted=False, error=err, overrun=o)
         except Exception as e:  # noqa: BLE001 - keep the full history and say so
             err = f"{type(e).__name__}: {e}"
             self.ledger.append("compaction", bot_id, session_id, ok=False, error=err, before=len(messages), chars=size,
-                               retry_in_s=self._failed())
+                               retry_in_s=self._failed(), **failure_fields(self.generator))
             return CompactResult(messages, summary, compacted=False, error=err)
         new_summary = fitted.summary
         self.failures, self.wait_until = 0, 0.0
@@ -182,6 +183,13 @@ def fit_fields(fitted: Fitted) -> dict[str, Any]:
     if fitted.ceiling is not None:
         fields["ceiling"] = fitted.ceiling
     return fields
+
+
+def failure_fields(generator: Any) -> dict[str, Any]:
+    """The ledger's account of a failed summary: the ceiling a timeout or a refusal set, when there is one."""
+    context = getattr(generator, "context", None)
+    ceiling = context.ceiling() if context is not None else None
+    return {"ceiling": ceiling} if ceiling is not None else {}
 
 
 def notify(hook: Callable[..., None] | None, *args: Any) -> None:

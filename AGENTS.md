@@ -3732,13 +3732,19 @@ done on).
   joined length keeps falling, at most `MAX_FIT_PASSES` = 6, then `ContextTooSmall`; with an unknown limit and no
   ceiling the fold is one request as before, whatever the size of the previous summary, and with a ceiling the fold
   request is held under it too). A context too small for any piece, or a model whose answers stop shrinking, is a
-  `ContextOverrun` (a failure: the full history is kept, as for every compaction failure).
+  `ContextOverrun` (a failure: the full history is kept, as for every compaction failure); with no known context (a
+  hosted model under a ceiling) answers that stop shrinking are an ordinary failure (`ContextTooSmall`), not an
+  overrun.
 - **After a timeout** (`SummaryContext.timed_out`, the owner's choice of 2026-12-02). One request carrying a whole
   transcript fails the whole compaction when it is slow (the summary client's timeout is 120 s). So a summary request
   that times out (`failure_kind` `timeout`, a piece, a re-summarised part or the fold) sets a ceiling for the rest of
-  the run: half the largest request text that try sent (`_fitted` tracks it), or half the ceiling already set when that
+  the run, and so does a request refused with another 4xx (`failure_kind` `request`) that `parse_overrun` does not
+  read, when that try sent a text over `MAX_PIECE` (`generator._halves`): a hosted provider's length refusal is worded
+  its own way, so a too-large request converges by halving rather than by the exact retry below. The ceiling is
+  half the largest request text that try sent (`_fitted` tracks it), or half the ceiling already set when that
   is smaller, never below `MAX_PIECE` (16,000). Every later try caps its pieces and its fold at it. The error is raised
-  as it is, so the compaction fails, keeps the history and waits (below) before the next try. Another error leaves the
+  as it is, so the compaction fails, keeps the history and waits (below) before the next try. Another error (a parsed
+  length refusal, which takes the retry, a 4xx after requests of at most 16,000 characters, a 5xx) leaves the
   ceiling alone; a change of summary model clears it. Rejected: a longer summary timeout like dreaming's 600 s (a task
   step could wait 10 minutes) and a fixed cap for hosted models.
 - **The retry.** A `ProviderError` whose text `parse_overrun` reads as a length refusal (LM Studio's and llama.cpp's
@@ -3755,8 +3761,10 @@ done on).
 - **The ledger.** `compaction` and `conversation_fold` entries gain, on success, `pieces`, `context` (the tokens the
   split was sized for, or none), `retried: true` when a refusal was recovered and `ceiling` when a timeout had set one
   (`compaction.fit_fields`); on a
-  failure that was a length problem, `overrun: true` with `n_ctx` and `n_prompt_tokens` (either may be none). Numbers
-  only: never a message, a summary or a model answer. A failed `compaction` entry also carries `retry_in_s`.
+  failure that was a length problem, `overrun: true` with `n_ctx` and `n_prompt_tokens` (either may be none). Any
+  failed entry carries `ceiling` when one is set (`compaction.failure_fields`, read after the failure, so a timeout's
+  new ceiling shows). Numbers only: never a message, a summary or a model answer. A failed `compaction` entry also
+  carries `retry_in_s`.
 - **Waiting after a failure** (`Compactor`, `RETRY_WAITS`). A failed compaction (any error, an overrun included) is not
   tried again at the next step: the compactor waits 5 minutes, then 15, then 30 for each further failure in a row,
   before it sends another summary request, and writes nothing while it waits (the history is kept whole). One
@@ -3842,6 +3850,16 @@ done on).
     it fails one compaction again.
   - The context step and a measurement send one request of about 75,000 tokens to a local model, which may keep the
     server busy for minutes after the 180 s timeout; a miss is not measured again until the next start.
+  - A hosted provider's length refusal is not parsed, so a too-large request is handled by halving (a 4xx after a text
+    over 16,000 characters, see *After a timeout*), not by the exact retry, one failed compaction and its wait per
+    halving. Any such 4xx halves, whatever its cause. The 3 characters a token estimate can be far off on dense text
+    (JSON, code, base64, non-Latin scripts), so a listed context can still be overrun.
+  - A slow local model with a large context can time out on its first large pieces; it converges by halving, one
+    failed compaction and its wait per halving.
+  - llama.cpp's `/props` is not tied to a model id: a multi-model front such as llama-swap reports whichever model it
+    routes that request to.
+  - The small-context warning (`small`, `at_max`) reads only LM Studio: a context known from llama.cpp, Ollama, a
+    refusal or a measurement does not warn before something fails.
 - **Unverified.** Nothing has run against a real LM Studio: the only contact is the API shapes recorded by hand on
   2026-11-28 (one machine, one LM Studio version: `GET /api/v1/models` and `/api/v0/models`, and the refusal text for
   `slim-summary-tool` at 4,096), which the tests' `httpx.MockTransport` stand-ins copy. Whether a just-in-time load uses
