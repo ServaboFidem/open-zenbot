@@ -70,11 +70,13 @@ export const stamp = (at, timeZone) => {
 export function advice(s, format = at => stamp(at)) {
   if (hosted(s)) return { facts: s ? sizeFacts(s) : [], lines: known(s?.context) ? [] : [HOSTED_LINE], alternatives: [] };
   const o = s.last_overrun;
-  const facts = [
-    ...sizeFacts(s),
-    ['Context loaded', known(s.loaded_context) ? tokens(s.loaded_context) : (s.server === 'lmstudio' ? 'not loaded' : 'unknown')],
-    ['Most it supports', known(s.max_context) ? tokens(s.max_context) : 'unknown'],
-  ];
+  const facts = sizeFacts(s);
+  // "Context loaded" only adds something on LM Studio, and only when it differs from the Context row
+  const shown = known(s.context);
+  if (!shown || (s.server === 'lmstudio' && s.loaded_context !== s.context)) {
+    facts.push(['Context loaded', known(s.loaded_context) ? tokens(s.loaded_context) : (s.server === 'lmstudio' ? 'not loaded' : 'unknown')]);
+  }
+  facts.push(['Most it supports', known(s.max_context) ? tokens(s.max_context) : 'unknown']);
   if (o) {
     const when = o.at ? format(o.at) : '';
     facts.push(['Last refused', `${known(o.n_prompt_tokens) ? `a ${num(o.n_prompt_tokens)}-token request` : 'a request'}${when ? `, ${when},` : ''}${o.where === 'fold' ? ' in a conversation summary' : ' in a task'}`]);

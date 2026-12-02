@@ -3697,8 +3697,9 @@ done on).
   and the result saved on that one model. One measurement at a time; a model chosen while another is measured is
   measured after it. Nothing is saved when the provider's address or key changed during it, or the model was disabled
   meanwhile. A miss (no number) is remembered for the run (provider id, `base_url`, model id) and tried again at the
-  next start. Shutdown cancels a measurement under way. Until it ends the context is unknown (16,000-character
-  pieces). Ledger kind `settings`, event `summary_context`: `model`, `context` and `source` (both none on a miss).
+  next start. Shutdown cancels a measurement under way. Until it ends nothing is saved: the live read of the loaded
+  context (or a context learned from a refusal) still applies, and with neither the context is unknown
+  (16,000-character pieces). Ledger kind `settings`, event `summary_context`: `model`, `context` and `source` (both none on a miss).
 - **The state** (`src/harness/summary_context.py`, `SummaryContext`; one object, `Harness.summary_context`, made once
   and kept across a rebind, closed at shutdown by `close_summary_context`; the compactor's `Generator` takes it as
   `context=`). `limit()` answers, first that gives a number: for a local provider the live read (`loaded_context`:
@@ -3748,8 +3749,9 @@ done on).
   is kept for later steps. The retry's rate is the one the refused request measured
   (characters sent over `n_prompt_tokens`, never above 3), or `RETRY_RATE` (2.0) when the limit did not change and
   nothing lower was measured, so the pieces are always smaller than the first try's. A refusal that names no `n_ctx`
-  is not retried. A second refusal, or any failure on the retry, is a `ContextOverrun`; any other provider error is
-  raised as it is and is not an overrun.
+  is not retried. A second refusal on the retry is a `ContextOverrun`; any other provider error, on the first try or
+  the retry (a timeout included, which sets the ceiling either way), is raised as it is and is not an overrun
+  (`_overrun` raises it again).
 - **The ledger.** `compaction` and `conversation_fold` entries gain, on success, `pieces`, `context` (the tokens the
   split was sized for, or none), `retried: true` when a refusal was recovered and `ceiling` when a timeout had set one
   (`compaction.fit_fields`); on a
@@ -3797,7 +3799,8 @@ done on).
   - *The dialog* ("Summary model context"): reads the route fresh when it opens and shows `advice`: the facts (Context,
     with where it came from: "1,000,000 tokens (from the listing)", "4,096 tokens (tested)" for `loaded` or `refused`,
     "at least 65,536 tokens (tested)"; Pieces limited to, "66,000 characters after a timeout", when a ceiling is set;
-    then for a local model Context loaded, Most it supports, Last refused as "a 5,726-token request, 28 Nov 03:11, in a task", Learned limit when only a refusal
+    then for a local model Context loaded (left out when it equals the Context row, or on a server that is not LM
+    Studio when the Context row is shown), Most it supports, Last refused as "a 5,726-token request, 28 Nov 03:11, in a task", Learned limit when only a refusal
     taught it), then one of: a model at its own maximum (its known maximum no more than the context it was loaded, learned or last refused at; the recommended size stands in for the maximum only while the maximum is unknown; "This model cannot take more than N tokens, so no LM
     Studio setting will help." and "Pick a summary model that supports more."); a model that supports more ("In LM
     Studio, open the model's load settings, set Context Length to N, and load it again.", not when the model is loaded at or above the recommended size, which gets no change advice, and never a Context Length lower than it is loaded with); or, for a server that is not

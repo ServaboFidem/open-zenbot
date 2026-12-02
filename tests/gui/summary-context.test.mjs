@@ -119,3 +119,22 @@ test('a hosted model with a known context shows it, and its ceiling, instead of 
   assert.deepEqual(advice({ ...s, context: null, context_source: null }).lines, [HOSTED_LINE]);
   assert.deepEqual(advice({ ...s, context: null, context_source: null, ceiling: 66000 }).facts, [['Pieces limited to', '66,000 characters after a timeout']]);
 });
+
+const labels = a => a.facts.map(([k]) => k);
+
+test('the Context loaded row is left out when it repeats the Context row', () => {
+  const a = advice({ ...slim, context: 4096, context_source: 'loaded' }, fmt);
+  assert.deepEqual(labels(a).slice(0, 2), ['Context', 'Most it supports']);
+  const b = advice({ ...slim, loaded_context: 8192, context: 4096, context_source: 'refused' }, fmt);
+  assert.deepEqual(b.facts.slice(0, 2), [['Context', '4,096 tokens (tested)'], ['Context loaded', '8,192 tokens']]);
+  const c = advice({ ...slim, loaded_context: null, loaded: false, context: 4096, context_source: 'refused' }, fmt);
+  assert.deepEqual(c.facts[1], ['Context loaded', 'not loaded']);
+});
+
+test('a server that is not LM Studio shows no Context loaded row beside a known Context', () => {
+  const other = { ...slim, server: 'other', loaded_context: null, max_context: null, loaded: false, alternatives: [] };
+  const a = advice({ ...other, context: 8192, context_source: 'loaded' }, fmt);
+  assert.ok(!labels(a).includes('Context loaded'));
+  assert.deepEqual(a.facts[0], ['Context', '8,192 tokens (tested)']);
+  assert.deepEqual(advice(other, fmt).facts[0], ['Context loaded', 'unknown']);
+});
