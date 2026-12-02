@@ -97,6 +97,9 @@ extraResources:
   - from: src/kokoro
     to: harness/src/kokoro
     filter: *python
+  - from: src/phonon
+    to: harness/src/phonon
+    filter: *python
   - from: bot-prompts
     to: harness/bot-prompts
   - from: skills
