@@ -8,6 +8,8 @@ An open-source AI workspace for your desktop: local-first, self-learning, and ac
 
 > **Just want to use it? [Download the installer (0.4.0 beta)](https://github.com/ServaboFidem/open-zenbot/releases/tag/v0.4.0)** for Windows or Ubuntu/Debian, then follow [Install](#install). No Python, Node.js or developer tools needed. To run it from the source code, see [Run from source](#run-from-source-development-builds).
 
+> **On Android?** The phone app is [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile): it pairs with OpenZenBot on your computer over your own [Tailscale](https://tailscale.com) tailnet. See [From your phone](#from-your-phone).
+
 > **Status: experimental.** open-zenbot is a passion project, not a product. Expect rough edges, breaking changes and features that are half-built. For more information, see the [wiki](https://github.com/ServaboFidem/open-zenbot/wiki). It is a work in progress: a few pages so far, with more on the way. Where it has no answer yet, this README, `AGENTS.md` and `.env.example` are the best guides.
 
 Inspired by grokbot, open-zenbot is a team of bots that live on your machine. They work in a folder you can see, with tools you choose, and they know a little more each time you use them. It isn't a chat window over a model. Bots run commands, read and write documents, call MCP servers, hand work to each other in rooms, and run routines on a schedule, and every step lands in a ledger you can read.
@@ -435,16 +437,22 @@ The ledger is JSONL in a directory next to the vault (default
 
 ## From your phone
 
-New, and not yet tried with a real Tailscale or a real phone. If you use [Tailscale](https://tailscale.com), ZenBot can
-be reached from your phone over your own tailnet at `https://<computer>.<tailnet>.ts.net/`. It is not reachable from
-your home network or the internet: ZenBot still listens on this computer only, and Tailscale forwards to it. There is
-no phone app yet, so for now this is for checking by hand with `curl`.
+If you use [Tailscale](https://tailscale.com), ZenBot can be reached from your phone over your own tailnet at
+`https://<computer>.<tailnet>.ts.net/`. It is not reachable from your home network or the internet: ZenBot still listens
+on this computer only, and Tailscale forwards to it.
+
+**Android:** the phone app is [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile) (Android only; no iOS
+yet). It covers chat, approvals, your calendar and events, music and Sonos, rooms, routines and most settings, and it
+can read replies, approvals and the morning briefing aloud in a voice made on the phone itself. There is no release
+on the Play Store or as a download yet: build it from that repository (its `AGENTS.md` has the commands), then pair it
+with the QR code from step 3 below. Without the app, you can still pair and call ZenBot by hand with `curl`.
 
 1. In the Tailscale admin console, on the DNS page, turn on **MagicDNS** and **HTTPS certificates** for your tailnet.
 2. With Tailscale running and signed in on this computer, open Settings > **Phone** and turn on **Reach ZenBot from
    your phone**. On Linux, if Tailscale refuses, the page shows the one command to run first
    (`sudo tailscale set --operator=$USER`).
-3. Press **Make a pairing code**. The page shows a QR code (for the phone app, later) and a `curl` line. The line
+3. Press **Make a pairing code**. The page shows a QR code (scan it with the
+   [phone app](https://github.com/ServaboFidem/zenbot-mobile)) and a `curl` line. The line
    has no Copy button, so the code reaches the clipboard only if you select and copy it yourself. The code works
    once, for 10 minutes. Run the line on a device on your tailnet (in a POSIX shell: its single-quoted JSON does not
    work in Windows PowerShell 5.1): it answers once with that phone's sign-in, which goes in an
@@ -489,6 +497,7 @@ OPENROUTER_API_KEY=... uv run pytest -k live   # opt-in live check
 | `src/memory/` | Exclusion filter (secrets and approvals), ledger, recall, imports, the Hindsight store |
 | `src/harness/` | Bot, task loop, approvals, pause, tools, HTTP API, entry point; the folder and shell guards, the design studio, delegation to coding agents |
 | `skills/` | Shipped skills: a few of our own, plus vendored third-party skills (see [Credits](#credits)) |
+| `apps/zenbot-mobile/` | The Android phone app, a git submodule of [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile) (see [From your phone](#from-your-phone)) |
 | `mcp.json` | MCP servers to connect at start (Claude Desktop shape); each tool registers as `<server>.<tool>` and the server is routed like a skill |
 | `bot-prompts/` | One markdown file per bot identity (ten ship, among them `personal-assistant`, `designer`, `music-librarian` and `event-scout`): `name` and `role` in frontmatter, optional `skills` refs, instructions in the body. The file stem is the bot id. The harness loads it at start and writes it when a bot is created or edited in the app |
 | `src/gui/` | OpenZenBot workspace GUI: React + Fluent 2 renderer, built by `npm run build` into `dist/` |
