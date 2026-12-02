@@ -68,16 +68,26 @@ def parse_overrun(text: str) -> Overrun | None:
     )
 
 
-def piece_chars(context: int | None, overhead_chars: int, rate: float = CHARS_PER_TOKEN) -> int:
+def piece_chars(
+    context: int | None,
+    overhead_chars: int,
+    rate: float = CHARS_PER_TOKEN,
+    max_output: int | None = None,
+) -> int:
     """How many characters one piece may carry for a window of `context`
     tokens, after the prompt's own `overhead_chars` and a reserve for the
-    answer, at `rate` characters a token. Raises ContextTooSmall when that
+    answer, at `rate` characters a token. A known window has no cap; the
+    reserve is a quarter of it, or the model's `max_output` tokens when that
+    is smaller (never under MIN_RESERVE). Raises ContextTooSmall when that
     leaves under MIN_PIECE."""
     if context is None:
         return MAX_PIECE
     overhead_tokens = math.ceil(overhead_chars / rate)
-    reserve = max(MIN_RESERVE, context // 4)
+    reserve = context // 4
+    if max_output is not None:
+        reserve = min(reserve, max_output)
+    reserve = max(MIN_RESERVE, reserve)
     chars = int((context - overhead_tokens - reserve) * rate)
     if chars < MIN_PIECE:
         raise ContextTooSmall(f"a window of {context} tokens leaves no room for a summary piece")
-    return min(MAX_PIECE, chars)
+    return chars

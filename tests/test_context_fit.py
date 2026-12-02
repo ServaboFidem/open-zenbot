@@ -48,7 +48,12 @@ def test_context_overrun_carries_the_overrun():
 def test_piece_chars():
     assert piece_chars(None, 900) == 16_000
     assert piece_chars(4096, 900) == 8316
-    assert piece_chars(131_072, 900) == 16_000
+    assert piece_chars(131_072, 900) == (131_072 - 300 - 32_768) * 3  # no cap once known
+
+
+def test_the_reserve_is_the_models_output_limit_when_known():
+    assert piece_chars(1_000_000, 900, max_output=4_000) == (1_000_000 - 300 - 4_000) * 3
+    assert piece_chars(4096, 900, max_output=100) == (4096 - 300 - 512) * 3  # never under MIN_RESERVE
 
 
 def test_piece_chars_raises_when_the_context_is_too_small():
