@@ -17,7 +17,7 @@ from src.harness.model_roles import ModelRoles
 from src.memory.exclusion import exclusion
 from src.memory.ledger import Ledger
 from src.providers.interface import Message
-from src.providers.models import ModelInfo, ModelLister, cost_label, from_openai, from_openrouter, guess_kinds
+from src.providers.models import CONTEXT_SOURCES, ModelInfo, ModelLister, cost_label, from_openai, from_openrouter, guess_kinds
 from src.providers.openai_compatible import OpenAICompatibleProvider
 from src.providers.secrets import Secret
 from src.providers.store import ProviderStore, ProviderStoreError
@@ -88,6 +88,20 @@ def test_openrouter_capabilities_are_kept():
     assert m.image_input is True and m.structured_output is True and m.tools is True
     assert "image_input" not in m.to_dict() and m.public()["tools"] is True
     assert ModelInfo.from_dict(m.to_dict()) == m  # round-trips through providers.json
+
+
+def test_context_source_says_where_the_context_came_from():
+    assert CONTEXT_SOURCES == ("listing", "loaded", "refused", "at_least")
+    listed = from_openrouter({"id": "a/big", "context_length": 1000000})
+    assert listed.context_length == 1000000 and listed.context_source == "listing"
+    assert from_openrouter({"id": "a/none"}).context_source is None
+    assert from_openrouter({"id": "a/zero", "context_length": 0}).context_source is None
+    assert listed.public()["context_source"] == "listing"
+    assert ModelInfo.from_dict(listed.to_dict()).context_source == "listing"
+    for src in CONTEXT_SOURCES:
+        assert ModelInfo.from_dict({"id": "x", "context_source": src}).context_source == src
+    assert ModelInfo.from_dict({"id": "x", "context_source": "bogus"}).context_source is None
+    assert ModelInfo.from_dict({"id": "x", "context_source": 3}).context_source is None
 
 
 def test_response_format_counts_as_structured_output_and_missing_lists_stay_unknown():

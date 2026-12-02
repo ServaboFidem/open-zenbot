@@ -32,6 +32,8 @@ _GUESSES = (  # id patterns for an API that lists ids only, first match wins
     (re.compile(r"sora|veo|video", re.I), "video"),
 )
 CACHE_SECONDS = 600
+# Where a model's context_length came from: the provider's listing, a server's loaded copy, a refusal, or a test that passed
+CONTEXT_SOURCES = ("listing", "loaded", "refused", "at_least")
 
 
 @dataclass
@@ -42,6 +44,7 @@ class ModelInfo:
     reasoning: bool | None = None  # None: the provider does not say (or it is not a text model)
     cost: str | None = None  # a short label, e.g. "$0.10 in · $0.20 out per 1M tokens"; None: unknown
     context_length: int | None = None
+    context_source: str | None = None  # one of CONTEXT_SOURCES; None: unknown
     guessed: bool = False  # kinds come from the id, not the provider
     # What the provider says it accepts and supports; None: it does not say (an id-only list)
     input_modalities: list[str] | None = None
@@ -80,6 +83,7 @@ class ModelInfo:
     def from_dict(cls, d: dict[str, Any]) -> "ModelInfo":
         return cls(id=str(d["id"]), name=str(d.get("name") or d["id"]), kinds=[k for k in d.get("kinds") or [] if k in KINDS] or ["text"],
                    reasoning=d.get("reasoning"), cost=d.get("cost"), context_length=d.get("context_length"),
+                   context_source=d.get("context_source") if d.get("context_source") in CONTEXT_SOURCES else None,
                    guessed=bool(d.get("guessed")), input_modalities=_strs(d.get("input_modalities")),
                    output_modalities=_strs(d.get("output_modalities")), supported_parameters=_strs(d.get("supported_parameters")),
                    pricing=_prices(d.get("pricing")), max_output_tokens=_positive(d.get("max_output_tokens")),
@@ -167,7 +171,7 @@ def from_openrouter(raw: dict[str, Any]) -> ModelInfo | None:
     reasoning = ("reasoning" in params or "include_reasoning" in params) if "text" in kinds else None
     ctx = raw.get("context_length")
     return ModelInfo(id=mid, name=str(raw.get("name") or mid), kinds=kinds, reasoning=reasoning,
-                     cost=cost_label(raw.get("pricing"), kinds), context_length=_positive(ctx),
+                     cost=cost_label(raw.get("pricing"), kinds), context_length=_positive(ctx), context_source="listing" if _positive(ctx) else None,
                      input_modalities=_strs(arch.get("input_modalities")), output_modalities=_strs(arch.get("output_modalities")),
                      supported_parameters=_strs(raw.get("supported_parameters")), pricing=_prices(raw.get("pricing")),
                      max_output_tokens=_positive((raw.get("top_provider") or {}).get("max_completion_tokens")),
