@@ -593,3 +593,125 @@ async def test_a_clock_set_back_after_a_play_never_plays_today_twice(vault):
     assert len(f.announces) == 1
     st = BriefingState.load(vault)
     assert st.claimed("morning") == at(6, 45).isoformat() and st.last_skip("morning") is None
+
+
+# -- the phone's copy of the words and today's time --------------------------------------------------------------
+
+
+def _entries(vault, event):
+    return [e.data for e in Ledger(vault).iter() if e.kind == "briefing" and e.data.get("event") == event]
+
+
+async def test_phone_text_reuses_the_text_built_at_todays_slot(vault):
+    clock = Clock(at(6, 40))
+    f = Fakes(vault, clock)
+    svc = make(vault, clock, f)
+    await svc.tick()
+    assert len(f.builds) == 1
+    clock.now = at(7, 30)
+    got = await svc.phone_text("morning")
+    assert got["text"] == TEXT and len(f.builds) == 1
+    assert datetime.fromisoformat(got["built_at"]) <= at(6, 45)
+
+
+async def test_phone_text_builds_when_nothing_was_built_today_and_keeps_it(vault):
+    clock = Clock(at(7, 30))
+    f = Fakes(vault, clock)
+    svc = make(vault, clock, f)
+    first = await svc.phone_text("morning")
+    second = await svc.phone_text("morning")
+    assert first == second and first["text"] == TEXT and len(f.builds) == 1
+    assert datetime.fromisoformat(first["built_at"]) == at(7, 30)
+
+
+async def test_phone_text_builds_again_on_a_new_day(vault):
+    clock = Clock(at(7, 30))
+    f = Fakes(vault, clock)
+    svc = make(vault, clock, f)
+    await svc.phone_text("morning")
+    clock.now = at(7, 30, day=25)
+    await svc.phone_text("morning")
+    assert len(f.builds) == 2
+
+
+async def test_phone_text_records_its_joke_as_told(vault):
+    clock = Clock(at(7, 30))
+    f = Fakes(vault, clock)
+    await make(vault, clock, f).phone_text("morning")
+    assert ToldJokes.load(vault).seen(JOKE)
+
+
+async def test_two_phone_text_calls_at_once_build_once(vault):
+    clock = Clock(at(7, 30))
+    f = Fakes(vault, clock)
+
+    async def slow():
+        await asyncio.sleep(0.01)
+
+    f.build_hook = slow
+    svc = make(vault, clock, f)
+    a, b = await asyncio.gather(svc.phone_text("morning"), svc.phone_text("morning"))
+    assert a == b and len(f.builds) == 1
+
+
+async def test_phone_text_needs_no_sonos(vault):
+    clock = Clock(at(7, 30))
+    f = Fakes(vault, clock)
+    f.sonos.settings.enabled = False
+    f.sonos.rooms = []
+    f.voice_ok = False
+    assert (await make(vault, clock, f).phone_text("morning"))["text"] == TEXT
+
+
+async def test_phone_text_without_a_briefing_is_not_ready(tmp_path):
+    v = tmp_path / "empty"
+    v.mkdir()
+    clock = Clock(at(7, 30))
+    with pytest.raises(NotReady) as e:
+        await make(v, clock, Fakes(v, clock)).phone_text("morning")
+    assert e.value.reason == "no_briefing"
+
+
+async def test_phone_text_ledger_has_no_text(vault):
+    clock = Clock(at(7, 30))
+    f = Fakes(vault, clock)
+    await make(vault, clock, f).phone_text("morning")
+    [entry] = _entries(vault, "phone_text")
+    assert entry["briefing"] == "morning" and entry["built"] is True and entry["chars"] == len(TEXT)
+    assert "SECRET-BRIEFING-TEXT" not in repr(entry) and "UNIQUE-JOKE-WORD" not in repr(entry)
+
+
+async def test_today_block_has_todays_slot_noon_and_sonos_played(vault):
+    clock = Clock(at(6, 0))
+    f = Fakes(vault, clock)
+    svc = make(vault, clock, f)
+    offset = at(6, 0).isoformat()[19:]
+    today = svc.status()["briefings"][0]["today"]
+    assert today["slot"] == at(6, 45).isoformat() and today["slot"].endswith("T06:45:00" + offset)
+    assert today["until"] == at(12, 0).isoformat() and today["until"].endswith("T12:00:00" + offset)
+    assert today["sonos_played"] is False
+    clock.now = at(6, 41)
+    await svc.tick()
+    assert svc.status()["briefings"][0]["today"]["sonos_played"] is True
+    clock.now = at(6, 0, day=25)
+    assert svc.status()["briefings"][0]["today"]["sonos_played"] is False
+
+
+async def test_a_play_now_on_sonos_counts_as_played_today(vault):
+    clock = Clock(at(7, 0))
+    f = Fakes(vault, clock)
+    svc = make(vault, clock, f)
+    await svc.play_now("morning")
+    assert svc.status()["briefings"][0]["today"]["sonos_played"] is True
+
+
+async def test_today_block_slot_is_none_on_a_day_without_a_line(vault):
+    store = BriefingStore.load(vault)
+    weekday = at(6, 0).weekday()
+    store.put(Briefing(kind="morning", enabled=True, slots=[Slot([(weekday + 1) % 7], "06:45")], speakers=None,
+                       volume=25, id="b1"))
+    store.save(vault)
+    clock = Clock(at(6, 0))
+    svc = make(vault, clock, Fakes(vault, clock))
+    today = svc.status()["briefings"][0]["today"]
+    assert today["slot"] is None and today["until"] == at(12, 0).isoformat()

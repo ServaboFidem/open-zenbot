@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -90,6 +90,9 @@ class BriefingService:
         self._phase = "idle"  # building | playing while one runs
         self._token: object | None = None  # the run that holds the busy flag; only it may clear it
         self._tasks: set[asyncio.Task] = set()  # Play now runs started in the background
+        # per kind, the words last built today: (the date, the text, when built), handed to a phone that asks
+        self._kept: dict[str, tuple[date, str, str]] = {}
+        self._phone_lock = asyncio.Lock()
 
     # -- readiness and status ----------------------------------------------------------------------------------
 
@@ -182,7 +185,7 @@ class BriefingService:
             d.update(next_run=self._plan(kind, b, now)[1].isoformat() if b.enabled else None,
                      last_run=self.state.last_run(kind), last_skip=self.state.last_skip(kind),
                      state=self._phase if self._running == kind else "idle",
-                     ready=reason is None, reason=reason)
+                     ready=reason is None, reason=reason, today=self.today_block(kind, b, now))
             items.append(d)
         try:
             hosted = self._hosted()
@@ -191,6 +194,56 @@ class BriefingService:
             hosted = None
         return {"briefings": items, "ready": reason is None, "reason": reason, "ceiling": self.sonos.settings.max_volume,
                 "rooms": [r.name for r in self.sonos.rooms], "hosted": hosted, "error": store.error}
+
+    def today_block(self, kind: str, b: Briefing, now: datetime) -> dict[str, Any]:
+        """Today on the computer's clock, for a phone: `slot`, today's time from the line that holds today (None
+        when no line does), `until`, noon today, and whether Sonos played it today (by its slot or by Play now)."""
+        zone = now.tzinfo
+        line = next((s for s in b.slots if now.weekday() in s.days), None)
+        slot = None
+        if line is not None:
+            hh, mm = (int(x) for x in line.time.split(":"))
+            slot = datetime.combine(now.date(), time(hh, mm), tzinfo=zone).isoformat()
+        run = self.state.last_run(kind) or {}
+        when = self._when(run.get("slot") or run.get("at"))
+        played = run.get("outcome") == "played" and when is not None and when.date() == now.date()
+        return {"slot": slot, "until": datetime.combine(now.date(), time(12, 0), tzinfo=zone).isoformat(),
+                "sonos_played": played}
+
+    async def phone_text(self, kind: str) -> dict[str, str]:
+        """The words of today's briefing for a phone that speaks them itself: the text built today (at the slot, by
+        Play now or for a phone), else built now and kept. Needs neither Sonos nor the computer's voice. Raises
+        NotReady("no_briefing"), or ValueError and the build's own error when it cannot be made."""
+        if BriefingStore.load(self.vault).items.get(kind) is None:
+            raise NotReady("no_briefing")
+        kept = self._kept_today(kind)
+        if kept is not None:
+            return kept
+        async with self._phone_lock:
+            kept = self._kept_today(kind)
+            if kept is not None:
+                return kept
+            now = self._clock()
+            jokes = ToldJokes.load(self.vault)
+            built = await self._build(now, jokes)
+            if not isinstance(built.text, str) or not built.text.strip():
+                raise ValueError("empty")
+            self._kept[kind] = (now.date(), built.text, now.isoformat())
+            if built.joke:  # handed over: told, so neither the phone nor Sonos repeats it
+                try:
+                    jokes.add(built.joke, now.date().isoformat())
+                    jokes.save(self.vault)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("briefing jokes not saved: %s", type(e).__name__)
+            self._note(event="phone_text", briefing=kind, built=True, chars=len(built.text))
+            return {"text": built.text, "built_at": now.isoformat()}
+
+    def _kept_today(self, kind: str) -> dict[str, str] | None:
+        kept = self._kept.get(kind)
+        if kept is None or kept[0] != self._clock().date():
+            return None
+        self._note(event="phone_text", briefing=kind, built=False, chars=len(kept[1]))
+        return {"text": kept[1], "built_at": kept[2]}
 
     # -- the loop ----------------------------------------------------------------------------------------------
 
@@ -316,6 +369,7 @@ class BriefingService:
             built = await self._build(when, jokes)
             if not isinstance(built.text, str) or not built.text.strip():
                 raise ValueError("empty")
+            self._kept[kind] = (when.date(), built.text, self._clock().isoformat())
         except Exception as e:  # noqa: BLE001
             log.warning("briefing build failed: %s", type(e).__name__)
             return self._fail(kind, slot, "build", type(e).__name__, BUILD_FAILED)

@@ -2743,6 +2743,15 @@ on; the plan is beside it in `docs/superpowers/plans/`).
   `POST /{kind}/play` (`NothingIn`; 404 "There is no such briefing." for an unknown kind or none saved, 409 with a
   sentence for each reason it is not ready, or "A briefing is already playing."). The PUT and every POST take a
   required JSON body, so a cross-site page cannot send one without a preflight.
+- **For a phone** (`BriefingService.phone_text`, `today_block`; see `### Speech on the phone`). A phone that speaks
+  the briefing itself asks `POST /briefings/{kind}/text` (`NothingIn`), which answers `{text, built_at}`: the words
+  built today (at the slot or by Play now, kept in memory per kind with the date, `_kept`), else built at once, kept,
+  and its joke recorded as told (handed over counts as told). One build at a time (`_phone_lock`). It needs neither
+  Sonos nor the computer's voice. 404 `NO_BRIEFING` with no briefing saved, 502 "This morning's briefing could not be
+  made. Try again in a moment." when the build fails. Ledger event `phone_text` (`briefing`, `built`, `chars`), never
+  the text. Each status item carries `today`: `slot` (today's time from the line that holds today, in the computer's
+  zone, or null), `until` (noon today on the computer's clock) and `sonos_played` (the last run played today, at its
+  slot or by Play now). The kept text is lost at restart.
 - **The Spoken briefing tab** of Settings > Notifications (`BriefingsSection.jsx`, `BriefingDialog.jsx`, decisions in
   `briefings.js`, through `briefings-api.js`; an entry in `settings-index.js` `SECTIONS`). It reads the status every
   `POLL_MS` (15 s) while open. The form names what is missing (`readinessLine`) and blocks on a volume
