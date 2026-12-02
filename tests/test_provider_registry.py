@@ -79,6 +79,8 @@ def test_no_module_outside_providers_imports_a_provider_client():
             continue
         if "kokoro" in path.relative_to(REPO / "src").parts[:1]:  # the pinned model download from GitHub, not an LLM provider
             continue
+        if "phonon" in path.relative_to(REPO / "src").parts[:1]:  # the pinned voice download from Hugging Face, not an LLM provider
+            continue
         if "skilltuner" in path.relative_to(REPO / "src").parts[:1]:  # the agentskills.finance skill API (CaseMark), not an LLM provider
             continue
         if CLIENT_IMPORTS.search(path.read_text(encoding="utf-8")):
