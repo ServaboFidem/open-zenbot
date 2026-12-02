@@ -69,8 +69,9 @@ MDN before emitting code.
 | `auto` | Browser default (usually block-like) | Don't rely on it |
 
 Default to `swap` for body text. Use `optional` when CLS matters more than seeing
-the intended face on first visit — with `optional` the font is used on subsequent
-visits from cache, so the cost is first-paint only.
+the intended face on first visit — with `optional` the browser may cache the font and use it on later
+visits, but the spec does not require it to: the font may never be downloaded or used,
+so treat the webfont as an enhancement.
 
 A general target worth naming: Rutter frames the underlying goal as delivering a
 *usable* page within about one second — fonts shouldn't be what blows that budget.
@@ -167,7 +168,7 @@ it and you download the file twice.
 | Font downloaded twice | `preload` without `crossorigin` | Add it |
 | Huge payload | Shipping unused weights/styles | Ship only what renders |
 | Preloading many fonts, render still slow | Preload competing with critical resources | Preload ≤2 critical files |
-| Fallback shows tofu for some names | Over-aggressive subset | Widen `unicode-range` |
+| Fallback shows tofu for some names | Over-aggressive subset | Regenerate the subset with the missing glyphs (widening `unicode-range` alone cannot add them), and widen `unicode-range` to match |
 | Variable font bigger than the statics it replaced | Replaced too few weights | Compare real bytes |
 | Third-party CDN slow on first paint | Extra origin, partitioned cache | Self-host |
 | Faux-bold appears | Weight declared but file not loaded | Load the weight or restrict usage |
@@ -212,8 +213,8 @@ Tested: slow-3G <pass/fail> · fonts-blocked <pass/fail>
 **Docs site where CLS matters more than first-visit branding.**
 
 > `font-display: optional`. First visit renders in the fallback and never swaps, so
-> swap CLS is structurally impossible; the webfont is cached and used from the
-> second visit on. Acceptable because the docs' value is the text, not the face.
+> swap CLS is structurally impossible; the webfont may be cached and used on
+> later visits, though the spec does not guarantee it. Acceptable because the docs' value is the text, not the face.
 
 ## 9. Counterexamples
 

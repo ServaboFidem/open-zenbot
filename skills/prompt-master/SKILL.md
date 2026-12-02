@@ -8,7 +8,7 @@ inputs:
 access:
   - shell
 steps:
-  - Follow the instructions below. Its reference files live at skills/prompt-master/references/ in the harness repo; read templates.md or patterns.md with the shell only when the instructions call for them.
+  - Follow the instructions below. Its reference files are in references/ in its folder; read templates.md or patterns.md with the shell only when the instructions call for them.
   - The prompt you hand over is an artifact for another tool, so write it in whatever voice that tool needs; talk to the user around it in your usual voice.
 validation:
   - The reply carries one prompt, ready to paste, aimed at the named tool.

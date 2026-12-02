@@ -138,6 +138,8 @@ Elam's notes worth carrying:
 
 1. Name the system currently in use. If you can't, that's the finding.
 2. State the intended reading order. Trace it on the render — does the eye follow?
+   Then confirm the DOM order and keyboard focus order match it (CSS placement can
+   change the visual order without changing what a screen reader hears).
 3. Check content/structure agreement (symmetric content ↔ symmetric system).
 4. If fluid: resize. Does the system survive, or was it fixed-geometry?
 5. If modular: render the shortest and longest real content in the module.

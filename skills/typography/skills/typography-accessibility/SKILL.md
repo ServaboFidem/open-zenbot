@@ -37,10 +37,11 @@ These are not heuristics. They are pass/fail.
 | **1.4.4 Resize Text** AA | Text resizable to **200%** with no loss of content or functionality |
 | **1.4.12 Text Spacing** AA | No loss of content or functionality when the user sets line-height **1.5×** font size, paragraph spacing **2×**, letter spacing **0.12em**, word spacing **0.16em** |
 | **1.4.5 Images of Text** AA | Use real text unless the presentation is essential (logotypes excepted) |
-| **1.4.8 Visual Presentation** AAA | Includes ≤80 characters per line, no justified text, line spacing ≥1.5 within paragraphs |
+| **1.4.8 Visual Presentation** AAA | A mechanism is available for ≤80 characters per line, text that is not justified, line spacing ≥1.5 within paragraphs |
 | **1.4.6 Contrast (Enhanced)** AAA | Normal ≥ 7:1, large ≥ 4.5:1 |
 
-Note **1.4.8 forbids justified text at AAA** — which aligns with Hochuli's craft
+Note **1.4.8 requires a way to remove justification at AAA** (justified text by default
+is not itself a failure) — which aligns with Hochuli's craft
 objection for independent reasons.
 
 Additional invariants:

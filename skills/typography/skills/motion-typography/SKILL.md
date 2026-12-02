@@ -113,6 +113,9 @@ identity.
    complete**, not empty or broken.
 4. If motion auto-starts and runs >5s alongside other content, confirm a pause,
    stop, or hide mechanism exists (2.2.2).
+   If text **auto-updates** (a ticker, a live feed) alongside other content, confirm a
+   pause, stop, hide, or update-frequency control exists whatever its duration, unless
+   the updating is essential (2.2.2).
 5. Count flashes per second — must be ≤3 (2.3.1).
 6. Record a performance profile. Confirm no layout thrash per frame.
 7. Measure CLS with the animation running.

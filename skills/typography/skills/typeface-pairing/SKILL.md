@@ -118,7 +118,9 @@ mismatched if their x-heights differ. The concrete technique: hold one face's si
 fixed, then adjust the other's point size up or down until the x-heights visually
 align — not until the nominal sizes match. Lupton's example: a 40pt display face
 paired with a second face set at 37.8pt because that's the size where their
-x-heights actually line up. Adjust one parameter at a time — size, then weight if
+x-heights actually line up. Compare the two faces at one common reference size, find the ratio that matches their
+x-heights, and apply that ratio to each role's intended size; a heading keeps its larger
+size. Adjust one parameter at a time — size, then weight if
 the pairing still feels off, then check whether ascenders/descenders now clash and
 need a line-height correction. Re-check the heading's measure and space afterward.
 
@@ -139,7 +141,8 @@ need a line-height correction. Re-check the heading's measure and space afterwar
 1. Ask whether the existing family's range covers the need. If yes, stop.
 2. If not, state the specific reason a second face is required.
 3. Shortlist, then **render heading directly above body at real sizes**.
-4. Compare x-heights at the join; compensate size if needed.
+4. Compare x-heights at a common reference size; apply any compensation to the
+   role sizes (the heading stays larger than the body).
 5. Squint. The two should read as clearly different roles, not as a near-miss.
 6. Verify both faces cover every required script and style.
 7. Check combined payload against budget.

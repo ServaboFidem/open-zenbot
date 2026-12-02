@@ -111,7 +111,8 @@ it: animating `wght` reflows text if the width changes, and any motion must resp
 
 ```css
 @media (prefers-reduced-motion: no-preference) {
-  .headline { transition: font-variation-settings 200ms ease; }
+  .headline { transition: font-weight 200ms ease; } /* wght through font-weight */
+  .headline--custom { transition: font-variation-settings 200ms ease; } /* a custom axis */
 }
 ```
 

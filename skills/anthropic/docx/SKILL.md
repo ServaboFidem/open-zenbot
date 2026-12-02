@@ -9,7 +9,7 @@ access:
   - shell
 steps:
   - Pick the approach from the table below: docx-js to create, unzip then edit then zip to edit, pandoc to read.
-  - Run this skill's scripts with python from skills/anthropic/docx in the harness repo (merge_runs, comment, accept_changes, office/validate, office/soffice).
+  - Run this skill's scripts with python from its folder (merge_runs, comment, accept_changes, office/validate, office/soffice).
   - Validate an edited document against the original before handing it back, and render it to look at the pages.
 validation:
   - validate.py passes on the output, with --original when editing and --author when redlining.

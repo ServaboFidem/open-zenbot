@@ -201,8 +201,8 @@ substitution at the content pipeline rather than asking authors to remember.
 | Word joining, line-break hyphenation | hyphen `-` |
 | Ranges, "1998–2004" | en dash `–` |
 | Parenthetical break | em dash `—` (or spaced en dash, house style) |
-| Apostrophe, single quote | `'` `'` |
-| Double quote | `"` `"` |
+| Apostrophe, single quote | `‘` `’` (the apostrophe is `’`) |
+| Double quote | `“` `”` |
 | Ellipsis | `…` not `...` |
 | Minus sign | `−` not hyphen |
 

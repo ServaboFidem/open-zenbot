@@ -6,8 +6,8 @@ access:
 - shell
 steps:
 - Follow the instructions below.
-- Its reference files live at skills/humanizer/references/ in the harness repo; read one with the shell only when the instructions point to it.
-- Run its scripts with python from skills/humanizer in the harness repo.
+- Its reference files are in references/ in its folder; read one with the shell only when the instructions point to it.
+- Run its scripts with python from its folder.
 band_width: 0.1
 ---
 <!-- Vendored from https://github.com/nuwrldnf8r/book_editor_skill @ 55abf13, adapted for pydantic-dxl-crew 2026-11-03, v3.1.0-dxl.1, by Gavin (nuwrldnf8r), MIT: see LICENSE and NOTICE.md in this folder. The frontmatter above is this harness's; the instructions below are as vendored. Paths are relative to skills/humanizer/. -->

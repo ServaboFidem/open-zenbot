@@ -7,8 +7,8 @@ inputs:
 access:
   - shell
 steps:
-  - Follow the router below. It names focused skills by name (`typeface-pairing`, `body-text-and-reading`...); each is a file at skills/typography/skills/<name>/SKILL.md in the harness repo. Read the 2 to 4 the router points to with the shell, never all of them, and only when the task needs them.
-  - The router's own reference files (`references/source-hierarchy.md` and the rest) are at skills/typography/skills/type/references/.
+  - Follow the router below. It names focused skills by name (`typeface-pairing`, `body-text-and-reading`...); each is the file skills/<name>/SKILL.md in this skill's folder. Read the 2 to 4 the router points to with the shell, never all of them, and only when the task needs them.
+  - The router's own reference files (`references/source-hierarchy.md` and the rest) are in skills/type/references/ in this skill's folder. A focused skill's links (`../type/references/...`) are relative to that focused skill's own file.
   - Type decisions in a studio design go into the shared styles.css and its tweak variables, as the design-studio skill says.
 validation:
   - Each recommendation states the decision procedure and the inputs that drove it, not a bare constant.

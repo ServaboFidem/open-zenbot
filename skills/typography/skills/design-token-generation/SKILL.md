@@ -65,8 +65,8 @@ bundling the properties that must move together:
         "fontFamily": "{font.family.sans}",
         "fontSize": "{font.size.300}",
         "fontWeight": "{font.weight.regular}",
-        "lineHeight": "1.5",
-        "letterSpacing": "0"
+        "lineHeight": 1.5,
+        "letterSpacing": {"value": 0, "unit": "px"}
       }
     }
   }

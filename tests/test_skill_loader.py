@@ -29,6 +29,19 @@ def test_prompt_rendering_carries_the_contract(example_skill_dir: Path):
     assert "Return: A Markdown brief" in text
 
 
+def test_prompt_names_the_skills_own_folder(example_skill_dir: Path):
+    # a bot's shell starts in <vault>/workspace, so a skill's own files are found only by the folder's full path
+    text = load_skill(example_skill_dir).skill.to_prompt()
+    folder = example_skill_dir.resolve()
+    assert f"Folder: {folder}" in text
+    assert folder.is_absolute()
+
+
+def test_a_skill_with_no_file_names_no_folder():
+    text = parse_skill("---\nname: Bare\nuse: x\n---\nbody").to_prompt()
+    assert "Folder:" not in text
+
+
 def test_load_dir_finds_shipped_skills():
     results = load_dir(REPO / "skills")
     assert any(r.ok and r.skill.slug == "research-brief" for r in results)

@@ -61,7 +61,8 @@ font-size: clamp(1.5rem, 1rem + 2.5vw, 3rem);
 
 The `1rem +` term is not decoration — it's what keeps the text responsive to user
 zoom and font-size preferences. `clamp(1.5rem, 4vw, 3rem)` fails WCAG 1.4.4 in the
-fluid band.
+fluid band. A rem term makes the text grow with zoom, but does not by itself prove it
+reaches 200%: measure the rendered size at 200% zoom and confirm nothing is lost.
 
 **Fluid vs. stepped — a real choice, not a default.**
 

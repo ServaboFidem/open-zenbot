@@ -9,6 +9,11 @@ standard properties participate in the cascade and inherit sensibly;
 silently drops every other. Same trap as `font-variation-settings` — Stocks calls it
 "the inheritance problem" (§88).
 
+The high-level properties inherit independently of one another, but within one property
+a child's value still replaces the parent's: a child that sets
+`font-variant-numeric: ordinal` under a parent's `tabular-nums` loses tabular figures.
+Combine the values the child needs (`font-variant-numeric: tabular-nums ordinal`).
+
 ## Figures
 
 | Want | Tag | CSS |
@@ -53,6 +58,18 @@ synthesize them by scaling capitals, which yields visibly too-light strokes. Ver
 | Swashes | `swsh` | `font-variant-alternates: swash(<name>)` |
 | Stylistic set *n* | `ss01`…`ss20` | `font-variant-alternates: styleset(<name>)` |
 | Stylistic alternates | `salt` | `font-variant-alternates: stylistic(<name>)` |
+
+`swash()`, `styleset()` and `stylistic()` take a name, which must be defined for the
+family with `@font-feature-values`; an undefined name is ignored even when the font has
+the feature:
+
+```css
+@font-feature-values "Example Serif" {
+  @swash { fancy: 1; }
+  @styleset { alt-g: 3; }
+}
+h1 { font-variant-alternates: swash(fancy) styleset(alt-g); }
+```
 
 Standard ligatures are on by default and should usually stay on — but **turn them
 off for anything letter-spaced**, since a tracked `fi` ligature looks broken. They

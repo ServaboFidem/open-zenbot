@@ -127,8 +127,10 @@ fonts than for black and white rendering, and is much better than no hinting at 
 
 **The platform differences that actually matter:**
 
-- **Only Windows uses hinting.** iOS, macOS, Android, and Linux make no use of hints.
-  A beautifully hinted font buys you nothing on most of your traffic.
+- **Hinting matters mostly on Windows, and depends on the rasteriser.** iOS and macOS
+  ignore hints; FreeType (Linux, and Android in part) may use a font's own hints or its
+  autohinter depending on its configuration. Check the rendering on the engines your
+  traffic uses rather than assuming hints do nothing outside Windows.
 - **Handheld devices use greyscale smoothing, not subpixel anti-aliasing** — physical
   subpixels sit in a row, so subpixel antialiasing doesn't work well once the device
   rotates. Windows-based mobile combines greyscale smoothing with hinting.

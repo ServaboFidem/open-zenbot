@@ -103,7 +103,8 @@ and metric-matching at once. Strong default when a project needs both.
 **Variable fonts** collapse many weights into one file. See `variable-fonts`.
 
 **How the face renders on screen is part of the choice.** Rasterisation is lossy and
-varies by engine, only Windows uses hinting, and handhelds use greyscale smoothing
+varies by engine, hinting matters mostly on Windows (FreeType on Linux may use hints too,
+depending on its configuration), and handhelds use greyscale smoothing
 rather than subpixel anti-aliasing — so **check your type across platforms** rather
 than judging on your own machine. Delicate high-contrast faces and hairline weights
 are the first casualties on low-DPI displays. Full detail in `typeface-anatomy`

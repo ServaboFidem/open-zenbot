@@ -71,7 +71,7 @@ per-layer control.
 
 | Format | State in 2026 |
 |---|---|
-| **COLRv1** | The one to use. Paint graph with linear/radial/sweep gradients, transforms, compositing, blending, and **variation data for the colour construction itself** — so variable colour fonts are real. Renders in Chromium, Firefox, Samsung Internet. **Safari falls back to a single solid colour.** |
+| **COLRv1** | The one to use. Paint graph with linear/radial/sweep gradients, transforms, compositing, blending, and **variation data for the colour construction itself** — so variable colour fonts are real. Renders in Chromium, Firefox, Samsung Internet. **Safari does not render COLRv1: it shows the font's COLRv0 layers in colour when the font has them, else a single solid colour.** |
 | **OT-SVG** | Avoid for new work. **Chromium has stated it will never support it**, and Firefox has signalled it may drop it. |
 | **sbix / CBDT (bitmap strikes)** | Raster; resolution-bound. Mostly emoji legacy. |
 
@@ -122,7 +122,7 @@ do not control the artwork; they carry a screen-reader name that is often verbos
 
 | Pattern | Cause | Fix |
 |---|---|---|
-| Colour font renders flat black in Safari | COLRv1 unsupported there | Design the single-colour fallback deliberately |
+| Colour font renders flat or simplified in Safari | COLRv1 unsupported there; Safari uses the font's COLRv0 layers, or one colour | Test the selected font's actual Safari fallback and design that state deliberately |
 | Colour font renders flat everywhere | OT-SVG in Chromium | Use COLRv1 |
 | Layered headline is illegible without colour | Layers only resolve when combined | Ensure one layer carries the letterform |
 | Screen reader reads the headline three times | Duplicated layer text nodes | `aria-hidden` on all but one |
@@ -137,8 +137,9 @@ do not control the artwork; they carry a screen-reader name that is often verbos
 
 1. State what the colour or icon is **for**. Decorative → hide it from AT.
    Meaningful → it needs a text equivalent.
-2. Render in a browser **without** COLRv1 support (Safari) and confirm the flat
-   fallback is acceptable, not broken.
+2. Render in a browser **without** COLRv1 support (Safari) and confirm the
+   fallback this font actually gives there (its COLRv0 layers, or one flat colour) is
+   acceptable, not broken.
 3. Render with **fonts blocked entirely.** Icons and layered type must not take the
    interface with them.
 4. Run a screen reader over it. Nothing should be announced as a codepoint, and
@@ -173,8 +174,8 @@ Payload: <n> KB for <n> glyphs used
 > copy needs `aria-hidden` and the alignment is brittle at fluid sizes. A **COLRv1**
 > colour font keeps it to one text node with real gradients, and `font-palette` lets
 > dark mode re-theme it without a second file. Recommending COLRv1 — but the
-> deciding question is Safari, which falls back to a single solid colour. Design that
-> flat state first and confirm the brand still holds; if it doesn't, the effect is
+> deciding question is Safari, which skips COLRv1 and shows the font's COLRv0 layers, or a
+> single solid colour when it has none. Design that fallback first and confirm the brand still holds; if it doesn't, the effect is
 > wrong for this surface regardless of technique.
 
 **"Should we use an icon font or SVG for our 40 product icons?"**
@@ -214,7 +215,7 @@ Payload: <n> KB for <n> glyphs used
   Shaded* (Face, Extrude, Shadow, Shading building a three-dimensional object);
   blend modes; colour fonts keeping all options in one file.
 - **Current standards take precedence on support.** COLRv1 renders in Chromium,
-  Firefox, and Samsung Internet; **Safari falls back to a single solid colour**.
+  Firefox, and Samsung Internet; **Safari falls back to the font's COLRv0 layers, or to a single solid colour when it has none**.
   Chromium has stated it will not support OpenType-SVG; Firefox has signalled it may
   drop it. COLRv1 carries a paint graph (linear/radial/sweep gradients, transforms,
   compositing, blending) plus variation data for the colour construction itself.

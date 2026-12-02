@@ -51,7 +51,8 @@ Work through in order. Record pass/fail/not-checked for each.
 - [ ] 1.4.5 Images of text — inventoried and justified
 - [ ] Zoom not suppressed (`user-scalable`, `maximum-scale`)
 - [ ] Heading levels sequential and semantic
-- [ ] Text sizes in relative units
+- [ ] Text sizes in relative units (advisory: `px` text passes 1.4.4 if resizing still
+  reaches 200% without loss)
 
 **B. Reading**
 - [ ] Measure within a defensible range at every breakpoint

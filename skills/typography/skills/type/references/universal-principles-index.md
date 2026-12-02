@@ -124,7 +124,7 @@ own; the routing is this pack's.
 
 ## Going further  (89–100)
 
-*Routes to: `international-typography · typography-critique`*
+*Routes to: `color-and-icon-fonts` (89–90) · `international-typography` (94–97) · `typography-critique`*
 
 89. Icons & symbols are like type — and often are fonts
 90. Expand your palette with layer fonts & color fonts

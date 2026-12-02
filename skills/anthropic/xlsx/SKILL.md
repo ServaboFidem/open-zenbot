@@ -9,7 +9,7 @@ access:
   - shell
 steps:
   - Work with openpyxl or pandas in a python script, following the requirements and gotchas below.
-  - Run this skill's scripts with python from skills/anthropic/xlsx in the harness repo (recalc.py recalculates formulas through LibreOffice and reports errors).
+  - Run this skill's scripts with python from its folder (recalc.py recalculates formulas through LibreOffice and reports errors).
   - Never hand back a workbook while recalc.py reports errors_found.
 validation:
   - recalc.py reports no formula errors, or the reason it could not run is stated.

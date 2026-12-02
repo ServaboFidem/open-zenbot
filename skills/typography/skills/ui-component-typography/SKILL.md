@@ -97,8 +97,8 @@ preference: allow wrapping; allow the container to grow; shorten the copy; trunc
 with the full value available on hover/focus/detail. Truncating by default because
 the design assumed English is a localisation bug.
 
-**Alignment in tables.** Numbers right-aligned (or decimal-aligned) so magnitudes
-compare; text left-aligned for a familiar entry point into reading; a column of
+**Alignment in tables.** Numbers right-aligned so magnitudes compare, or decimal-aligned when a column mixes
+precisions (`1.2` beside `1.23`); text left-aligned for a familiar entry point into reading; a column of
 icons or single glyphs centered, to avoid the lopsided look a left or right rag
 gives a symbol column. Headers match their column's data alignment. (Lupton,
 *Type on Screen*)
