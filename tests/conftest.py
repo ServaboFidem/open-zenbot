@@ -69,8 +69,9 @@ def _speakers_inert(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _lmstudio_inert(monkeypatch):
-    """A harness built in a test makes a SummaryContext whose client would read a real LM Studio when the summary
-    model is local. No test may reach one: the default client answers 404 to everything.
+    """A harness built in a test makes a SummaryContext whose client would read a real LM Studio, llama.cpp or Ollama
+    when the summary model is local. No test may reach one: the default client answers 404 to everything, which
+    makes the llama.cpp and Ollama reads inert too (no reader builds a client of its own).
     Tests that need LM Studio pass their own client."""
     import httpx
     from src.providers import lmstudio

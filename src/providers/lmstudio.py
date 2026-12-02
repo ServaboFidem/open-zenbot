@@ -1,4 +1,6 @@
-"""Reads LM Studio's model list for the context a model is loaded with. GET only, never changes the server."""
+"""Reads LM Studio's model list for the context a model is loaded with. GET only, never changes the server.
+
+The only code that reaches LM Studio's own API. `server_root` is shared with the llama.cpp and Ollama readers."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -50,10 +52,14 @@ def _v0(items: list) -> list[LmModel]:
     return out
 
 
-async def read_models(base_url: str, key: str | None, client: httpx.AsyncClient) -> list[LmModel] | None:
+def server_root(base_url: str) -> str:
+    """The server's address without a trailing slash or a `/v1` (the OpenAI-compatible path)."""
     root = base_url.strip().rstrip("/")
-    if root.endswith("/v1"):
-        root = root[:-3]
+    return root[:-3] if root.endswith("/v1") else root
+
+
+async def read_models(base_url: str, key: str | None, client: httpx.AsyncClient) -> list[LmModel] | None:
+    root = server_root(base_url)
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     for path, field, parse in (("/api/v1/models", "models", _v1), ("/api/v0/models", "data", _v0)):
         try:
