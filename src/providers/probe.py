@@ -174,7 +174,7 @@ async def measure_context(http: OpenRouterHttp, model_id: str,
     """The model's context in tokens, where it came from (`CONTEXT_SOURCES`) and the step's detail. The loaded
     context the server reports when `read_loaded` gives one; else one request of `TEST_TOKENS` tokens of filler
     and one token of answer: a length refusal names the server's context, an answer that read at least
-    `ACCEPT_SHARE` of it shows at least that much. Never raises (but a cancel): a timeout, an error or an answer
+    `ACCEPT_SHARE` of it shows at least that much, unless another model answered it. Never raises (but a cancel): a timeout, an error or an answer
     that says nothing only gives `(None, None, "unknown")`. `http` sends the long request; give it a long timeout."""
     if read_loaded is not None:
         try:
@@ -192,6 +192,8 @@ async def measure_context(http: OpenRouterHttp, model_id: str,
         if o is not None and o.n_ctx and o.n_ctx > 0:
             return o.n_ctx, "refused", f"refused at {o.n_ctx:,} tokens"
         return None, None, "unknown"
+    if _other_model(model_id, data.get("model")):
+        return None, None, "unknown"  # another model answered (LM Studio's chat model for a model it will not chat with)
     usage = data.get("usage")
     read = usage.get("prompt_tokens") if isinstance(usage, dict) else None
     if isinstance(read, int) and not isinstance(read, bool) and read >= ACCEPT_SHARE * TEST_TOKENS:

@@ -763,3 +763,16 @@ async def test_a_hosted_provider_skips_the_context_step(client, harness: Harness
     r = await client.post(f"/settings/providers/{pid}/models/probe", json={"model": NIM_MODEL})
     evs = await events_of(client, pid, r.json()["probe_id"])
     assert {"kind": "step", "step": "context", "status": "skip"} in evs
+
+
+def answered_by(model: str, prompt_tokens: int) -> Callable[[], httpx.Response]:
+    return lambda: httpx.Response(200, json={"model": model, "choices": [{"message": {"role": "assistant", "content": "o"}}],
+                                             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 1}})
+
+
+async def test_a_long_request_answered_by_another_model_says_nothing():
+    assert await measure(answered_by("some-other-chat-model", 65_000), loaded(None)) == (None, None, "unknown")
+
+
+async def test_a_long_request_answered_by_a_longer_form_of_the_model_counts():
+    assert await measure(answered_by(f"publisher/{TEXT.id}", 65_000), loaded(None)) == (65000, "at_least", "at least 65,000 tokens")

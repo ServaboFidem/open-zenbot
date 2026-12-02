@@ -87,3 +87,17 @@ async def test_a_raising_transport_is_none():
         raise httpx.ConnectError("down")
     c = httpx.AsyncClient(transport=httpx.MockTransport(boom))
     assert await local_context.loaded_context(BASE, None, "m", c) is None
+
+
+TAGS = {"models": [{"name": "mistral:latest", "model": "mistral:latest", "context_length": 4096},
+                   {"name": "llama", "model": "llama", "context_length": 8192},
+                   {"name": "qwen:7b", "model": "qwen:7b", "context_length": 16384}]}
+
+
+async def test_ollama_reads_no_tag_as_latest_on_both_sides():
+    c = client({"/api/ps": TAGS})
+    assert await ollama.read_context(BASE, None, "mistral", c) == 4096
+    assert await ollama.read_context(BASE, None, "library/mistral", c) == 4096
+    assert await ollama.read_context(BASE, None, "llama:latest", c) == 8192
+    assert await ollama.read_context(BASE, None, "qwen", c) is None  # qwen:latest is not qwen:7b
+    assert await ollama.read_context(BASE, None, "mistral:7b", c) is None
