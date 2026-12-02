@@ -328,7 +328,7 @@ class Harness:
         if self.summary_context is None:
             self.summary_context = SummaryContext(
                 entry=self._summary_entry(self.model_roles()), model=c.summary_model,
-                key=self._summary_key, client=lmstudio.new_client())
+                key=self._summary_key, client=lmstudio.new_client(), saved=self._summary_saved)
         self.compactor = self.compactor or Compactor(
             Generator(summaries, model=c.summary_model, context=self.summary_context), self.ledger,
             on_overrun=self._compaction_overrun, on_success=self.summary_context.record_success)
@@ -720,6 +720,16 @@ class Harness:
             return None
         try:
             return self.provider_store.get(roles.summary.provider)
+        except ProviderStoreError:
+            return None
+
+    def _summary_saved(self) -> Any:
+        """The summary model as saved on its provider, looked up fresh (a rebind is followed), or None."""
+        ctx = self.summary_context
+        if ctx is None or ctx.entry is None or self.provider_store is None:
+            return None
+        try:
+            return self.provider_store.get(ctx.entry.id).model(ctx.model)
         except ProviderStoreError:
             return None
 

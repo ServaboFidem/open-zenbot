@@ -211,3 +211,22 @@ async def test_saving_the_chat_provider_drops_a_stale_local_summary_entry(vault,
     assert h.summary_context.entry is None
     assert body["server"] == "hosted" and body["warning"] == ""
     assert len(paths) == n  # nothing reads LM Studio any more
+
+
+async def test_the_harness_reads_the_saved_summary_model_fresh(vault, tmp_path):
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path, shell_cwd=tmp_path / "workspace")
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+    ctx = h.summary_context
+    assert ctx is not None
+    store = h.provider_store
+    store.add("OR", "openrouter", "https://openrouter.ai/api/v1", key="k-123456789")
+    pid = next(e.id for e in store.entries.values() if e.kind == "openrouter")
+    ctx.rebind(store.get(pid), "m")
+    assert ctx.max_output() is None and await ctx.limit() is None  # no such model saved yet
+    store.set_models(pid, [ModelInfo(id="m", name="m", kinds=["text"], context_length=1_000_000,
+                                     context_source="listing", max_output_tokens=32_768)])
+    assert await ctx.limit() == 1_000_000 and ctx.max_output() == 32_768
+    async with api(h) as c:
+        body = (await c.get("/settings/models/summary/context")).json()
+    assert body["context"] == 1_000_000 and body["context_source"] == "listing" and body["ceiling"] is None

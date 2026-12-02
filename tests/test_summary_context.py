@@ -4,8 +4,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from src.context.fit import Overrun
+from src.context.fit import MAX_PIECE, Overrun
 from src.harness.summary_context import SummaryContext
+from src.providers.models import ModelInfo
 from src.providers.store import ProviderEntry
 
 LOCAL = "http://127.0.0.1:1234/v1"
@@ -43,24 +44,125 @@ class Clock:
         return self.t
 
 
-def make(server, model="m", e=None, clock=None):
+def make(server, model="m", e=None, clock=None, saved=None):
     client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+    kw = {"saved": saved} if saved is not None else {}
     return SummaryContext(entry=e if e is not None else entry(), model=model, key=lambda: None,
-                          client=client, clock=clock or Clock())
+                          client=client, clock=clock or Clock(), **kw)
 
 
 @pytest.mark.parametrize("e", [entry("openrouter", "https://openrouter.ai/api/v1"),
                                entry("openai-compatible", "https://api.groq.com/openai/v1")])
-async def test_hosted_is_never_read(e):
+async def test_hosted_is_never_read_over_http(e):
     server = Server(v1(("m", "llm", 4096, 4096)))
     ctx = make(server, e=e)
-    assert await ctx.limit() is None
     ctx.record_overrun("task", Overrun(4096, 5000))
     ctx.learn(Overrun(4096, 5000))
     st = await ctx.status(fresh=True, enabled=set())
     assert st["server"] == "hosted" and st["warning"] == ""
-    assert await ctx.limit() is None
+    assert st["learned_context"] is None and st["last_overrun"] is None
+    assert await ctx.limit() is None  # nothing saved: unknown
     assert server.calls == 0
+
+
+OPENROUTER = entry("openrouter", "https://openrouter.ai/api/v1", id="or")
+
+
+@pytest.mark.parametrize("source", ["listing", None])
+async def test_an_openrouter_listing_is_the_limit(source):
+    server = Server(v1(("m", "llm", 4096, 4096)))
+    saved = ModelInfo(id="m", name="m", kinds=["text"], context_length=1_000_000, context_source=source,
+                      max_output_tokens=65_536)
+    ctx = make(server, e=OPENROUTER, saved=lambda: saved)
+    assert await ctx.limit() == 1_000_000
+    assert ctx.max_output() == 65_536
+    st = await ctx.status(fresh=True, enabled=set())
+    assert st["context"] == 1_000_000 and st["context_source"] == "listing"
+    assert st["warning"] == "" and server.calls == 0
+
+
+async def test_a_hosted_compatible_provider_without_a_source_is_unknown():
+    saved = ModelInfo(id="m", name="m", kinds=["text"], context_length=128_000)
+    ctx = make(Server(None), e=entry("openai-compatible", "https://api.groq.com/openai/v1"), saved=lambda: saved)
+    assert await ctx.limit() is None
+    st = await ctx.status(fresh=False, enabled=set())
+    assert st["context"] is None and st["context_source"] is None
+
+
+async def test_a_hosted_compatible_provider_with_a_tested_context():
+    saved = ModelInfo(id="m", name="m", kinds=["text"], context_length=65_000, context_source="at_least")
+    ctx = make(Server(None), e=entry("openai-compatible", "https://api.groq.com/openai/v1"), saved=lambda: saved)
+    assert await ctx.limit() == 65_000
+
+
+async def test_the_saved_model_is_read_fresh_each_call():
+    box = {"m": None}
+    ctx = make(Server(None), e=OPENROUTER, saved=lambda: box["m"])
+    assert await ctx.limit() is None and ctx.max_output() is None
+    box["m"] = ModelInfo(id="m", name="m", kinds=["text"], context_length=200_000, context_source="listing",
+                         max_output_tokens=8192)
+    assert await ctx.limit() == 200_000 and ctx.max_output() == 8192
+
+
+async def test_local_live_then_learned_then_saved():
+    saved = ModelInfo(id="m", name="m", kinds=["text"], context_length=8192, context_source="loaded")
+    ctx = make(Server(v1(("m", "llm", 40960, 4096))), saved=lambda: saved)
+    assert await ctx.limit() == 4096  # the live read beats the saved number
+    st = await ctx.status(fresh=False, enabled=set())
+    assert st["context"] == 4096 and st["context_source"] == "loaded"
+
+    saved = ModelInfo(id="m", name="m", kinds=["text"], context_length=65_000, context_source="at_least")
+    ctx = make(Server(None), saved=lambda: saved)
+    ctx.learn(Overrun(16_384, 20_000))
+    assert await ctx.limit() == 16_384  # nothing live: the learned one
+    st = await ctx.status(fresh=False, enabled=set())
+    assert st["context_source"] == "refused"
+
+    ctx = make(Server(None), saved=lambda: saved)
+    assert await ctx.limit() == 65_000  # nothing live or learned: the saved one
+    st = await ctx.status(fresh=False, enabled=set())
+    assert st["context"] == 65_000 and st["context_source"] == "at_least"
+
+
+async def test_a_llama_cpp_server_is_read_live():
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/props":
+            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 12_288}})
+        return httpx.Response(404)
+
+    ctx = make(server)
+    assert await ctx.limit() == 12_288
+    st = await ctx.status(fresh=False, enabled=set())
+    assert st["context_source"] == "loaded" and st["server"] == "other"
+
+
+async def test_timed_out_halves_the_ceiling_down_to_max_piece():
+    ctx = make(Server(None), e=OPENROUTER)
+    assert ctx.ceiling() is None
+    ctx.timed_out(264_000)
+    assert ctx.ceiling() == 132_000
+    ctx.timed_out(132_000)
+    assert ctx.ceiling() == 66_000
+    ctx.timed_out(200_000)  # a larger piece halves the current ceiling, not the piece
+    assert ctx.ceiling() == 33_000
+    for _ in range(5):
+        ctx.timed_out(ctx.ceiling())
+    assert ctx.ceiling() == MAX_PIECE
+    st = await ctx.status(fresh=False, enabled=set())
+    assert st["ceiling"] == MAX_PIECE
+
+
+async def test_rebind_clears_the_ceiling_and_the_same_model_keeps_it():
+    ctx = make(Server(None))
+    ctx.timed_out(100_000)
+    ctx.learn(Overrun(4096, 5000))
+    ctx.rebind(entry(), "m")
+    assert ctx.ceiling() == 50_000 and await ctx.limit() == 4096
+    ctx.rebind(entry(), "other")
+    assert ctx.ceiling() is None and await ctx.limit() is None
+    ctx.timed_out(100_000)
+    ctx.rebind(entry(id="lm2"), "other")
+    assert ctx.ceiling() is None
 
 
 async def test_lm_studio_loaded_context_is_the_limit_and_cached():
