@@ -287,6 +287,9 @@ class Harness:
     tailscale_address: Callable[[], str | None] | None = field(default=None, repr=False)
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
     summary_measure: Any = field(default=None, init=False, repr=False)  # the summary model's context test under way
+    summary_misses: set = field(default_factory=set, init=False, repr=False)  # (provider, base_url, model) found nothing this run
+    _measuring: Any = field(default=None, init=False, repr=False)  # (provider, model) the last measurement was about
+    _measure_closed: bool = field(default=False, init=False, repr=False)  # shutdown: no measurement starts again
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
     def __post_init__(self) -> None:
@@ -774,14 +777,26 @@ class Harness:
     def start_summary_measure(self) -> None:
         """Measure the summary model's context in the background (`measure_summary_context`); one at a time. The task
         is kept in `summary_measure` and cancelled at shutdown (`stop_summary_measure`)."""
-        if self.summary_measure is not None and not self.summary_measure.done():
+        if self._measure_closed or (self.summary_measure is not None and not self.summary_measure.done()):
             return
+        self._measuring = None
         try:
-            self.summary_measure = asyncio.get_running_loop().create_task(self.measure_summary_context())
+            task = asyncio.get_running_loop().create_task(self.measure_summary_context())
         except RuntimeError:  # no loop to run it on
             return
+        self.summary_measure = task
+        task.add_done_callback(self._summary_measure_done)
+
+    def _summary_measure_done(self, task: Any) -> None:
+        """A summary model chosen while another was being measured was skipped (one at a time): measure it now."""
+        if task.cancelled() or self._measure_closed or self._measuring is None:
+            return
+        choice = self.model_roles().summary
+        if choice is not None and (choice.provider, choice.model) != self._measuring:
+            self.start_summary_measure()
 
     async def stop_summary_measure(self) -> None:
+        self._measure_closed = True
         task = self.summary_measure
         if task is not None:
             task.cancel()
@@ -807,8 +822,9 @@ class Harness:
         except ProviderStoreError:
             return
         model = e.model(choice.model)
-        if not e.local() or model is None or model.context_source:
+        if not e.local() or model is None or model.context_source or (e.id, e.base_url, model.id) in self.summary_misses:
             return
+        self._measuring = (e.id, model.id)
         secret = store.secret(e.id)
         base_url, raw_key = e.base_url, secret.reveal() if secret else None
         http = OpenRouterHttp(secret, base_url=base_url, timeout=CONTEXT_TIMEOUT, transport=self.probes.transport)
@@ -831,7 +847,9 @@ class Harness:
         saved = cur.model(model.id)
         if saved is None:  # no longer enabled: never bring it back
             return
-        if n is not None:
+        if n is None:  # not again this run: the next start tries again
+            self.summary_misses.add((e.id, base_url, model.id))
+        else:
             fixed = replace(saved, context_length=n, context_source=source)
             store.set_models(e.id, [fixed if m.id == saved.id else m for m in cur.models])
         self.ledger.append(Kind.settings, "", "", event="summary_context", model=model.id, context=n, source=source)

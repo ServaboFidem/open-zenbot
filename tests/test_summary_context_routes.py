@@ -243,7 +243,7 @@ from src.providers import lmstudio  # noqa: E402
 
 
 def measuring(vault: Path, tmp_path: Path, monkeypatch, *, loaded: int | None = 4096, source: str | None = None,
-              kind: str = "openai-compatible", gate=None, mcp: bool = False):
+              kind: str = "openai-compatible", gate=None, mcp: bool = False, key: str | None = None):
     """A harness whose summary role is model `m` on one provider, with stand-ins for its LM Studio list and its chat
     route; the paths each was asked are recorded. `gate` (an async callable) runs before LM Studio answers."""
     lm_paths: list[str] = []
@@ -275,7 +275,7 @@ def measuring(vault: Path, tmp_path: Path, monkeypatch, *, loaded: int | None = 
     if kind == "openrouter":
         e = store.add("OR", "openrouter", "https://openrouter.ai/api/v1", key="k-123456789")
     else:
-        e = store.add("Local", kind, LOCAL, no_key=True)
+        e = store.add("Local", kind, LOCAL, key=key) if key else store.add("Local", kind, LOCAL, no_key=True)
     store.set_models(e.id, [ModelInfo(id="m", name="m", kinds=["text"],
                                       context_length=8192 if source else None, context_source=source),
                             ModelInfo(id="other", name="other", kinds=["text"])])
@@ -395,3 +395,74 @@ async def test_one_measurement_at_a_time_and_it_never_raises(vault, tmp_path, mo
     assert h.summary_measure is first
     await first  # the failure is logged, never raised
     assert calls == 1 and h.provider_store.get(pid).model("m").context_source is None
+
+
+def gated():
+    reached, go = asyncio.Event(), asyncio.Event()
+
+    async def gate() -> None:
+        reached.set()
+        await go.wait()
+
+    return reached, go, gate
+
+
+@pytest.mark.real_summary_measure
+async def test_a_miss_is_not_measured_again_in_the_same_run(vault, tmp_path, monkeypatch):
+    h, pid, lm_paths, chat_paths = measuring(vault, tmp_path, monkeypatch, loaded=None)
+    monkeypatch.setitem(registry._factories, "openai-compatible", lambda **kw: _local_provider())
+    roles = {"chat": {"provider": pid, "model": "m"}, "scorer": "", "summary": {"provider": pid, "model": "m"}}
+    async with api(h) as c:
+        assert (await c.put("/settings/models", json=roles)).status_code == 200
+        await h.summary_measure
+        assert chat_paths  # nothing loaded: the long request went out, and failed
+        sent = (len(lm_paths), len(chat_paths))
+        assert (await c.put("/settings/models", json=roles)).status_code == 200
+        await h.summary_measure
+    assert (len(lm_paths), len(chat_paths)) == sent  # not sent again
+    assert h.provider_store.get(pid).model("m").context_source is None
+    assert measured(h) == [{"event": "summary_context", "model": "m", "context": None, "source": None}]
+
+
+@pytest.mark.real_summary_measure
+async def test_leaving_the_lifespan_cancels_a_measurement_under_way(vault, tmp_path, monkeypatch):
+    reached, _, gate = gated()
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch, gate=gate, mcp=True)
+    app = create_app(h)
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(reached.wait(), 5)
+        task = h.summary_measure
+    assert task.cancelled() and h.summary_measure is task  # and nothing started again
+    assert h.provider_store.get(pid).model("m").context_source is None and measured(h) == []
+
+
+@pytest.mark.real_summary_measure
+async def test_a_key_changed_while_measuring_saves_nothing(vault, tmp_path, monkeypatch):
+    reached, go, gate = gated()
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch, gate=gate, key="k-1234567890")
+    h.start_summary_measure()
+    task = h.summary_measure
+    await asyncio.wait_for(reached.wait(), 5)
+    h.provider_store.update(pid, key="k-0987654321")
+    go.set()
+    await task
+    assert h.provider_store.get(pid).model("m").context_source is None and measured(h) == []
+
+
+@pytest.mark.real_summary_measure
+async def test_a_model_chosen_during_a_measurement_is_measured_after_it(vault, tmp_path, monkeypatch):
+    reached, go, gate = gated()
+    h, pid, _, _ = measuring(vault, tmp_path, monkeypatch, gate=gate)
+    h.start_summary_measure()
+    first = h.summary_measure
+    await asyncio.wait_for(reached.wait(), 5)
+    ModelRoles(summary=Choice(pid, "other")).save(vault)
+    h.start_summary_measure()  # what the roles route does: one at a time, so nothing new yet
+    assert h.summary_measure is first
+    go.set()
+    await first
+    second = h.summary_measure
+    assert second is not first
+    await second
+    assert [d["model"] for d in measured(h)] == ["m", "other"]
+    assert h.provider_store.get(pid).model("m").context_source == "loaded"
