@@ -314,3 +314,12 @@ async def test_a_timeout_from_before_a_rebind_leaves_the_new_models_ceiling_alon
     assert ctx.ceiling() == 50_000
     ctx.rebind(entry(), "other")  # the same binding: a timeout from before still counts
     assert ctx.binding() == before + 1
+
+
+async def test_a_provider_moved_to_another_address_counts_as_a_new_binding():
+    # the same provider id edited to another server: what was read or learned from the old address is dropped
+    ctx = make(Server(None))
+    before = ctx.binding()
+    ctx.timed_out(100_000, binding=before)
+    ctx.rebind(entry(url="http://127.0.0.1:9999/v1"), "m")
+    assert ctx.binding() == before + 1 and ctx.ceiling() is None

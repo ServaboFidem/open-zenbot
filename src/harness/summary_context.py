@@ -151,8 +151,11 @@ class SummaryContext:
             self._recovered = datetime.now(timezone.utc).isoformat()
 
     def rebind(self, entry: ProviderEntry | None, model: str) -> None:
-        """A new model or provider drops what was read and learned, and the ceiling; the same one keeps it."""
-        same = model == self._model and (entry.id if entry else None) == (self._entry.id if self._entry else None)
+        """A new model, provider or provider address drops what was read and learned, and the ceiling; the same one
+        keeps it."""
+        def where(e: ProviderEntry | None) -> tuple[str | None, str | None]:
+            return (e.id, e.base_url) if e else (None, None)
+        same = model == self._model and where(entry) == where(self._entry)
         self._entry = entry
         if same:
             return
