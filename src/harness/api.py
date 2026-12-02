@@ -103,6 +103,7 @@ from .conversations import Conversation, ConversationStore, Conversations
 from .dream_routes import dream_router
 from .upload_routes import upload_router
 from . import chat_files, chat_turn, thumbnails
+from .phone_speech_routes import phone_speech_router
 from .speech_routes import speech_providers, speech_router
 from .loop import Session, SessionState, TaskLoop
 from .scheduler import Routine, RoutineError, RoutineStore, Schedule, Scheduler, next_run, parse_schedule
@@ -138,6 +139,7 @@ from src.generation.speech import LOCAL as LOCAL_SPEECH
 from src.generation.speech import Speech, SpeechConfig
 from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
+from src.phonon.files import PhononFiles
 from src.providers.models import ModelInfo, ModelLister, guess_kinds
 from src.providers.probe import ProbeFailed, ProbeJobs
 from src.providers.openrouter import OpenRouterHttp
@@ -239,6 +241,7 @@ class Harness:
     learner: Learner | None = None  # the learn_page tool: a fetched page teaches memory what touches a known org, person, or product
     images: ImageGenerator | None = None  # the image.generate tool; the decider offers it like an MCP server
     speech: Speech | None = None  # reading replies aloud: the Narrator, then the speech model (POST /speech)
+    phonon_files: PhononFiles | None = None  # Phonon's files, served to paired phones (/speech/phone/...)
     agents: Agents | None = None  # Claude Code and Codex: where they are, sign-in, switches (agent_clis.py)
     delegator: Delegator | None = None  # the delegate tool: hands a job to an agent that is on; a rebind keeps it
     music: MusicService | None = None  # music discovery: settings, Discogs token, atlas, digests, the /music routes
@@ -398,6 +401,8 @@ class Harness:
             self.speech = Speech(SpeechConfig.load(c.vault_root), key_ref=self._speech_key_ref,
                                  provider_kind=self._provider_kind, ledger=self.ledger,
                                  local=KokoroEngine(local_model), local_model=local_model)
+        if self.phonon_files is None:
+            self.phonon_files = PhononFiles(c.vault_root, ledger=self.ledger)
         self.images.workspace = self.tools.cwd
         self.images.attach = self.tools.fn("attach_file")
         self.images.register(self.tools, self.catalog)  # idempotent, like the room tools
@@ -2161,7 +2166,7 @@ def create_app(h: Harness) -> FastAPI:
     h.discover.routines, h.discover.scheduler = routines, scheduler
     morning = MorningDigest(h)
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
-                   facebook_router(h.discover, h), dream_router(h), speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
+                   facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
                    briefing_router(h.briefing), upload_router(h), skilltuner_router(h), phones_router(h),
                    tailscale_router(h.tailscale)]
@@ -2284,6 +2289,8 @@ def create_app(h: Harness) -> FastAPI:
                     await h.speech.local.close()
                 if h.speech.local_model is not None:
                     await h.speech.local_model.close()
+            if h.phonon_files is not None:
+                await h.phonon_files.close()
             await h.learner.drain(timeout=30)  # background learn writes land before memory closes; a hung one does not hold shutdown
             # after the worker: the store stops its server and closes; blocks, so off the loop
             await asyncio.to_thread(h.memory.close)

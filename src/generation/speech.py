@@ -373,6 +373,32 @@ class Speech:
             raise
         return Reading(_once(wav), log, bot_id)
 
+    async def narrate(self, text: str, narrator: Any | None,
+                      model_for: Callable[[Any], tuple[Provider, str | None]]) -> str:
+        """The Narrator's words for `text`, for a phone that speaks them itself. Needs neither the Read aloud switch
+        nor a voice on this computer. Raises SpeechError. One ledger entry (`phone`), sizes only, never the text."""
+        if narrator is None:
+            raise SpeechError(409, NO_NARRATOR)
+        provider, model = model_for(narrator)
+        bot_id = getattr(narrator, "id", "")
+        log: dict[str, Any] = {"phone": True, "stage": "narrate", "chars_in": len(text),
+                               "narrator_model": model or ""}
+        try:
+            done = await provider.complete(narrator_messages(narrator, text[:NARRATE_IN_MAX]), model=model)
+        except ProviderError as e:
+            self._log(bot_id, **log, error=failure_kind(e) or "other")
+            raise SpeechError(502, NARRATE_FAILED) from None
+        except Exception as e:  # unexpected: class name only (its message may hold the reply), then passed on
+            self._log(bot_id, **log, error=type(e).__name__)
+            raise
+        spoken = (done.message.content or "").strip()[:NARRATE_OUT_MAX].strip()
+        log["chars_out"] = len(spoken)
+        if not spoken:
+            self._log(bot_id, **log, error="empty")
+            raise SpeechError(502, EMPTY)
+        self._log(bot_id, **log)
+        return spoken
+
     @staticmethod
     async def _synthesise(engine: Any, text: str, voice: str) -> bytes:
         """One piece of text as PCM, traced like a speech provider's call."""
