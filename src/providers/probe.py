@@ -78,7 +78,9 @@ class ProbeFailed(Exception):
 
 
 # every model, whatever its name: what passes decides its kind
-STEPS = ["chat", "embeddings", "tools", "structured", "image", "context", "decision", "typed"]
+# `context` comes last: a server may go on reading its long request after the client gave up, and a step after it
+# would then time out and end the whole test
+STEPS = ["chat", "embeddings", "tools", "structured", "image", "decision", "typed", "context"]
 CHAT_ONLY = {"tools", "structured", "image", "context", "decision"}  # skipped when the model doesn't chat
 # (state, question, options, the index of the right one)
 DECISIONS = [

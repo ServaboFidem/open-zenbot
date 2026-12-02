@@ -99,8 +99,8 @@ async def test_a_capable_model_passes_every_step():
     assert m.input_modalities == ["text", "image"] and m.output_modalities == ["text"]
     assert m.tools and m.structured_output and m.image_input
     assert [(e["step"], e["status"]) for e in events if e["status"] != "running"] == [
-        ("chat", "pass"), ("embeddings", "fail"), ("tools", "pass"), ("structured", "pass"), ("image", "pass"), ("context", "skip"),
-        ("decision", "fail"), ("typed", "fail")]
+        ("chat", "pass"), ("embeddings", "fail"), ("tools", "pass"), ("structured", "pass"), ("image", "pass"), ("decision", "fail"),
+        ("typed", "fail"), ("context", "skip")]
 
 
 def letter(body: dict[str, Any], wrong: bool = False, mass: float = 0.9) -> httpx.Response:
@@ -131,7 +131,7 @@ async def test_a_model_that_answers_decisions_in_letters_is_a_decision_model():
     m = await decision_probe(letter, events)
     assert m.kinds == ["text", "decision"] and m.output_modalities == ["text", "decisions"]
     assert "letter_decisions" in m.supported_parameters and "typed_decisions" not in m.supported_parameters
-    assert events[-3] == {"kind": "step", "step": "decision", "status": "pass"}
+    assert events[-4] == {"kind": "step", "step": "decision", "status": "pass"}
 
 
 @pytest.mark.parametrize("answer,why", [
@@ -143,7 +143,7 @@ async def test_a_model_that_cannot_be_asked_a_decision_stays_a_text_model(answer
     events: list = []
     m = await decision_probe(answer, events)
     assert m.kinds == ["text"] and m.output_modalities == ["text"]
-    assert events[-3] == {"kind": "step", "step": "decision", "status": "fail", "detail": why}
+    assert events[-4] == {"kind": "step", "step": "decision", "status": "fail", "detail": why}
 
 
 def typed_answer(body: dict[str, Any], wrong: bool = False) -> httpx.Response:
@@ -201,7 +201,7 @@ async def test_a_chat_model_keeps_its_kinds_when_the_decision_route_does_not_ans
     events: list = []
     m = await typed_probe(answer, events, chats=True)
     assert m.kinds == ["text"] and "typed_decisions" not in m.supported_parameters
-    assert events[-2] == {"kind": "step", "step": "typed", "status": "fail", **({"detail": why} if why else {})}
+    assert events[-3] == {"kind": "step", "step": "typed", "status": "fail", **({"detail": why} if why else {})}
 
 
 async def test_chat_answers_from_another_loaded_model_do_not_count_for_a_decision_model():
@@ -234,11 +234,35 @@ async def test_chat_answers_from_another_loaded_model_do_not_count_for_a_decisio
     assert same.kinds == ["text", "decision"] and "tools" in same.supported_parameters and "typed_decisions" in same.supported_parameters
 
 
+async def test_a_context_measured_through_another_models_answers_is_dropped():
+    """When the chat answers came from another loaded model, the context step's finding is dropped too: the
+    model keeps the context it had, and the step reads as skipped."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        step = step_of(body)
+        if step == "typed":
+            return typed_answer(body)
+        r = GOOD[step]()
+        return r if r.status_code != 200 else httpx.Response(200, json={**r.json(), "model": "mythos-9b"})
+
+    listed = ModelInfo(id=TEXT.id, name=TEXT.id, kinds=["text"], guessed=True, context_length=32768, context_source="listing")
+    events: list = []
+    http = OpenRouterHttp(Secret("nvapi-test-0123456789abcdef"), base_url=BASE, timeout=60.0, transport=httpx.MockTransport(handler))
+    try:
+        m = await run_probe(http, listed, events.append, read_loaded=loaded(4096))
+    finally:
+        await http.aclose()
+    assert {"kind": "step", "step": "context", "status": "pass", "detail": "loaded at 4,096 tokens"} in events  # it ran
+    final = {e["step"]: e["status"] for e in events}
+    assert final["context"] == "skip" and final["chat"] == "fail"
+    assert (m.context_length, m.context_source) == (32768, "listing")
+
+
 async def test_a_decision_route_that_is_down_fails_the_step_for_a_chat_model_and_the_test_for_any_other():
     down = lambda body: httpx.Response(502, json={"error": {"message": "engine failure"}})  # noqa: E731
     events: list = []
     m = await typed_probe(down, events, chats=True)
-    assert m.kinds == ["text"] and events[-2] == {"kind": "step", "step": "typed", "status": "fail", "detail": "the server could not answer"}
+    assert m.kinds == ["text"] and events[-3] == {"kind": "step", "step": "typed", "status": "fail", "detail": "the server could not answer"}
     with pytest.raises(Unavailable):
         await typed_probe(down, [])
     with pytest.raises(ProbeFailed, match="neither a chat, an embeddings nor a decision request"):
@@ -361,8 +385,8 @@ async def test_what_a_model_does_comes_from_the_tests_not_its_name():
     assert m.supported_parameters == ["input_type"] and m.reasoning is None and m.guessed is False and m.probed_at
     assert seen == [("chat", None), ("embeddings", None), ("embeddings", "query"), ("typed", None)]
     assert [(e["step"], e["status"]) for e in events if e["status"] != "running"] == [
-        ("chat", "fail"), ("embeddings", "pass"), ("tools", "skip"), ("structured", "skip"), ("image", "skip"), ("context", "skip"), ("decision", "skip"),
-        ("typed", "fail")]
+        ("chat", "fail"), ("embeddings", "pass"), ("tools", "skip"), ("structured", "skip"), ("image", "skip"), ("decision", "skip"),
+        ("typed", "fail"), ("context", "skip")]
 
 
 async def test_a_model_named_for_embeddings_that_chats_is_a_chat_model():
@@ -422,8 +446,8 @@ async def measure(answer: Callable[[], httpx.Response] | None, read=None, sent: 
         await http.aclose()
 
 
-def test_context_is_a_chat_step_after_image():
-    assert STEPS.index("context") == STEPS.index("image") + 1 and "context" in CHAT_ONLY
+def test_context_is_the_last_step_and_a_chat_one():
+    assert STEPS[-1] == "context" and "context" in CHAT_ONLY
 
 
 async def test_a_loaded_context_is_taken_without_the_long_request():
@@ -534,7 +558,7 @@ async def test_probe_enables_the_model_with_what_it_found(client, harness: Harne
     pid = nim(harness)
     r = await client.post(f"/settings/providers/{pid}/models/probe", json={"model": NIM_MODEL})
     assert r.status_code == 200, r.text
-    assert r.json()["steps"] == STEPS == ["chat", "embeddings", "tools", "structured", "image", "context", "decision", "typed"]
+    assert r.json()["steps"] == STEPS == ["chat", "embeddings", "tools", "structured", "image", "decision", "typed", "context"]
     evs = await events_of(client, pid, r.json()["probe_id"])
     end = evs[-1]
     assert end["kind"] == "end" and end["status"] == "done"
