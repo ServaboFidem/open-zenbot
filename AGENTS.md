@@ -6,7 +6,7 @@ name each top-level system and run the harness and the tests.
 | Path | What |
 | --- | --- |
 | `src/harness/` | Bot, task loop, approvals, pause, tools, HTTP API (`api.py`), the API's sign-in (`auth.py`: the token, signed URLs and the check every request passes; see `### Signing in to the harness API`), paired phones and the pairing code (`phones.py`: `PhoneStore`, `Pairing`) and their `/phones` routes (`phone_routes.py`), the Host check in front of the whole app (`hosts.py`: `HostCheck`; see `### Reaching ZenBot from a phone`), entry point (`main.py`), MCP client (`mcp_client.py`), MCP keys (`mcp_keys.py`) and host dependencies (`host_deps.py`, `tool_paths.py`); conversations, routines (`scheduler.py`), the onboarding interview, model roles; the guards (`allowed_folders.py`, `write_guard.py`, `magick_guard.py`, `ocr_guard.py`); the design studio (`design_studio.py`: numbered copies, comment block, preview bridge `design_bridge.js`; `design_sites.py`: a design as a site of pages, its version records and history, the served page; `design_systems.py`: loading and checking design systems; `design_html.py`: the HTML scan; `design_images.py`: pictures as files; `design_parts.py`: slots, worksheet, apply; `studio_helpers.py`: a helper's turn, apply and restore; `studio_help.py`: routing a revision; `studio_edits.py`: the user's own changes, restore, catch-up and the ZIP; `design_tweaks.py`: the tweak knobs a design declares); files attached in chat: `chat_files.py` (checks, WebP conversion, link-safe reads), `upload_routes.py` (the `/uploads` routes), `chat_turn.py` (what a message's files add to the turn); coding agents: `agent_clis.py` (find, sign-in, switches), `delegation.py` (the `delegate` tool, runner, folder rules), `dream_routes.py` (the `/dream` routes); the summary model's context: `summary_context.py` (`SummaryContext`; see `### The summary model's context`) |
-| `src/providers/` | Provider interface, registry, provider store (`providers.json`) and secrets, OpenRouter and OpenAI-compatible adapters, model listing and probing, the image provider, the speech provider (`speech.py`), Langfuse tracing, LM Studio's model list (`lmstudio.py`: the only code that reads its `/api/v1/models` and `/api/v0/models`) |
+| `src/providers/` | Provider interface, registry, provider store (`providers.json`) and secrets, OpenRouter and OpenAI-compatible adapters, model listing and probing, the image provider, the speech provider (`speech.py`), Langfuse tracing, LM Studio's model list (`lmstudio.py`: the only code that reads its `/api/v1/models` and `/api/v0/models`), llama.cpp's and Ollama's loaded context (`llamacpp.py`: the only reader of `/props`; `ollama.py`: the only reader of `/api/ps`), and the loaded context from whichever of the three answers (`local_context.py`) |
 | `src/decider/` | Decider interface, scorer registry (each scorer names the provider kinds its model may be on, `registry.provider_kinds`), skill and MCP routing (band and floor), skill-to-bot fit, supervisor, `answers.py` (typed answers from a probability per option), `adapters/`: `decision_model.py` (`openrouter-decision-1`, OpenRouter's Decisions API), `letter_model.py` (`letter-logprobs`, a local decision model asked through chat) and `systemone.py` (`systemone`, a local server's own decision route); see `### Local decision models` |
 | `src/context/` | Compaction, the protected (pinned) task, transcript rendering, the fitting rules for a summary model's context (`fit.py`) |
 | `src/generation/` | Generator boundary: compaction summaries and folds, vault summaries; the `image.generate` tool (`images.py`); reading replies aloud (`speech.py`: the Narrator, then the speech model) |
@@ -31,7 +31,7 @@ name each top-level system and run the harness and the tests.
 | `scripts/` | Start scripts (`dev.sh`, `dev.ps1`), the GUI build, the host-dependency installers `install-deps.sh` / `install-deps.ps1`, `ubuntu-apparmor-profile.sh` (the AppArmor profile Electron needs on Ubuntu 23.10+), and `fetch-uv.mjs` (downloads the pinned uv into `build/bin/` for the installers). Packaging itself is `electron-builder.yml`, `build/` (icon, the .deb's AppArmor profile `apparmor-profile`, the NSIS include `installer.nsh`) and `packaging/harness/` (the CPU-only `pyproject.toml` and `uv.lock` the installed app uses) |
 | `skills/` | Shipped skills, including vendored Anthropic skills under `skills/anthropic/`, `skills/design-studio/`, `skills/typography/` (vendored from jpoindexter/typography-skills: a router `SKILL.md` over 20 focused typography skills the Designer reads with the files tools; the loader reads only the top-level `SKILL.md`) and `skills/delegation/` (when a bot should use `delegate`); `skills/events-digest/` (the scout's weekly run); `skills/sonos-morning/` (ZenBot's morning music routine); read-only at run time: skills the owner records go to `<vault>-skills/`, skills SkillTuner finds to `<vault>-skills/discovered/`. A skill in a bot's prompt carries its folder's full path (`Folder:`, `Skill.to_prompt`), since a bot's shell starts in its workspace: a skill's steps name its own files relative to that folder, never as repo paths, and tell the bot to read them with the files tools (else the shell; see `## Folders the files server may reach`) |
 | `mcp.json` | MCP servers to connect at start; each tool registers as `<server>.<tool>` |
-| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; sites in `tests/test_design_sites.py` and `tests/test_design_site_routes.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; speech on the phone in `tests/phonon/test_files.py` and `tests/test_phone_speech_routes.py`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py`, `tests/test_telemetry.py` and `tests/test_signed_routes.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json`, the signed routes in `tests/fixtures/signed_routes.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs`; reaching ZenBot from a phone in `tests/test_phones.py`, `tests/test_phone_routes.py`, `tests/test_hosts.py`, the phone cases in `tests/test_auth.py` and `tests/test_auth_routes.py`, and `tests/tailscale/` (`test_cli.py`, `test_state.py`, `test_service.py`, `test_routes.py`, `test_settings.py`; the stand-in `FakeCli` in `tests/tailscale/fake.py` answers the fixtures in `tests/tailscale/fixtures/`, written to the shape Tailscale's documentation gives; `tests/conftest.py` `_tailscale_inert` makes the CLI a harness builds find no program), GUI `tests/gui/phone.test.mjs` and `phone-api.test.mjs` |
+| `tests/` | Offline suite (`uv run pytest`, music tests under `tests/music/`, design studio in `tests/test_design_studio.py` and `tests/test_design_systems.py`; sites in `tests/test_design_sites.py` and `tests/test_design_site_routes.py`; studio helpers in `tests/test_design_html.py`, `tests/test_design_images.py`, `tests/test_design_parts.py`, `tests/test_studio_helpers.py` and `tests/test_studio_help.py`; direct changes in `tests/test_studio_edits.py`, `tests/test_studio_edit_routes.py` and `tests/test_design_tweaks.py`); GUI node tests under `tests/gui/` (`npm test`; the studio's are `design.test.mjs`, `design-edits.test.mjs`, `design-bridge.test.mjs`, `export-design.test.mjs`, `save-media.test.mjs`, `question-form.test.mjs`, `frame-nav.test.mjs`, `api.test.mjs`, `actions.test.mjs`); attached files in `tests/test_chat_files.py`, `tests/test_upload_routes.py`, `tests/test_chat_turn.py` and `tests/test_chat_send.py`, GUI `tests/gui/chat-files.test.mjs`; MCP echo fixture at `tests/fixtures/mcp_echo_server.py`; the paddleocr gate in `tests/test_ocr_guard.py`; fake agent CLI at `tests/fixtures/fake_agent_cli.py`; agents in `tests/test_agent_clis.py`, `tests/test_agent_probe_guard.py`, `tests/test_delegation.py`, GUI `tests/gui/agents.test.mjs`; the calendar in `tests/events/` (its Google stand-in `FakeGoogle` is in `tests/events/conftest.py`), GUI `tests/gui/calendar-api.test.mjs`, `events-dates.test.mjs`, `events-page-state.test.mjs` and `calendar-settings.test.mjs`; event discovery in `tests/events/test_eventbrite.py`, `test_discover_settings.py`, `test_discover_store.py`, `test_discovery.py`, `test_discover_tools.py`, `test_findlocal.py` and `test_discover_routes.py` (the page fixture is `tests/events/fixtures/eventbrite_page.html`, the Eventbrite stand-in `fake_site` and the FindLocal stand-in `FakeFindLocal` are in `tests/events/conftest.py`), closed bots in `tests/test_bot_prompts.py`, `test_task_loop.py`, `test_rooms.py` and `test_orchestrator.py`, GUI `tests/gui/events-discover.test.mjs`, `all-events.test.mjs`, `discover-api.test.mjs` and `discovery-settings.test.mjs`; dreaming in `tests/test_dream.py` and `tests/test_dream_routes.py`, GUI `tests/gui/dream.test.mjs` and `idle-report.test.mjs`; SkillTuner in `tests/skilltuner/` (its CaseMark stand-in `FakeCaseMark` and the recorded answers in `tests/skilltuner/fixtures/` are in `tests/skilltuner/conftest.py`), the folder rules in `tests/test_skill_folders.py`, GUI `tests/gui/skilltuner.test.mjs`; the approval dialog's rules in `tests/gui/approval-dialog.test.mjs`; AgentMail in `tests/mail/` (its stand-in `FakeAgentMail` is in `tests/mail/conftest.py`), GUI `tests/gui/mail.test.mjs` and `mail-api.test.mjs`; Telnyx in `tests/telnyx/` (its stand-in `FakeTelnyx` is in `tests/telnyx/conftest.py`), GUI `tests/gui/telnyx.test.mjs`, `telnyx-api.test.mjs` and `telnyx-texts.test.mjs`; Sonos in `tests/sonos/` (its stand-in `FakeSpeakers` is in `tests/sonos/conftest.py`), GUI `tests/gui/sonos.test.mjs`, `sonos-panel.test.mjs` and `sonos-api.test.mjs`; Wi-Fi speakers in `tests/speakers/` (finders get stand-ins and an `httpx.MockTransport`, the service a `FakeFinder`), GUI `tests/gui/wifi-speakers.test.mjs` and `speakers-api.test.mjs`; local speech in `tests/kokoro/` (`test_model.py`: the download through an `httpx.MockTransport`; `test_engine.py`: a fake library object, never `kokoro_onnx`) and `tests/test_speech.py`, GUI `tests/gui/speech.test.mjs` and `speech-settings.test.mjs`; speech on the phone in `tests/phonon/test_files.py` and `tests/test_phone_speech_routes.py`; spoken briefings in `tests/briefing/` (`test_settings.py`, `test_content.py`, `test_service.py`, `test_routes.py`), `tests/sonos/test_announce.py`, `test_clip_server.py` and the announcement cases in `test_devices.py` (the stand-in `FakeSpeakers` in `tests/sonos/conftest.py` gained snapshots and transport states), `say` in `tests/test_speech.py`, the forecast parts in `tests/events/test_morning_weather.py`, GUI `tests/gui/briefings.test.mjs`, `briefings-api.test.mjs`, `briefing-keeper.test.mjs`, `autostart.test.mjs`, `tray.test.mjs` and the hidden start in `managed.test.mjs`; the summary model's context in `tests/test_context_fit.py` (not `tests/test_fit.py`, which is the decider's), `tests/test_lmstudio.py`, `tests/test_local_context.py`, `tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the context step in `tests/test_model_probe.py`, `context_source` in `tests/test_model_providers.py`, the additions in `tests/test_compaction.py` and `tests/test_conversations.py`, GUI `tests/gui/summary-context.test.mjs`; the API's sign-in in `tests/test_auth.py`, `tests/test_auth_routes.py` (every route walked bare), `tests/test_main_token.py`, `tests/test_telemetry.py` and `tests/test_signed_routes.py`, with the shared signing vectors in `tests/fixtures/url_sign_vectors.json`, the signed routes in `tests/fixtures/signed_routes.json` and the suite's credential in `tests/conftest.py` (`TEST_TOKEN`), GUI `tests/gui/url-sign.test.mjs`, `signed-urls.test.mjs`, `signed-routes.test.mjs`, `telemetry-scrub.test.mjs`, `event-stream.test.mjs`, `harness-auth.test.mjs` and the additions in `api.test.mjs`, `harness-process.test.mjs`, `managed-host.test.mjs` and `setup-view.test.mjs`; reaching ZenBot from a phone in `tests/test_phones.py`, `tests/test_phone_routes.py`, `tests/test_hosts.py`, the phone cases in `tests/test_auth.py` and `tests/test_auth_routes.py`, and `tests/tailscale/` (`test_cli.py`, `test_state.py`, `test_service.py`, `test_routes.py`, `test_settings.py`; the stand-in `FakeCli` in `tests/tailscale/fake.py` answers the fixtures in `tests/tailscale/fixtures/`, written to the shape Tailscale's documentation gives; `tests/conftest.py` `_tailscale_inert` makes the CLI a harness builds find no program), GUI `tests/gui/phone.test.mjs` and `phone-api.test.mjs` |
 | `docs/` | Screenshots, OpenGraph images, and the GitHub wiki as a git submodule (`docs/open-zenbot.wiki`) |
 | `.github/` | Workflows: `stale.yml`, and `release.yml` (a `v*` tag builds the .deb and the Windows installer and opens a draft release; a manual run only builds them; see `## Installed app`) |
 | `.env.example` | Every environment variable with its default; copy to `.env` (git-ignored) |
@@ -3628,19 +3628,28 @@ built-in tool that writes files must keep to `allowed_folders.reachable` too.
 ### The summary model's context
 
 Compaction (a long task's old turns summarised) and conversation folds (a long conversation's old exchanges
-summarised) send the summary model pieces of at most 16,000 characters. On a local model loaded with a small
-context that failed every time and nobody saw it (the owner's `slim-summary-tool` in LM Studio, loaded at 4,096
-tokens, refused four compactions in one session). Now every request of those two jobs is sized to the model's
-context when it is known, a refusal for length is learned from and tried once more, and the owner is told when the
-context is the problem. Only `Generator.compact_and_fold` is fitted: room topics, turn notes, vault summaries,
-store routing and learning from a page keep the old pieces (the card warning is about the model, so it covers them).
-The harness only reads LM Studio (GET); it never loads, reloads or changes a setting there. Design:
-`docs/superpowers/specs/2026-11-28-summary-model-context-design.md` (git-ignored, on the computer the work was done on).
+summarised) cut a transcript into pieces and send each to the summary model. They used to send pieces of at most
+16,000 characters to every model. On a local model loaded with a small context that failed every time and nobody saw
+it (the owner's `slim-summary-tool` in LM Studio, loaded at 4,096 tokens, refused four compactions in one session), so
+every request of those two jobs was sized to the model's context when it is known, a refusal for length is learned
+from and tried once more, and the owner is told when the context is the problem. On a model with a large context the
+cap did the opposite harm: `scaledown/summarize` on OpenRouter (1,000,000 tokens) got 9 to 17 pieces of a Designer
+task per compaction, answered some in 3 s and some in 65 to 120 s, and the whole compaction failed when one piece did.
+So the context is now known for more models (a hosted model's from its listing, a local model's from its server or
+from the capability test's `context` step), a known context has no 16,000 cap (a model with room for the whole
+transcript gets it in one request), and a timeout halves the pieces for the rest of the run. Only
+`Generator.compact_and_fold` is fitted: room topics, turn notes, vault summaries, store routing and learning from a
+page keep the old 16,000-character pieces (`chunk_chars`; the card warning is about the model, so it covers them). The
+harness only reads local servers (GET); it never loads, reloads or changes a setting there. Designs:
+`docs/superpowers/specs/2026-11-28-summary-model-context-design.md` and
+`docs/superpowers/specs/2026-12-02-summary-context-from-model-design.md` (git-ignored, on the computer the work was
+done on).
 
 - **What is a local provider** (`ProviderEntry.local()`, `src/providers/store.py`). Kind `openai-compatible` and a host
   `_nearby` accepts: loopback, a private or link-local address, a `.local` or `.ts.net` name, a Tailscale address, or a
   name of one label. OpenRouter and every other `openai-compatible` provider (OpenAI, Groq, NVIDIA NIM...) is hosted:
-  never read, never warned about, pieces stay at 16,000 characters (`SummaryContext.limit()` is always None for it).
+  never read over HTTP, never warned about or flagged, and its context is only the one saved on the model (below); with
+  none saved, `SummaryContext.limit()` is None and its pieces stay at 16,000 characters.
 - **What is read and from where** (`src/providers/lmstudio.py`, the only code that reaches LM Studio's own API).
   `read_models(base_url, key, client)` GETs `<scheme>://<host>:<port>/api/v1/models` (`models`, each `key`, `type`,
   `max_context_length`, `loaded_instances[].config.context_length`) and, when that does not answer in that shape,
@@ -3650,46 +3659,117 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
   (`id`, `type`, `max_context`, `loaded_context`, `loaded`), or None when neither route answers (a server that is not
   LM Studio), and it never raises. `find` matches the bound model id exactly, else by the part after the last `/` when
   that matches one model only. A model that is not loaded has no loaded context: LM Studio loads it on the first request
-  at a context the harness cannot read, so it counts as unknown until it is loaded or a refusal says.
+  at a context the harness cannot read, so the live read gives nothing until it is loaded, and the context is the one
+  learned or saved (below), else unknown.
+- **llama.cpp and Ollama.** `src/providers/llamacpp.py` `read_n_ctx` (GET `/props`, `default_generation_settings.n_ctx`,
+  the context of one slot) and `src/providers/ollama.py` `read_context` (GET `/api/ps`, the `context_length` of the
+  entry whose `name` or `model` is the bound id, else the part after its last `/`; a name with no tag is read as
+  `<name>:latest` on both sides, as Ollama does, and an explicit tag stays distinct) are the only code that reads those
+  two servers, under LM Studio's rules (GET only, the provider's key as a Bearer header, the same client); both take the
+  address from `lmstudio.server_root` (the `base_url` without a trailing slash or `/v1`). Anything but a positive
+  whole number in the expected place is None; neither raises. `src/providers/local_context.py` `loaded_context` asks
+  LM Studio (the bound model's loaded context), then llama.cpp, then Ollama, and answers the first positive number, or
+  None; it never raises.
+- **Where the context comes from** (`ModelInfo.context_length` and `context_source`, `src/providers/models.py`
+  `CONTEXT_SOURCES`, saved with the model in `providers.json`). `listing`: the provider's listing gave it
+  (`from_openrouter` marks every model with a `context_length`); `loaded`: a local server reported the loaded context;
+  `refused`: a length refusal named it; `at_least`: a long request was read whole, so the context is at least that;
+  None: unknown. A model saved before sources were recorded has none, except that an `openrouter` provider's model with
+  a `context_length` counts as `listing`. Saving the enabled set keeps a tested model's entry, source included.
+- **The capability test's `context` step** (`src/providers/probe.py` `measure_context`; shown as "Context length",
+  `models.js` `PROBE_LABELS`). It runs last, after `typed`, only for a model on a local provider (`read_loaded` given;
+  a hosted provider's model skips it and keeps its listed context) that chats (`CHAT_ONLY`). First the loaded context
+  the server reports (`local_context.loaded_context`), source `loaded`. Else one chat request of filler
+  (`FILLER`: the fixed sentence "It is a day. We go to it. " repeated to `TEST_TOKENS` (65,536) times `CHARS_PER_TOKEN`
+  (3) characters, about 196,600; never anything of the owner's) with `max_tokens: 1`, through its own client with a
+  180 s timeout (`CONTEXT_TIMEOUT`; the other steps keep theirs). A length refusal that `parse_overrun` reads with an
+  `n_ctx` gives that number, source `refused`. An answer counts only when its `usage.prompt_tokens` is at least 90%
+  (`ACCEPT_SHARE`) of `TEST_TOKENS`, since some servers cut an over-long prompt short instead of refusing it (Ollama's
+  OpenAI-compatible endpoint, LM Studio with its context-overflow setting): then `context_length` is
+  `usage.prompt_tokens`, source `at_least`, unless the reply's `model` names another model (`_other_model`), which
+  leaves the context unknown. Anything else (a timeout, another error, no `usage`, too few tokens read)
+  leaves the context unknown and fails this step only; the model is still enabled. The step's detail says "loaded at
+  4,096 tokens", "refused at 4,096 tokens", "at least 65,536 tokens" or "unknown". It is last because a server may go
+  on reading the long request after the client gave up. When the chat answers came from another model the server had
+  loaded (see `### Local decision models`), the context found is dropped with the rest. The filler's words are short,
+  so a real tokeniser counts more tokens than characters over 3: about 2.5 characters a token, roughly 75,000 tokens.
+- **Measured when chosen** (`Harness.start_summary_measure`, `measure_summary_context`). When the `summary` role is
+  saved (`PUT /settings/models`), and at harness start, a summary model on a local provider whose saved entry has no
+  `context_source` (one enabled before the step existed) is measured in the background with `measure_context` alone,
+  and the result saved on that one model. One measurement at a time; a model chosen while another is measured is
+  measured after it. Nothing is saved when the provider's address or key changed during it, or the model was disabled
+  meanwhile. A miss (no number) is remembered for the run (provider id, `base_url`, model id) and tried again at the
+  next start. Shutdown cancels a measurement under way. Until it ends nothing is saved: the live read of the loaded
+  context (or a context learned from a refusal) still applies, and with neither the context is unknown
+  (16,000-character pieces). Ledger kind `settings`, event `summary_context`: `model`, `context` and `source` (both none on a miss).
 - **The state** (`src/harness/summary_context.py`, `SummaryContext`; one object, `Harness.summary_context`, made once
   and kept across a rebind, closed at shutdown by `close_summary_context`; the compactor's `Generator` takes it as
-  `context=`). `limit()` is the loaded context when the read gives one, else the context learned from a refusal, else
-  None; it reads again when the cached read is 300 s old (`ttl`). `learn(overrun)` keeps the refusal's `n_ctx` for a
-  local provider (no-op for a hosted one) and drops the cached read, so a model reloaded smaller is read again on the
-  next `limit()`. `rebind(entry, model)` (called by `Harness.apply_models` and by `POST /settings/provider`, which gives it
-  no entry since the summary then runs on the chat provider; `apply_models` is the only path that
-  changes the summary role) drops what was read, learned and recorded when the provider or model changes, and keeps it
-  when they are the same. `record_overrun(where, overrun)` and `record_success()` keep, in memory only (lost at
+  `context=`). `limit()` answers, first that gives a number: for a local provider the live read (`loaded_context`:
+  LM Studio, llama.cpp or Ollama), then the context learned from a refusal this run; for any provider the saved
+  model's `context_length` when it has a source (above; `at_least` counts as that number); else None. The saved model is
+  read fresh from the provider store on each call, so a measurement that finishes is used at once. It reads the server
+  again when the cached read is 300 s old (`ttl`). `learn(overrun)` keeps the refusal's `n_ctx` for a local provider
+  (no-op for a hosted one) and drops the cached read, so a model reloaded smaller is read again on the next `limit()`.
+  `max_output()` is the saved model's `max_output_tokens`. `ceiling()` is the cap timeouts have set on a request's
+  text (below), None until one does. `rebind(entry, model)` (called by `Harness.apply_models` and by
+  `POST /settings/provider`, which gives it no entry since the summary then runs on the chat provider; `apply_models`
+  is the only path that changes the summary role) drops what was read, learned and recorded, and the ceiling, when the
+  provider or model changes, and keeps them when they are the same. A read under way when the binding changes keeps the
+  address, model and key it started with for every request, and what it finds is dropped. `record_overrun(where, overrun)` and `record_success()` keep, in memory only (lost at
   restart), the newest overrun (`at` as an ISO UTC time, `where` `task` or `fold`, `n_ctx`, `n_prompt_tokens`) and when
   a compaction or fold worked after it (`recovered_since`).
 - **The fitting numbers** (`src/context/fit.py`). `piece_chars(context, overhead_chars, rate=3)`: the context less the
   prompt's own characters (the system prompt and the goal line, at `rate` characters a token) less a reserve for the
-  answer (a quarter of the context, at least 512 tokens: `MIN_RESERVE`), times `rate`, never above `MAX_PIECE` (16,000);
-  an unknown context gives 16,000. Under `MIN_PIECE` (500) it raises `ContextTooSmall`. The window the settings
+  answer (a quarter of the context, or the model's `max_output` tokens when that is known and smaller, at least 512
+  tokens: `MIN_RESERVE`), times `rate`, with no cap: a 1,000,000-token context gives pieces of millions of characters.
+  An unknown context gives `MAX_PIECE` (16,000). Under `MIN_PIECE` (500) it raises `ContextTooSmall`. The window the settings
   recommend is `RECOMMENDED_CONTEXT` (16,384 tokens, which holds a whole piece with room to spare). A 4,096-token
   context gives pieces of about 8,300 characters.
 - **How a step is fitted** (`Generator.compact_and_fold(rendered, previous, goal=)`, returning `Fitted`: `summary`,
-  `folded`, `pieces`, `context`, `retried`). The transcript is cut into pieces of `piece_chars`, summarised in parallel
+  `folded`, `pieces`, `context`, `retried`, `ceiling`). The transcript is cut into pieces of `piece_chars` (never above
+  the ceiling when one is set), summarised in parallel
   and joined as Part N of M (at most `AT_ONCE` = 4 requests in flight, for any model: unlimited for a hosted one sent
-  9 to 17 at once and drew 429s from OpenRouter on 2026-12-02), then folded into `previous`. The fold request must fit too: when the
+  9 to 17 at once and drew 429s from OpenRouter on 2026-12-02; the four are shared by every compaction and fold on the
+  summary model, so sessions compacting at once still send four in all: `Generator._requests`), then folded into `previous`. The fold request must fit too: when the
   previous summary and the new one together pass what one fold request holds, each is first brought under half of it
   (`_fit`: adjacent texts packed into requests of at most one piece and summarised again, pass after pass while the
-  joined length keeps falling, at most `MAX_FIT_PASSES` = 6, then `ContextTooSmall`; with an unknown limit, a hosted
-  provider's, the fold is one request as before, whatever the size of the previous summary). A context too small for any piece, or a model whose answers stop shrinking, is a
-  `ContextOverrun` (a failure: the full history is kept, as for every compaction failure).
+  joined length keeps falling, at most `MAX_FIT_PASSES` = 6, then `ContextTooSmall`; with an unknown limit and no
+  ceiling the fold is one request as before, whatever the size of the previous summary, and with a ceiling the fold
+  request is held under it too). A context too small for any piece, or a model whose answers stop shrinking, is a
+  `ContextOverrun` (a failure: the full history is kept, as for every compaction failure); with no known context (a
+  hosted model under a ceiling) answers that stop shrinking are an ordinary failure (`ContextTooSmall`), not an
+  overrun.
+- **After a timeout** (`SummaryContext.timed_out`, the owner's choice of 2026-12-02). One request carrying a whole
+  transcript fails the whole compaction when it is slow (the summary client's timeout is 120 s). So a summary request
+  that times out (`failure_kind` `timeout`, a piece, a re-summarised part or the fold) sets a ceiling for the rest of
+  the run, and so does a request refused with another 4xx (`failure_kind` `request`) that `parse_overrun` does not
+  read, when that try sent a text over `MAX_PIECE` (`generator._halves`): a hosted provider's length refusal is worded
+  its own way, so a too-large request converges by halving rather than by the exact retry below. The ceiling is
+  half the largest request text that try sent (`_fitted` tracks it), or half the ceiling already set when that
+  is smaller, never below `MAX_PIECE` (16,000). Every later try caps its pieces and its fold at it. The error is raised
+  as it is, so the compaction fails, keeps the history and waits (below) before the next try. Another error (a parsed
+  length refusal, which takes the retry, a 4xx after requests of at most 16,000 characters, a 5xx) leaves the
+  ceiling alone; a change of summary model clears it, and a timeout from a request sent before that change is dropped
+  (`SummaryContext.binding`, passed to `timed_out`). Rejected: a longer summary timeout like dreaming's 600 s (a task
+  step could wait 10 minutes) and a fixed cap for hosted models.
 - **The retry.** A `ProviderError` whose text `parse_overrun` reads as a length refusal (LM Studio's and llama.cpp's
   `exceed_context_size_error` JSON with `n_ctx` and `n_prompt_tokens`, or the sentence "request (N tokens) exceeds the
   available context size (M tokens)"; either number may be missing) is learned (`context.learn`) and the whole step is
-  done once more, sized by the refusal's own `n_ctx` (the smaller of that and the known limit), so a hosted model, whose
-  `limit()` is None, gets a real silent retry too. The retry's rate is the one the refused request measured
+  done once more, sized by the refusal's own `n_ctx` (the smaller of that and the known limit), so a model whose
+  `limit()` is None (a hosted one with no listed context) gets a real silent retry too; only a local provider's refusal
+  is kept for later steps. The retry's rate is the one the refused request measured
   (characters sent over `n_prompt_tokens`, never above 3), or `RETRY_RATE` (2.0) when the limit did not change and
   nothing lower was measured, so the pieces are always smaller than the first try's. A refusal that names no `n_ctx`
-  is not retried. A second refusal, or any failure on the retry, is a `ContextOverrun`; any other provider error is
-  raised as it is and is not an overrun.
+  is not retried. A second refusal on the retry is a `ContextOverrun`; any other provider error, on the first try or
+  the retry (a timeout included, which sets the ceiling either way), is raised as it is and is not an overrun
+  (`_overrun` raises it again).
 - **The ledger.** `compaction` and `conversation_fold` entries gain, on success, `pieces`, `context` (the tokens the
-  split was sized for, or none) and `retried: true` when a refusal was recovered (`compaction.fit_fields`); on a
-  failure that was a length problem, `overrun: true` with `n_ctx` and `n_prompt_tokens` (either may be none). Numbers
-  only: never a message, a summary or a model answer. A failed `compaction` entry also carries `retry_in_s`.
+  split was sized for, or none), `retried: true` when a refusal was recovered and `ceiling` when a timeout had set one
+  (`compaction.fit_fields`); on a
+  failure that was a length problem, `overrun: true` with `n_ctx` and `n_prompt_tokens` (either may be none). Any
+  failed entry carries `ceiling` when one is set (`compaction.failure_fields`, read after the failure, so a timeout's
+  new ceiling shows). Numbers only: never a message, a summary or a model answer. A failed `compaction` entry also
+  carries `retry_in_s`.
 - **Waiting after a failure** (`Compactor`, `RETRY_WAITS`). A failed compaction (any error, an overrun included) is not
   tried again at the next step: the compactor waits 5 minutes, then 15, then 30 for each further failure in a row,
   before it sends another summary request, and writes nothing while it waits (the history is kept whole). One
@@ -3711,9 +3791,11 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
   the dialog passes it, the card does not; no POST) answers `provider` (`id`, `name`) or null, `model`, `server`
   (`lmstudio` when a list was read, `other` for a local server that answered neither route, `hosted`),
   `loaded_context`, `max_context`, `loaded`, `learned_context`, `last_overrun` or null, `recovered_since`, `warning`,
-  `recommended_context` (the model's maximum or 16,384, whichever is smaller) and `alternatives` (LM Studio's `llm`
+  `recommended_context` (the model's maximum or 16,384, whichever is smaller), `alternatives` (LM Studio's `llm`
   models other than the bound one with a maximum of at least 16,384, largest first, at most 8: `id`, `max_context`,
-  `loaded`, and `enabled` on the summary provider). `warning` is `overrun` (an overrun and no success since), else
+  `loaded`, and `enabled` on the summary provider), `context` and `context_source` (what `limit()` would size from and
+  where it came from: `loaded` for a live read, `refused` for one learned this run, else the saved source; both null
+  when unknown; for a hosted provider too) and `ceiling` (characters, or null). `warning` is `overrun` (an overrun and no success since), else
   `at_max` or `small` (loaded at a context whose piece is under 16,000 characters, or too small for any piece, with
   `at_max` when that is the model's own maximum), else empty; always empty for a hosted provider. No key, address or
   path is in the answer.
@@ -3727,13 +3809,18 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
     a "Details…" link. `JobModels` reads the route (cached) when it comes online and when the roles change, so a
     warning shows before anything fails and goes when the next compaction works and the read no longer finds the
     context small.
-  - *The dialog* ("Summary model context"): reads the route fresh when it opens and shows `advice`: the facts (Context
-    loaded, Most it supports, Last refused as "a 5,726-token request, 28 Nov 03:11, in a task", Learned limit when only a refusal
+  - *The dialog* ("Summary model context"): reads the route fresh when it opens and shows `advice`: the facts (Context,
+    with where it came from: "1,000,000 tokens (from the listing)", "4,096 tokens (tested)" for `loaded` or `refused`,
+    "at least 65,536 tokens (tested)"; Pieces limited to, "66,000 characters after a timeout", when a ceiling is set;
+    then for a local model Context loaded (left out when it equals the Context row, or on a server that is not LM
+    Studio when the Context row is shown), Most it supports, Last refused as "a 5,726-token request, 28 Nov 03:11, in a task", Learned limit when only a refusal
     taught it), then one of: a model at its own maximum (its known maximum no more than the context it was loaded, learned or last refused at; the recommended size stands in for the maximum only while the maximum is unknown; "This model cannot take more than N tokens, so no LM
     Studio setting will help." and "Pick a summary model that supports more."); a model that supports more ("In LM
     Studio, open the model's load settings, set Context Length to N, and load it again.", not when the model is loaded at or above the recommended size, which gets no change advice, and never a Context Length lower than it is loaded with); or, for a server that is not
     LM Studio, the refused size and context and "give the model a larger context on that server, or pick another summary
-    model"; a hosted model gets one line saying its context is not read. The models that would fit are listed with
+    model". A hosted model gets the Context and ceiling rows only, or, with no context known, `HOSTED_LINE` ("This
+    summary model runs on a hosted provider, and its context is not known.") and the ceiling row when set; its card
+    line is always empty. The models that would fit are listed with
     their maximum and whether each is enabled (else "enable it on the Providers tab first") or not loaded, with "A
     larger context uses more memory." Everything from the harness is plain text. The words name the setting first and
     LM Studio's menus only loosely: the harness cannot check them and they change between versions.
@@ -3757,6 +3844,27 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
     with no retry button (closing and reopening reads again).
   - No test starts the harness without an injected context, closes it, or loads a conversation saved before the new
     fields (they default to false).
+  - A saved `loaded`, `refused` or `at_least` context belongs to the load the test saw. A live read wins when the server
+    reports one, but a model reloaded smaller on a server that reports nothing (LM Studio before the first request, a
+    server none of the three readers understands) is sized from the old number until a refusal teaches the new one
+    (the retry then recovers the step).
+  - `at_least` is a lower bound: a model that takes more is still sized for about 65,000 to 75,000 tokens.
+  - A hosted model's listing is trusted, never tested; a listing that overstates the context is corrected only by a
+    refusal that names `n_ctx`, and is not kept past that step.
+  - The ceiling is in memory: a restart starts again from the model's whole context, and the first slow request after
+    it fails one compaction again.
+  - The context step and a measurement send one request of about 75,000 tokens to a local model, which may keep the
+    server busy for minutes after the 180 s timeout; a miss is not measured again until the next start.
+  - A hosted provider's length refusal is not parsed, so a too-large request is handled by halving (a 4xx after a text
+    over 16,000 characters, see *After a timeout*), not by the exact retry, one failed compaction and its wait per
+    halving. Any such 4xx halves, whatever its cause. The 3 characters a token estimate can be far off on dense text
+    (JSON, code, base64, non-Latin scripts), so a listed context can still be overrun.
+  - A slow local model with a large context can time out on its first large pieces; it converges by halving, one
+    failed compaction and its wait per halving.
+  - llama.cpp's `/props` is not tied to a model id: a multi-model front such as llama-swap reports whichever model it
+    routes that request to.
+  - The small-context warning (`small`, `at_max`) reads only LM Studio: a context known from llama.cpp, Ollama, a
+    refusal or a measurement does not warn before something fails.
 - **Unverified.** Nothing has run against a real LM Studio: the only contact is the API shapes recorded by hand on
   2026-11-28 (one machine, one LM Studio version: `GET /api/v1/models` and `/api/v0/models`, and the refusal text for
   `slim-summary-tool` at 4,096), which the tests' `httpx.MockTransport` stand-ins copy. Whether a just-in-time load uses
@@ -3764,20 +3872,32 @@ The harness only reads LM Studio (GET); it never loads, reloads or changes a set
   to LM Studio's, which passed it through. Whether LM Studio's `parallel` splits the context between slots is
   unknown (the refusal said `n_ctx: 4096` with `parallel: 4`, so it seems not; nothing here mentions `parallel`). The
   3 characters a token and the quarter reserve are estimates, never compared with a real tokeniser. The chat notice,
-  the card line and the dialog have not been seen on screen, in Electron or in the dark theme: only `npm test` and the
-  build have run them, and the components have no unit tests.
+  the card line and the dialog (the Context and ceiling rows included) have not been seen on screen, in Electron or in
+  the dark theme: only `npm test` and the build have run them, and the components have no unit tests. llama.cpp's
+  `/props` and Ollama's `/api/ps` shapes are from their documentation, not from a server run here. The capability
+  test's `context` step and the measurement when chosen have never run against a real server, local or not. The
+  filler's real token density (about 2.5 characters a token is a guess from its short words) was not measured. Whether
+  one large request (about 90,000 tokens) to `scaledown/summarize` answers within the summary client's 120 s is not
+  measured: requests of 3,000 to 8,000 prompt tokens took 3 to 78 s.
 
-Rules for contributors: `tests/conftest.py` `_lmstudio_inert` makes the client a harness builds answer 404 to everything, so no test reaches a real LM Studio; tests that need one pass their own client. LM Studio's own API is reached only through `src/providers/lmstudio.py`, GET only, with
+Rules for contributors: `tests/conftest.py` `_lmstudio_inert` makes the client a harness builds answer 404 to everything, so no test reaches a real LM Studio, llama.cpp or Ollama (no reader builds a client of its own); tests that need one pass their own client. `_summary_measure_inert` makes `Harness.measure_summary_context` do nothing, so no test sends the long request; a test marked `real_summary_measure` runs it against its own stand-ins (`h.probes.transport`, `lmstudio.new_client`). LM Studio's own API is reached only through `src/providers/lmstudio.py`, llama.cpp's `/props` only through `src/providers/llamacpp.py` and Ollama's `/api/ps` only through `src/providers/ollama.py`: GET only, with
 `trust_env=False`, no redirect followed and a short timeout, and only on a provider `local()` accepts; a failure there
 makes the context unknown and never fails a compaction. The harness never loads, unloads or configures a model. Size
-every request of `compact_and_fold` (pieces, fold, re-summarised parts) with `piece_chars`; never send a piece over
-16,000 characters. On any failure keep the full history. No message, summary or model answer text in a ledger entry or
-a log line: numbers and ids only. A hosted provider is never read, never warned about and never flagged. The route has
-no POST. Keep the dialog's and the card's text plain and equal to what the harness reports. Tests never touch the
-network: LM Studio's two answers and the refusal text are `httpx.MockTransport` stand-ins shaped like the recorded
-ones. Tests: `tests/test_context_fit.py` (not `tests/test_fit.py`, the decider's), `tests/test_lmstudio.py`,
-`tests/test_summary_context.py`, `tests/test_summary_context_routes.py`, the compaction and fold cases in
-`tests/test_compaction.py` and `tests/test_conversations.py`; GUI `tests/gui/summary-context.test.mjs`.
+every request of `compact_and_fold` (pieces, fold, re-summarised parts) with `piece_chars` and the ceiling; never send
+a piece over 16,000 characters when the context is unknown, and never lower the ceiling below 16,000. Keep
+`chunk_chars` (16,000) for the jobs that are not fitted. The context step's long request is fixed filler, never the
+owner's text; an accepted one counts only at `ACCEPT_SHARE` of the tokens sent. A context in `context_length` always
+has a source in `context_source`, except an old `openrouter` listing. On any failure keep the full history. No message,
+summary or model answer text in a ledger entry or a log line: numbers and ids only. A hosted provider is never read
+over HTTP, never tested, never warned about and never flagged. The route has no POST. Keep the dialog's and the card's
+text plain and equal to what the harness reports. Tests never touch the network: LM Studio's two answers,
+llama.cpp's and Ollama's, and the refusal text are `httpx.MockTransport` stand-ins shaped like the recorded or
+documented ones. Tests: `tests/test_context_fit.py` (not `tests/test_fit.py`, the decider's), `tests/test_lmstudio.py`,
+`tests/test_local_context.py` (the llama.cpp and Ollama reads and the order of the three),
+`tests/test_summary_context.py`, `tests/test_summary_context_routes.py` (the measurement when chosen and at start),
+the `context` step in `tests/test_model_probe.py`, `context_source` in `tests/test_model_providers.py`, the compaction
+and fold cases (the uncapped pieces and the timeout ceiling included) in `tests/test_compaction.py` and
+`tests/test_conversations.py`; GUI `tests/gui/summary-context.test.mjs`.
 
 ### Guarded servers (magick)
 

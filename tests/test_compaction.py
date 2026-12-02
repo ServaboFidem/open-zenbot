@@ -320,19 +320,38 @@ class RefusingProvider:
 
 
 class FakeContext:
-    """A ContextSource: a fixed limit, and the overruns it was taught."""
+    """A ContextSource: a fixed limit, the overruns it was taught, and SummaryContext's timeout ceiling."""
 
-    def __init__(self, limit: int | None = None):
-        self._limit = limit
+    def __init__(self, limit: int | None = None, max_output: int | None = None):
+        self._limit, self._max_output = limit, max_output
         self.learned: list[Overrun] = []
+        self.timeouts: list[int] = []
+        self._ceiling: int | None = None
+        self.bound = 0  # SummaryContext's binding number
 
     async def limit(self) -> int | None:
         return self._limit
+
+    def binding(self) -> int:
+        return self.bound
 
     def learn(self, o: Overrun) -> None:
         self.learned.append(o)
         if o.n_ctx is not None:
             self._limit = o.n_ctx
+
+    def max_output(self) -> int | None:
+        return self._max_output
+
+    def ceiling(self) -> int | None:
+        return self._ceiling
+
+    def timed_out(self, piece: int, binding: int | None = None) -> None:
+        if binding is not None and binding != self.bound:
+            return
+        self.timeouts.append(piece)
+        current = self._ceiling if self._ceiling is not None else piece
+        self._ceiling = max(16_000, min(piece, current) // 2)
 
 
 def goal_line(goal: str) -> str:
@@ -594,8 +613,10 @@ async def test_no_more_than_four_summary_requests_at_once():
     assert provider.most_in_flight <= 4
 
     # with the context unknown (a hosted model) too: 9 to 17 at once drew 429s from OpenRouter
+    # (compaction pieces no longer follow chunk_chars: an unknown context gives pieces of 16,000)
+    bigger = render_transcript([m for i in range(1, 501) for m in turn(i)])
     unknown = CountingProvider(max_user=10**9, delay=0.01)
-    out = await Generator(unknown, chunk_chars=4_000).compact_and_fold(big, "", goal="g")
+    out = await Generator(unknown).compact_and_fold(bigger, "", goal="g")
     assert out.pieces > 4 and len(unknown.calls) == out.pieces and unknown.most_in_flight == 4
 
 
@@ -691,3 +712,266 @@ async def test_a_context_overrun_waits_too(ledger: Ledger):
     assert ledger.tail(kind="compaction")[-1].data["retry_in_s"] == 300
     await c.maybe_compact(transcript(6), BLOCK, bot_id="b", session_id="s")
     assert len(provider.calls) == sent
+
+
+# -- pieces from the model's context, halved after a timeout -----------------
+
+
+class TimingOutProvider:
+    """Answers a short summary; times out on any request whose user message passes `max_user`
+    (or, with `fold_only`, on every fold request) while `failing` is set."""
+
+    kind = "mock"
+
+    def __init__(self, max_user: int = 10**9, fold_only: bool = False):
+        self.max_user, self.fold_only, self.failing = max_user, fold_only, True
+        self.calls: list[str] = []
+
+    async def complete(self, messages, *, tools=None, model=None, session_id=None):
+        user = messages[-1].content
+        self.calls.append(user)
+        await asyncio.sleep(0)
+        is_fold = user.startswith("EARLIER SUMMARY")
+        if self.failing and (is_fold if self.fold_only else len(user) > self.max_user):
+            raise ProviderUnavailable("openrouter: request timed out", cause="timeout")
+        return completion("short summary")
+
+    async def probe(self) -> bool:
+        return True
+
+
+async def test_a_large_context_takes_the_whole_transcript_in_one_piece():
+    provider = TimingOutProvider()
+    rendered = "a line of the transcript\n" * 10_560
+    assert len(rendered) == 264_000
+    out = await Generator(provider, context=FakeContext(1_000_000, max_output=4_000)).compact_and_fold(
+        rendered, "", goal=None)
+    assert out.pieces == 1 and out.folded is False and out.ceiling is None
+    assert len(provider.calls) == 1 and provider.calls[0] == rendered  # one summarise call, no fold call
+
+
+async def test_an_unknown_context_still_sends_pieces_of_at_most_16000():
+    provider = TimingOutProvider()
+    rendered = "a line of the transcript\n" * 10_000
+    out = await Generator(provider, context=FakeContext(None)).compact_and_fold(rendered, "", goal=None)
+    assert out.pieces == len(provider.calls) > 1 and all(len(c) <= 16_000 for c in provider.calls)
+
+
+async def test_a_timeout_halves_the_pieces_from_the_size_sent():
+    provider = TimingOutProvider(max_user=200_000)
+    ctx = FakeContext(1_000_000, max_output=4_000)
+    gen = Generator(provider, context=ctx)
+    rendered = "a line of the transcript\n" * 10_000 + "y" * 14_000
+    assert len(rendered) == 264_000
+    with pytest.raises(ProviderUnavailable):
+        await gen.compact_and_fold(rendered, "", goal=None)
+    assert ctx.timeouts == [264_000] and ctx.ceiling() == 132_000
+    provider.failing, provider.calls = False, []
+    out = await gen.compact_and_fold(rendered, "", goal=None)
+    assert out.pieces == len(provider.calls) == 2 and all(len(c) <= 132_000 for c in provider.calls)
+    assert out.ceiling == 132_000
+
+
+async def test_a_timeout_through_the_compactor_keeps_the_history(ledger: Ledger):
+    provider = TimingOutProvider(max_user=0)
+    ctx = FakeContext(1_000_000, max_output=4_000)
+    msgs = transcript(6)
+    res = await fitted(provider, ledger, ctx).maybe_compact(msgs, BLOCK, bot_id="b", session_id="s")
+    assert res.messages is msgs and not res.compacted and res.overrun is None and "timed out" in res.error
+    assert len(ctx.timeouts) == 1 and ctx.timeouts[0] == max(len(c) for c in provider.calls) - len(goal_line(BLOCK.task))
+    e = ledger.tail(kind="compaction", session_id="s")[0]
+    assert e.data["ok"] is False and e.data["ceiling"] == ctx.ceiling() == 16_000
+
+
+async def test_a_timeout_on_the_fold_halves_from_the_fold_request():
+    provider = TimingOutProvider(fold_only=True)
+    ctx = FakeContext(1_000_000, max_output=4_000)
+    gen = Generator(provider, context=ctx)
+    previous = "earlier fact\n" * 4_000
+    assert len(previous) == 52_000
+    with pytest.raises(ProviderUnavailable):
+        await gen.compact_and_fold("one new turn\n", previous, goal=None)
+    assert ctx.timeouts == [52_000 + len("short summary")] and ctx.ceiling() == 26_006
+    provider.failing, provider.calls = False, []
+    out = await gen.compact_and_fold("one new turn\n", previous, goal=None)
+    assert out.folded is True and out.ceiling == 26_006
+    fold = provider.calls[-1]
+    assert fold.startswith("EARLIER SUMMARY") and len(fold) - len("EARLIER SUMMARY:\n\n\nNEWER SUMMARY:\n") <= 26_006
+    assert all(len(c) <= 26_006 for c in provider.calls[:-1])
+
+
+async def test_a_server_error_leaves_the_ceiling_alone():
+    provider = ScriptedProvider([ProviderError("openai-compatible HTTP 500: boom", status=500)])
+    ctx = FakeContext(1_000_000, max_output=4_000)
+    with pytest.raises(ProviderError):
+        await Generator(provider, context=ctx).compact_and_fold("one new turn\n", "", goal=None)
+    assert ctx.timeouts == [] and ctx.ceiling() is None
+
+
+def test_fit_fields_carry_the_ceiling_when_set():
+    from src.context.compaction import fit_fields
+    from src.generation.generator import Fitted
+
+    assert fit_fields(Fitted("s", False, 2, 1_000_000, False, ceiling=132_000))["ceiling"] == 132_000
+    assert "ceiling" not in fit_fields(Fitted("s", False, 1, 1_000_000, False))
+
+
+class RejectingProvider(TimingOutProvider):
+    """As TimingOutProvider, but answers a hosted model's unparsed length refusal (HTTP 400) instead of timing out."""
+
+    async def complete(self, messages, *, tools=None, model=None, session_id=None):
+        user = messages[-1].content
+        self.calls.append(user)
+        await asyncio.sleep(0)
+        if self.failing and len(user) > self.max_user:
+            raise ProviderError("openrouter HTTP 400: This endpoint's maximum context length is 200000 tokens",
+                                status=400)
+        return completion("short summary")
+
+
+async def test_a_400_on_a_large_request_halves_the_pieces_as_a_timeout_does():
+    provider = RejectingProvider(max_user=200_000)
+    ctx = FakeContext(1_000_000, max_output=4_000)
+    gen = Generator(provider, context=ctx)
+    rendered = "a line of the transcript\n" * 10_000 + "y" * 14_000
+    assert len(rendered) == 264_000
+    with pytest.raises(ProviderError):
+        await gen.compact_and_fold(rendered, "", goal=None)
+    assert ctx.timeouts == [264_000] and ctx.ceiling() == 132_000
+    provider.failing, provider.calls = False, []
+    out = await gen.compact_and_fold(rendered, "", goal=None)
+    assert out.pieces == len(provider.calls) == 2 and all(len(c) <= 132_000 for c in provider.calls)
+    assert out.ceiling == 132_000
+
+
+async def test_a_400_on_a_request_of_16000_or_less_leaves_the_ceiling_alone():
+    provider = RejectingProvider(max_user=0)
+    ctx = FakeContext(None)
+    with pytest.raises(ProviderError):
+        await Generator(provider, context=ctx).compact_and_fold("one new turn\n" * 1_000, "", goal=None)
+    assert max(len(c) for c in provider.calls) <= 16_000
+    assert ctx.timeouts == [] and ctx.ceiling() is None
+
+
+async def test_a_parsed_overrun_takes_the_retry_and_not_the_halving():
+    # a large piece refused with a length error the harness reads: the exact retry, never the halving
+    provider = RefusingProvider(max_user=200_000, n_ctx=4096)
+    ctx = FakeContext(1_000_000, max_output=4_000)
+    rendered = "a line of the transcript\n" * 10_000 + "y" * 14_000
+    out = await Generator(provider, context=ctx).compact_and_fold(rendered, "", goal=None)
+    assert max(len(c[-1].content) for c in provider.calls) > 200_000  # the first try's large piece was refused
+    assert out.retried is True and out.context == 4096
+    assert [o.n_ctx for o in ctx.learned] == [4096] and ctx.timeouts == [] and ctx.ceiling() is None
+
+
+async def test_a_failure_without_a_ceiling_has_none_in_the_ledger(ledger: Ledger):
+    provider = ScriptedProvider([ProviderError("openai-compatible HTTP 500: boom", status=500)] * 4)
+    res = await fitted(provider, ledger, FakeContext(None)).maybe_compact(transcript(6), BLOCK, bot_id="b", session_id="s")
+    assert not res.compacted
+    e = ledger.tail(kind="compaction", session_id="s")[0]
+    assert e.data["ok"] is False and "ceiling" not in e.data
+
+
+class LongAnswers(TimingOutProvider):
+    """Answers every request with a summary as long as what it was sent: nothing ever shrinks."""
+
+    async def complete(self, messages, *, tools=None, model=None, session_id=None):
+        user = messages[-1].content
+        self.calls.append(user)
+        await asyncio.sleep(0)
+        return completion("z" * len(user))
+
+
+async def test_an_unknown_context_under_a_ceiling_that_cannot_shrink_is_no_overrun(ledger: Ledger):
+    # a hosted model (no known limit) under a timeout's ceiling whose summaries never shrink
+    from src.context.fit import ContextTooSmall
+
+    ctx = FakeContext(None)
+    ctx.timed_out(40_000)
+    assert ctx.ceiling() == 20_000
+    with pytest.raises(ContextTooSmall):
+        await Generator(LongAnswers(), context=ctx).compact_and_fold("one new turn\n" * 1_000, "p" * 30_000, goal=None)
+    seen: list = []
+    c = fitted(LongAnswers(), ledger, ctx, on_overrun=lambda *a: seen.append(a))
+    msgs = [SYSTEM, Message("user", "task")] + [m for i in range(1, 11) for m in turn(i)]
+    res = await c.maybe_compact(msgs, BLOCK, bot_id="b", session_id="s", summary="p" * 30_000)
+    assert not res.compacted and res.overrun is None and seen == []
+    e = ledger.tail(kind="compaction", session_id="s")[0]
+    assert e.data["ok"] is False and "overrun" not in e.data and e.data["ceiling"] == 20_000
+    assert e.data["error"].startswith("ContextTooSmall")
+
+
+async def test_a_timeout_from_a_try_started_before_a_rebind_leaves_the_new_models_ceiling_alone():
+    from src.harness.summary_context import SummaryContext
+    from src.providers.store import ProviderEntry
+
+    hosted = ProviderEntry(id="or", name="OpenRouter", kind="openrouter", base_url="https://openrouter.ai/api/v1")
+    ctx = SummaryContext(entry=hosted, model="old", key=lambda: None, client=None)
+
+    class Rebinding(TimingOutProvider):
+        async def complete(self, messages, *, tools=None, model=None, session_id=None):
+            ctx.rebind(hosted, "new")  # the summary model changes while this request is out
+            return await super().complete(messages, tools=tools, model=model, session_id=session_id)
+
+    with pytest.raises(ProviderUnavailable):
+        await Generator(Rebinding(max_user=0), context=ctx).compact_and_fold("x" * 40_000, "", goal=None)
+    assert ctx.model == "new" and ctx.ceiling() is None
+
+
+class GatedProvider:
+    """Counts the requests in flight; each waits until `release` is set (or answers at once when `open`)."""
+
+    kind = "mock"
+
+    def __init__(self):
+        self.in_flight = self.most = self.started = 0
+        self.release = asyncio.Event()
+
+    async def complete(self, messages, *, tools=None, model=None, session_id=None):
+        self.in_flight += 1
+        self.started += 1
+        self.most = max(self.most, self.in_flight)
+        try:
+            await self.release.wait()
+            return completion("short summary")
+        finally:
+            self.in_flight -= 1
+
+    async def probe(self) -> bool:
+        return True
+
+
+async def _settle(n: int = 20) -> None:
+    for _ in range(n):
+        await asyncio.sleep(0)
+
+
+async def test_two_compactions_on_one_generator_share_the_four_request_limit():
+    provider = GatedProvider()
+    gen = Generator(provider, context=FakeContext(None))
+    rendered = "a line of the transcript\n" * 5_000  # 125,000 characters: 8 pieces each
+    a = asyncio.ensure_future(gen.compact_and_fold(rendered, "earlier", goal=None))
+    b = asyncio.ensure_future(gen.compact_and_fold(rendered, "earlier", goal=None))
+    await _settle()
+    assert provider.in_flight == 4
+    provider.release.set()
+    await asyncio.gather(a, b)
+    assert provider.most == 4 and provider.started == 2 * (8 + 1)
+
+
+async def test_a_cancelled_compaction_gives_back_its_slots():
+    provider = GatedProvider()
+    gen = Generator(provider, context=FakeContext(None))
+    rendered = "a line of the transcript\n" * 5_000
+    a = asyncio.ensure_future(gen.compact_and_fold(rendered, "", goal=None))
+    await _settle()
+    assert provider.in_flight == 4
+    a.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await a
+    assert provider.in_flight == 0
+    b = asyncio.ensure_future(gen.compact_and_fold(rendered, "", goal=None))
+    await _settle()
+    assert provider.in_flight == 4  # every slot came back
+    provider.release.set()
+    await b

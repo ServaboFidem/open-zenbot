@@ -20,7 +20,7 @@ import threading
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
@@ -141,10 +141,10 @@ from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
 from src.phonon.files import PhononFiles
 from src.providers.models import ModelInfo, ModelLister, guess_kinds
-from src.providers.probe import ProbeFailed, ProbeJobs
+from src.providers.probe import CONTEXT_TIMEOUT, ProbeFailed, ProbeJobs, measure_context
 from src.providers.openrouter import OpenRouterHttp
 from src.providers.secrets import Secret
-from src.providers import lmstudio
+from src.providers import local_context, lmstudio
 from .summary_context import SummaryContext
 from src.providers.store import KINDS as PROVIDER_KINDS, OPENROUTER_BASE, PRESETS as PROVIDER_PRESETS, ProviderStore, ProviderStoreError
 from .model_roles import OPTIONAL_ROLES, ROLE_LABELS, ROLES, Choice, ModelRoles, load_bot_models, pick_other_models, save_bot_models
@@ -286,6 +286,10 @@ class Harness:
     # the phone address, None unless serve is on; defaults to the service's (tests may replace it)
     tailscale_address: Callable[[], str | None] | None = field(default=None, repr=False)
     _warm_tasks: set = field(default_factory=set, init=False, repr=False)
+    summary_measure: Any = field(default=None, init=False, repr=False)  # the summary model's context test under way
+    summary_misses: set = field(default_factory=set, init=False, repr=False)  # (provider, base_url, model) found nothing this run
+    _measuring: Any = field(default=None, init=False, repr=False)  # (provider, model) the last measurement was about
+    _measure_closed: bool = field(default=False, init=False, repr=False)  # shutdown: no measurement starts again
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
 
     def __post_init__(self) -> None:
@@ -328,7 +332,7 @@ class Harness:
         if self.summary_context is None:
             self.summary_context = SummaryContext(
                 entry=self._summary_entry(self.model_roles()), model=c.summary_model,
-                key=self._summary_key, client=lmstudio.new_client())
+                key=self._summary_key, client=lmstudio.new_client(), saved=self._summary_saved)
         self.compactor = self.compactor or Compactor(
             Generator(summaries, model=c.summary_model, context=self.summary_context), self.ledger,
             on_overrun=self._compaction_overrun, on_success=self.summary_context.record_success)
@@ -723,6 +727,16 @@ class Harness:
         except ProviderStoreError:
             return None
 
+    def _summary_saved(self) -> Any:
+        """The summary model as saved on its provider, looked up fresh (a rebind is followed), or None."""
+        ctx = self.summary_context
+        if ctx is None or ctx.entry is None or self.provider_store is None:
+            return None
+        try:
+            return self.provider_store.get(ctx.entry.id).model(ctx.model)
+        except ProviderStoreError:
+            return None
+
     def _summary_key(self) -> str | None:
         ctx = self.summary_context
         entry = ctx.entry if ctx is not None else None
@@ -759,6 +773,86 @@ class Harness:
     async def close_summary_context(self) -> None:
         if self.summary_context is not None:
             await self.summary_context.aclose()
+
+    def start_summary_measure(self) -> None:
+        """Measure the summary model's context in the background (`measure_summary_context`); one at a time. The task
+        is kept in `summary_measure` and cancelled at shutdown (`stop_summary_measure`)."""
+        if self._measure_closed or (self.summary_measure is not None and not self.summary_measure.done()):
+            return
+        self._measuring = None
+        try:
+            task = asyncio.get_running_loop().create_task(self.measure_summary_context())
+        except RuntimeError:  # no loop to run it on
+            return
+        self.summary_measure = task
+        task.add_done_callback(self._summary_measure_done)
+
+    def _summary_measure_done(self, task: Any) -> None:
+        """A summary model chosen while another was being measured was skipped (one at a time): measure it now."""
+        if task.cancelled() or self._measure_closed or self._measuring is None:
+            return
+        choice = self.model_roles().summary
+        if choice is not None and (choice.provider, choice.model) != self._measuring:
+            self.start_summary_measure()
+
+    async def stop_summary_measure(self) -> None:
+        self._measure_closed = True
+        task = self.summary_measure
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def measure_summary_context(self) -> None:
+        """A local summary model enabled before the capability test measured contexts has none saved: measure it now
+        (`probe.measure_context`) and save `context_length` and `context_source` on that one model. Nothing for a
+        hosted provider or a model whose context has a source. Never raises (but a cancel)."""
+        try:
+            await self._measure_summary_context()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - a failed measurement leaves the model as it was
+            logging.getLogger(__name__).warning("summary context measurement failed: %s", type(e).__name__)
+
+    async def _measure_summary_context(self) -> None:
+        choice, store = self.model_roles().summary, self.provider_store
+        if choice is None or store is None:
+            return
+        try:
+            e = store.get(choice.provider)
+        except ProviderStoreError:
+            return
+        model = e.model(choice.model)
+        if not e.local() or model is None or model.context_source or (e.id, e.base_url, model.id) in self.summary_misses:
+            return
+        self._measuring = (e.id, model.id)
+        secret = store.secret(e.id)
+        base_url, raw_key = e.base_url, secret.reveal() if secret else None
+        http = OpenRouterHttp(secret, base_url=base_url, timeout=CONTEXT_TIMEOUT, transport=self.probes.transport)
+        reader = lmstudio.new_client()
+
+        async def read_loaded(model_id: str) -> int | None:
+            return await local_context.loaded_context(base_url, raw_key, model_id, reader)
+        try:
+            n, source, _ = await measure_context(http, model.id, read_loaded)
+        finally:
+            await http.aclose()
+            await reader.aclose()
+        try:
+            cur = store.get(e.id)
+        except ProviderStoreError:
+            return
+        now = store.secret(e.id)
+        if (cur.base_url, now.reveal() if now else None) != (base_url, raw_key):  # what was learned is about the old one
+            return
+        saved = cur.model(model.id)
+        if saved is None:  # no longer enabled: never bring it back
+            return
+        if n is None:  # not again this run: the next start tries again
+            self.summary_misses.add((e.id, base_url, model.id))
+        else:
+            fixed = replace(saved, context_length=n, context_source=source)
+            store.set_models(e.id, [fixed if m.id == saved.id else m for m in cur.models])
+        self.ledger.append(Kind.settings, "", "", event="summary_context", model=model.id, context=n, source=source)
 
     def _tuner_client(self) -> Any:
         """The CaseMark connector's client: no proxy from the environment, no redirect followed; closed at shutdown."""
@@ -2252,6 +2346,7 @@ def create_app(h: Harness) -> FastAPI:
             h.ledger.append(Kind.phones, "", "", event="read_only")
         keeping_phones = asyncio.create_task(keep_phones())
         tailscaling = asyncio.create_task(h.tailscale.run(stop))  # Tailscale's state now and every 60 s
+        h.start_summary_measure()  # a local summary model enabled before contexts were measured has none saved
         try:
             yield
         finally:
@@ -2288,6 +2383,7 @@ def create_app(h: Harness) -> FastAPI:
             await h.telnyx.close()
             await h.sonos.close()
             await h.speakers.close()
+            await h.stop_summary_measure()
             await h.close_summary_context()
             await h.close_tuner()  # after the dreamer: its pass may still be reading from CaseMark
             if h.speech is not None:
@@ -2673,9 +2769,19 @@ def create_app(h: Harness) -> FastAPI:
             h.ledger.append(Kind.settings, "", "", event="model_unusable", provider=provider_id, model=model_id)
             return provider_out(h.provider_store.mark_unusable(provider_id, model_id))
 
+        read_loaded = on_end = None
+        if e.local():  # the context step reads what the server has the model loaded with; a hosted one skips it
+            reader = lmstudio.new_client()
+            raw_key = key.reveal() if key else None
+
+            async def read_loaded(model_id: str) -> int | None:
+                return await local_context.loaded_context(base_url, raw_key, model_id, reader)
+            on_end = reader.aclose
         try:
-            job = h.probes.start(e.id, base_url, key, model, enable, hide)
+            job = h.probes.start(e.id, base_url, key, model, enable, hide, read_loaded=read_loaded, on_end=on_end)
         except RuntimeError as ex:
+            if on_end is not None:
+                await on_end()
             raise HTTPException(409, str(ex)) from None
         return {"probe_id": job.id, "model": mid, "steps": job.steps}
 
@@ -2745,6 +2851,7 @@ def create_app(h: Harness) -> FastAPI:
         except ProviderStoreError as ex:
             raise HTTPException(422, str(ex)) from None
         roles.save(h.config.vault_root)
+        h.start_summary_measure()  # a local summary model with no context saved is tested in the background
         if roles.dream != cur.dream and h.dreamer is not None:  # a new dreaming model (or none) deserves a fresh try
             h.dreamer.reset_attempts()
         h.ledger.append(Kind.settings, "", "", event="models", **{k: v for k, v in roles.to_dict().items()})

@@ -5,7 +5,7 @@
 export const NOTICE = "Earlier turns could not be summarised: the summary model's context is too small.";
 export const NOTICE_LINK = 'What to change…';
 export const CARD_LINK = 'Details…';
-export const HOSTED_LINE = 'This summary model runs on a hosted provider; its context is not read.';
+export const HOSTED_LINE = 'This summary model runs on a hosted provider, and its context is not known.';
 export const MORE_MEMORY = 'A larger context uses more memory.';
 
 const num = n => Number(n).toLocaleString('en-US');
@@ -39,6 +39,24 @@ function atMaximum(s) {
 // True when the model is loaded at or above the recommended size, so no LM Studio change is advised.
 const loadedEnough = s => known(s.loaded_context) && known(s.recommended_context) && s.loaded_context >= s.recommended_context;
 
+// Where the context compaction sizes its pieces from came from: the model's listing, or the capability test (a
+// loaded context and a refusal count as tested too). Null when it is not known.
+function contextValue(s) {
+  if (!known(s.context)) return null;
+  if (s.context_source === 'listing') return `${tokens(s.context)} (from the listing)`;
+  if (s.context_source === 'at_least') return `at least ${tokens(s.context)} (tested)`;
+  return `${tokens(s.context)} (tested)`;
+}
+
+// The rows every model gets: its context and where it came from, and the ceiling a timeout set.
+function sizeFacts(s) {
+  const facts = [];
+  const c = contextValue(s);
+  if (c) facts.push(['Context', c]);
+  if (known(s.ceiling)) facts.push(['Pieces limited to', `${num(s.ceiling)} characters after a timeout`]);
+  return facts;
+}
+
 // The dialog's label/value rows, advice lines and the models that could replace this one.
 // Shown as "28 Nov 03:11" (no comma). `timeZone` is for tests; the default is local time.
 export const stamp = (at, timeZone) => {
@@ -50,12 +68,15 @@ export const stamp = (at, timeZone) => {
 
 // `format` turns an ISO time into the text shown (tests pass their own; the default is local time).
 export function advice(s, format = at => stamp(at)) {
-  if (hosted(s)) return { facts: [], lines: [HOSTED_LINE], alternatives: [] };
+  if (hosted(s)) return { facts: s ? sizeFacts(s) : [], lines: known(s?.context) ? [] : [HOSTED_LINE], alternatives: [] };
   const o = s.last_overrun;
-  const facts = [
-    ['Context loaded', known(s.loaded_context) ? tokens(s.loaded_context) : (s.server === 'lmstudio' ? 'not loaded' : 'unknown')],
-    ['Most it supports', known(s.max_context) ? tokens(s.max_context) : 'unknown'],
-  ];
+  const facts = sizeFacts(s);
+  // "Context loaded" only adds something on LM Studio, and only when it differs from the Context row
+  const shown = known(s.context);
+  if (!shown || (s.server === 'lmstudio' && s.loaded_context !== s.context)) {
+    facts.push(['Context loaded', known(s.loaded_context) ? tokens(s.loaded_context) : (s.server === 'lmstudio' ? 'not loaded' : 'unknown')]);
+  }
+  facts.push(['Most it supports', known(s.max_context) ? tokens(s.max_context) : 'unknown']);
   if (o) {
     const when = o.at ? format(o.at) : '';
     facts.push(['Last refused', `${known(o.n_prompt_tokens) ? `a ${num(o.n_prompt_tokens)}-token request` : 'a request'}${when ? `, ${when},` : ''}${o.where === 'fold' ? ' in a conversation summary' : ' in a task'}`]);

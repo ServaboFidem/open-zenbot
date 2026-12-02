@@ -41,11 +41,21 @@ class ContextOverrun(Exception):
 
 
 class ContextSource(Protocol):
-    """Where the usable window comes from, and what a refusal teaches it."""
+    """Where the usable window comes from, what a refusal teaches it, the model's answer
+    budget, and the cap on a request's size that timeouts have set; `binding` numbers the
+    bound model, so a timeout from a request sent to an earlier one is ignored."""
 
     async def limit(self) -> int | None: ...
 
     def learn(self, o: Overrun) -> None: ...
+
+    def max_output(self) -> int | None: ...
+
+    def ceiling(self) -> int | None: ...
+
+    def binding(self) -> int: ...
+
+    def timed_out(self, piece: int, binding: int | None = None) -> None: ...
 
 
 _REFUSAL = re.compile(r"exceed_context_size_error|exceeds the available context size")
@@ -68,16 +78,26 @@ def parse_overrun(text: str) -> Overrun | None:
     )
 
 
-def piece_chars(context: int | None, overhead_chars: int, rate: float = CHARS_PER_TOKEN) -> int:
+def piece_chars(
+    context: int | None,
+    overhead_chars: int,
+    rate: float = CHARS_PER_TOKEN,
+    max_output: int | None = None,
+) -> int:
     """How many characters one piece may carry for a window of `context`
     tokens, after the prompt's own `overhead_chars` and a reserve for the
-    answer, at `rate` characters a token. Raises ContextTooSmall when that
+    answer, at `rate` characters a token. A known window has no cap; the
+    reserve is a quarter of it, or the model's `max_output` tokens when that
+    is smaller (never under MIN_RESERVE). Raises ContextTooSmall when that
     leaves under MIN_PIECE."""
     if context is None:
         return MAX_PIECE
     overhead_tokens = math.ceil(overhead_chars / rate)
-    reserve = max(MIN_RESERVE, context // 4)
+    reserve = context // 4
+    if max_output is not None:
+        reserve = min(reserve, max_output)
+    reserve = max(MIN_RESERVE, reserve)
     chars = int((context - overhead_tokens - reserve) * rate)
     if chars < MIN_PIECE:
         raise ContextTooSmall(f"a window of {context} tokens leaves no room for a summary piece")
-    return min(MAX_PIECE, chars)
+    return chars

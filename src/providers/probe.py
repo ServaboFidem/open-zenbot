@@ -4,9 +4,11 @@ Such a provider lists model ids only, so a model's capabilities are found by ask
 (and whether it reasons), an embedding, a forced tool call, a JSON-schema reply, an image and a decision
 (three questions with a known answer, in the letter format of `letters.py`: a model passes when the server
 returns the first token's probabilities, most of them sit on the option letters and every answer is right;
-that shows it can be asked, not how well it judges). The last step, `typed`, asks the same three questions on
-the server's own decision route (`POST /systemone`: typed questions in, typed answers out), whether or not the
-model chats: LM Studio serves a model it lists as a decision model there and refuses it on chat, and does the
+that shows it can be asked, not how well it judges), then the context a local model has (`measure_context`: the
+loaded context its server reports, else one long request of filler whose refusal or answer tells it; a hosted
+provider's model skips the step, and a failure there only fails the step). The last step, `typed`, asks the
+same three questions on the server's own decision route (`POST /systemone`: typed questions in, typed answers
+out), whether or not the model chats: LM Studio serves a model it lists as a decision model there and refuses it on chat, and does the
 reverse for every other model, so the two decision steps find different models. A server without the route
 refuses at once and the step fails. LM Studio, asked to chat with a decision model while a chat model is
 loaded, answers with that other model (the reply's `model` names it; seen 2026-11-19): so when the typed step
@@ -20,11 +22,14 @@ with a plain reason: the model is not enabled, since a gap in what is known woul
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import secrets
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
+
+from src.context.fit import CHARS_PER_TOKEN, parse_overrun
 
 from . import letters
 from .interface import ProviderError, ProviderUnavailable
@@ -32,6 +37,13 @@ from .models import ModelInfo
 from .openrouter import OpenRouterHttp
 
 TIMEOUT = 60.0
+CONTEXT_TIMEOUT = 180.0  # the long request alone: a 65,536-token prefill on a modest local GPU can take minutes
+TEST_TOKENS = 65_536  # the context step's long request, in tokens at CHARS_PER_TOKEN characters a token
+ACCEPT_SHARE = 0.9  # an accepted long request counts only when the server read at least this share of it
+# Short words, so most tokenisers read the filler at or under CHARS_PER_TOKEN characters a token: the request is at
+# least TEST_TOKENS long, and a server that cuts it short is caught by ACCEPT_SHARE. Fixed text, never the owner's.
+FILLER_SENTENCE = "It is a day. We go to it. "
+FILLER = (FILLER_SENTENCE * (TEST_TOKENS * CHARS_PER_TOKEN // len(FILLER_SENTENCE) + 1))[:TEST_TOKENS * CHARS_PER_TOKEN]
 REASONING_BUDGET = 2048  # max_tokens for the later tests once a model is seen to reason: thinking comes before the answer
 CHAT_PATH = "/chat/completions"
 EMBED_PATH = "/embeddings"
@@ -45,6 +57,7 @@ COLOR_SCHEMA = {"type": "json_schema", "json_schema": {"name": "color", "strict"
     "type": "object", "properties": {"color": {"type": "string"}}, "required": ["color"], "additionalProperties": False}}}
 
 Emit = Callable[[dict[str, Any]], None]
+ReadLoaded = Callable[[str], Awaitable["int | None"]]
 
 
 class Unavailable(Exception):
@@ -64,8 +77,11 @@ class ProbeFailed(Exception):
         self.unusable = unusable
 
 
-STEPS = ["chat", "embeddings", "tools", "structured", "image", "decision", "typed"]  # every model, whatever its name: what passes decides its kind
-CHAT_ONLY = {"tools", "structured", "image", "decision"}  # skipped when the model doesn't chat
+# every model, whatever its name: what passes decides its kind
+# `context` comes last: a server may go on reading its long request after the client gave up, and a step after it
+# would then time out and end the whole test
+STEPS = ["chat", "embeddings", "tools", "structured", "image", "decision", "typed", "context"]
+CHAT_ONLY = {"tools", "structured", "image", "context", "decision"}  # skipped when the model doesn't chat
 # (state, question, options, the index of the right one)
 DECISIONS = [
     ("The sky was clear and the sun shone all day.", "Did it rain that day?", ["yes", "no"], 1),
@@ -153,10 +169,45 @@ async def _embeds(http: OpenRouterHttp, model_id: str) -> tuple[bool, list[str],
     return ok, params if ok else [], None
 
 
-async def run_probe(http: OpenRouterHttp, model: ModelInfo, emit: Emit) -> ModelInfo:
+async def measure_context(http: OpenRouterHttp, model_id: str,
+                          read_loaded: ReadLoaded | None) -> tuple[int | None, str | None, str]:
+    """The model's context in tokens, where it came from (`CONTEXT_SOURCES`) and the step's detail. The loaded
+    context the server reports when `read_loaded` gives one; else one request of `TEST_TOKENS` tokens of filler
+    and one token of answer: a length refusal names the server's context, an answer that read at least
+    `ACCEPT_SHARE` of it shows at least that much, unless another model answered it. Never raises (but a cancel): a timeout, an error or an answer
+    that says nothing only gives `(None, None, "unknown")`. `http` sends the long request; give it a long timeout."""
+    if read_loaded is not None:
+        try:
+            n = await read_loaded(model_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a reader that fails knows nothing
+            n = None
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+            return n, "loaded", f"loaded at {n:,} tokens"
+    try:
+        data = await http.post_json(CHAT_PATH, _chat(model_id, FILLER, 1), what="model probe")
+    except ProviderError as e:  # ProviderUnavailable too: a slow or failing server fails this step only
+        o = parse_overrun(str(e))
+        if o is not None and o.n_ctx and o.n_ctx > 0:
+            return o.n_ctx, "refused", f"refused at {o.n_ctx:,} tokens"
+        return None, None, "unknown"
+    if _other_model(model_id, data.get("model")):
+        return None, None, "unknown"  # another model answered (LM Studio's chat model for a model it will not chat with)
+    usage = data.get("usage")
+    read = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    if isinstance(read, int) and not isinstance(read, bool) and read >= ACCEPT_SHARE * TEST_TOKENS:
+        return read, "at_least", f"at least {read:,} tokens"
+    return None, None, "unknown"
+
+
+async def run_probe(http: OpenRouterHttp, model: ModelInfo, emit: Emit, *, read_loaded: ReadLoaded | None = None,
+                    context_http: OpenRouterHttp | None = None) -> ModelInfo:
     """Run every test in `STEPS` order, emitting each step's progress; the model with what was found.
     Its kind comes from what passed (chat: text; embeddings: embedding), never from its name.
-    `http` should be built with `timeout=TIMEOUT` against the provider's base URL."""
+    `http` should be built with `timeout=TIMEOUT` against the provider's base URL. `read_loaded` reads the
+    context a local server has the model loaded with; None (a hosted provider) skips the context step.
+    `context_http` sends the context step's long request (default `http`): build it with `CONTEXT_TIMEOUT`."""
     found = replace(model, guessed=False, probed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     params: list[str] = []
     inputs = ["text"]
@@ -173,6 +224,9 @@ async def run_probe(http: OpenRouterHttp, model: ModelInfo, emit: Emit) -> Model
             if embeds:
                 step(name, "skip")
             continue  # neither chat nor embeddings: only the typed decision route is left to try
+        if name == "context" and read_loaded is None:
+            step(name, "skip")  # a hosted provider's model: its context is the listing's
+            continue
         step(name, "running")
         if name == "chat":
             data = await _post(http, CHAT_PATH, _chat(model.id, "Reply with the word ok."))
@@ -213,6 +267,11 @@ async def run_probe(http: OpenRouterHttp, model: ModelInfo, emit: Emit) -> Model
             if ok:
                 inputs.append("image")
             step(name, "pass" if ok else "fail")
+        elif name == "context":
+            ctx, source, detail = await measure_context(context_http or http, model.id, read_loaded)
+            if ctx is not None:
+                found = replace(found, context_length=ctx, context_source=source)
+            step(name, "pass" if ctx is not None else "fail", detail)
         elif name == "decision":
             decides, why = await _decides(http, model.id)
             if decides:
@@ -226,8 +285,9 @@ async def run_probe(http: OpenRouterHttp, model: ModelInfo, emit: Emit) -> Model
     if typed and chats and _other_model(model.id, answered_by):
         # the chat answers came from another model the server had loaded: nothing they showed is this model's
         step("chat", "fail", f"another model answered: {str(answered_by)[:80]}")
-        for name in ("tools", "structured", "image", "decision"):
+        for name in ("tools", "structured", "image", "context", "decision"):
             step(name, "skip")
+        found = replace(found, context_length=model.context_length, context_source=model.context_source)
         chats = decides = False
         params = [p for p in params if p in ("input_type", "typed_decisions")]
         inputs = ["text"]
@@ -361,13 +421,19 @@ class ProbeJobs:
 
     def start(self, provider_id: str, base_url: str, key: Any, model: ModelInfo,
               on_done: Callable[[ModelInfo], dict[str, Any]],
-              on_unusable: Callable[[str], dict[str, Any]] | None = None) -> ProbeJob:
+              on_unusable: Callable[[str], dict[str, Any]] | None = None, read_loaded: ReadLoaded | None = None,
+              on_end: Callable[[], Awaitable[Any]] | None = None) -> ProbeJob:
+        """`read_loaded` (a local provider's) runs the context step; `on_end` is awaited when the job ends, to
+        close what the reader holds. Raises RuntimeError while another model is being tested."""
         if self.running() is not None:
             raise RuntimeError("a model is already being tested")
         job = ProbeJob(secrets.token_urlsafe(6), provider_id, model)
         self.jobs[job.id] = job
         http = OpenRouterHttp(key, base_url=base_url, timeout=TIMEOUT, transport=self.transport)
-        self._tasks[job.id] = asyncio.get_running_loop().create_task(self._run(job, http, on_done, on_unusable))
+        long = (OpenRouterHttp(key, base_url=base_url, timeout=CONTEXT_TIMEOUT, transport=self.transport)
+                if read_loaded is not None else None)
+        self._tasks[job.id] = asyncio.get_running_loop().create_task(
+            self._run(job, http, on_done, on_unusable, read_loaded=read_loaded, context_http=long, on_end=on_end))
         return job
 
     def stop(self, job_id: str) -> ProbeJob:
@@ -397,10 +463,12 @@ class ProbeJobs:
             q.put_nowait(event)
 
     async def _run(self, job: ProbeJob, http: OpenRouterHttp, on_done: Callable[[ModelInfo], dict[str, Any]],
-                   on_unusable: Callable[[str], dict[str, Any]] | None) -> None:
+                   on_unusable: Callable[[str], dict[str, Any]] | None, *, read_loaded: ReadLoaded | None = None,
+                   context_http: OpenRouterHttp | None = None, on_end: Callable[[], Awaitable[Any]] | None = None) -> None:
         end: dict[str, Any] = {"kind": "end"}
         try:
-            probed = await run_probe(http, job.model, lambda e: self._emit(job, e))
+            probed = await run_probe(http, job.model, lambda e: self._emit(job, e), read_loaded=read_loaded,
+                                     context_http=context_http)
             end.update(status="done", provider=on_done(probed))
         except asyncio.CancelledError:
             end["status"] = "stopped"
@@ -414,6 +482,11 @@ class ProbeJobs:
             end.update(status="failed", error=f"{type(e).__name__}: {e}"[:300])
         finally:
             await http.aclose()
+            if context_http is not None:
+                await context_http.aclose()
+            if on_end is not None:
+                with contextlib.suppress(Exception):
+                    await on_end()
             job.state = end.get("status") or "failed"
             self._emit(job, end)
             self._subscribers.pop(job.id, None)

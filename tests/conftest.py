@@ -69,8 +69,9 @@ def _speakers_inert(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _lmstudio_inert(monkeypatch):
-    """A harness built in a test makes a SummaryContext whose client would read a real LM Studio when the summary
-    model is local. No test may reach one: the default client answers 404 to everything.
+    """A harness built in a test makes a SummaryContext whose client would read a real LM Studio, llama.cpp or Ollama
+    when the summary model is local. No test may reach one: the default client answers 404 to everything, which
+    makes the llama.cpp and Ollama reads inert too (no reader builds a client of its own).
     Tests that need LM Studio pass their own client."""
     import httpx
     from src.providers import lmstudio
@@ -93,6 +94,22 @@ def _kokoro_inert(monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_agent_probe: run agent_clis.probe for real (against fake CLIs)")
+    config.addinivalue_line("markers", "real_summary_measure: run Harness.measure_summary_context (against stand-ins)")
+
+
+@pytest.fixture(autouse=True)
+def _summary_measure_inert(request, monkeypatch):
+    """The harness measures a local summary model's context at start and when the summary role is chosen; that
+    sends a long request to the provider. No test may send one: the measurement does nothing, unless the test is
+    marked `real_summary_measure` and passes its own stand-ins (`h.probes.transport`, `lmstudio.new_client`)."""
+    if request.node.get_closest_marker("real_summary_measure"):
+        return
+    from src.harness.api import Harness
+
+    async def nothing(self) -> None:
+        return None
+
+    monkeypatch.setattr(Harness, "measure_summary_context", nothing)
 
 
 @pytest.fixture(autouse=True)
