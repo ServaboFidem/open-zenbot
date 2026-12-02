@@ -78,7 +78,7 @@ export function defaultModelLabel(providers, roles) {
 }
 
 // Testing a model as it is enabled (a provider that lists ids only): what the progress modal shows.
-export const PROBE_LABELS = { chat: 'Answers chat', tools: 'Calls tools', structured: 'Structured output', image: 'Image input', embeddings: 'Embeddings', decision: 'Letter decisions', typed: 'Typed decisions' };
+export const PROBE_LABELS = { chat: 'Answers chat', tools: 'Calls tools', structured: 'Structured output', image: 'Image input', context: 'Context length', embeddings: 'Embeddings', decision: 'Letter decisions', typed: 'Typed decisions' };
 
 export const probeStart = (model, steps) => ({
   model, total: steps.length, done: 0, end: null,

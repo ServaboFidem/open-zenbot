@@ -146,6 +146,7 @@ test('the Decision model picker follows the scorer: OpenRouter for one, local se
   assert.equal(decisionHint(roles, 'letter-logprobs').where, ' that passed the Decisions step on an OpenAI-compatible provider');
   assert.equal(PROBE_LABELS.decision, 'Letter decisions');
   assert.equal(PROBE_LABELS.typed, 'Typed decisions');
+  assert.equal(PROBE_LABELS.context, 'Context length');
 });
 
 test('a local scorer is offered only the models that passed its own step of the test', () => {

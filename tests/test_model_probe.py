@@ -31,6 +31,8 @@ def step_of(body: dict[str, Any]) -> str:
     if body.get("logprobs"):
         return "decision"
     content = body["messages"][-1]["content"]
+    if isinstance(content, str) and len(content) > 10_000:
+        return "context"
     return "image" if isinstance(content, list) else "chat"
 
 
@@ -47,6 +49,8 @@ GOOD: dict[str, Callable[[], httpx.Response]] = {
     "embeddings": lambda: PAGE_404(),  # a chat model: the server has no embeddings route for it
     "decision": lambda: reply("B"),  # an ordinary server: an answer, but no token probabilities
     "typed": lambda: PAGE_404(),  # and no decision route of its own
+    "context": lambda: httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "o"}}],
+                                                 "usage": {"prompt_tokens": 65_000, "completion_tokens": 1}}),
 }
 
 
@@ -95,7 +99,8 @@ async def test_a_capable_model_passes_every_step():
     assert m.input_modalities == ["text", "image"] and m.output_modalities == ["text"]
     assert m.tools and m.structured_output and m.image_input
     assert [(e["step"], e["status"]) for e in events if e["status"] != "running"] == [
-        ("chat", "pass"), ("embeddings", "fail"), ("tools", "pass"), ("structured", "pass"), ("image", "pass"), ("decision", "fail"), ("typed", "fail")]
+        ("chat", "pass"), ("embeddings", "fail"), ("tools", "pass"), ("structured", "pass"), ("image", "pass"), ("context", "skip"),
+        ("decision", "fail"), ("typed", "fail")]
 
 
 def letter(body: dict[str, Any], wrong: bool = False, mass: float = 0.9) -> httpx.Response:
@@ -222,7 +227,8 @@ async def test_chat_answers_from_another_loaded_model_do_not_count_for_a_decisio
     assert m.reasoning is None and m.input_modalities == ["text"] and m.output_modalities == ["decisions"]
     final = {e["step"]: (e["status"], e.get("detail")) for e in events}
     assert final == {"chat": ("fail", "another model answered: mythos-9b"), "embeddings": ("fail", None), "tools": ("skip", None),
-                     "structured": ("skip", None), "image": ("skip", None), "decision": ("skip", None), "typed": ("pass", None)}
+                     "structured": ("skip", None), "image": ("skip", None), "context": ("skip", None), "decision": ("skip", None),
+                     "typed": ("pass", None)}
     # a longer form of the same id is the same model, and its chat findings stay
     same = await run(ModelInfo(id="mythos", name="mythos", kinds=["text"], guessed=True), [])
     assert same.kinds == ["text", "decision"] and "tools" in same.supported_parameters and "typed_decisions" in same.supported_parameters
@@ -355,7 +361,8 @@ async def test_what_a_model_does_comes_from_the_tests_not_its_name():
     assert m.supported_parameters == ["input_type"] and m.reasoning is None and m.guessed is False and m.probed_at
     assert seen == [("chat", None), ("embeddings", None), ("embeddings", "query"), ("typed", None)]
     assert [(e["step"], e["status"]) for e in events if e["status"] != "running"] == [
-        ("chat", "fail"), ("embeddings", "pass"), ("tools", "skip"), ("structured", "skip"), ("image", "skip"), ("decision", "skip"), ("typed", "fail")]
+        ("chat", "fail"), ("embeddings", "pass"), ("tools", "skip"), ("structured", "skip"), ("image", "skip"), ("context", "skip"), ("decision", "skip"),
+        ("typed", "fail")]
 
 
 async def test_a_model_named_for_embeddings_that_chats_is_a_chat_model():
@@ -378,6 +385,122 @@ async def test_a_model_the_server_says_does_not_exist_is_unusable():
     with pytest.raises(ProbeFailed) as ex:  # vLLM / OpenAI wording
         await probe(overrides={"chat": lambda: httpx.Response(404, json={"error": {"message": "The model `x` does not exist."}})})
     assert ex.value.unusable
+
+
+# -- the context step -----------------------------------------------------------
+
+from src.context.fit import CHARS_PER_TOKEN  # noqa: E402
+from src.providers.probe import CHAT_ONLY, TEST_TOKENS, measure_context  # noqa: E402
+
+REFUSED_8192 = ('{"error":"Engine protocol predict request returned 400: {\\"error\\":{\\"code\\":400,\\"message\\":'
+                '\\"request (65600 tokens) exceeds the available context size (8192 tokens), try increasing it\\",'
+                '\\"type\\":\\"exceed_context_size_error\\",\\"n_prompt_tokens\\":65600,\\"n_ctx\\":8192}}"}')
+
+
+def accepted(prompt_tokens: int | None) -> Callable[[], httpx.Response]:
+    usage = {"usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 1}} if prompt_tokens is not None else {}
+    return lambda: httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "o"}}], **usage})
+
+
+def loaded(n: int | None):
+    async def read(model_id: str) -> int | None:
+        assert model_id == TEXT.id
+        return n
+    return read
+
+
+async def measure(answer: Callable[[], httpx.Response] | None, read=None, sent: list | None = None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if sent is not None:
+            sent.append(json.loads(request.content))
+        assert answer is not None, "no long request expected"
+        return answer()
+    http = OpenRouterHttp(Secret("nvapi-test-0123456789abcdef"), base_url=BASE, timeout=60.0, transport=httpx.MockTransport(handler))
+    try:
+        return await measure_context(http, TEXT.id, read)
+    finally:
+        await http.aclose()
+
+
+def test_context_is_a_chat_step_after_image():
+    assert STEPS.index("context") == STEPS.index("image") + 1 and "context" in CHAT_ONLY
+
+
+async def test_a_loaded_context_is_taken_without_the_long_request():
+    sent: list = []
+    assert await measure(None, loaded(4096), sent) == (4096, "loaded", "loaded at 4,096 tokens")
+    assert sent == []
+
+
+async def test_a_length_refusal_gives_the_servers_context():
+    assert await measure(lambda: httpx.Response(400, text=REFUSED_8192), loaded(None)) == (8192, "refused", "refused at 8,192 tokens")
+
+
+async def test_an_accepted_long_request_gives_at_least_what_was_read():
+    assert await measure(accepted(65_000), loaded(None)) == (65000, "at_least", "at least 65,000 tokens")
+
+
+@pytest.mark.parametrize("answer", [accepted(4_000), accepted(None)])
+async def test_an_accepted_request_cut_short_or_uncounted_says_nothing(answer):
+    assert await measure(answer, loaded(None)) == (None, None, "unknown")
+
+
+def _timeout() -> httpx.Response:
+    raise httpx.ReadTimeout("slow")
+
+
+@pytest.mark.parametrize("answer", [_timeout, lambda: httpx.Response(500), lambda: httpx.Response(400, text="bad request")])
+async def test_a_long_request_that_fails_says_nothing(answer):
+    ctx, source, _ = await measure(answer, loaded(None))
+    assert (ctx, source) == (None, None)
+
+
+async def test_the_long_request_is_one_message_of_filler_and_one_token():
+    sent: list = []
+    await measure(accepted(65_000), loaded(None), sent)
+    [body] = sent
+    [msg] = body["messages"]
+    assert msg["role"] == "user" and isinstance(msg["content"], str) and len(msg["content"]) == TEST_TOKENS * CHARS_PER_TOKEN
+    assert body["max_tokens"] == 1 and body["model"] == TEXT.id
+
+
+async def context_probe(answer: Callable[[], httpx.Response] | None, read, model: ModelInfo = TEXT,
+                        events: list | None = None) -> ModelInfo:
+    def handler(request: httpx.Request) -> httpx.Response:
+        step = step_of(json.loads(request.content))
+        if step == "context":
+            assert answer is not None, "no long request expected"
+            return answer()
+        return GOOD[step]()
+    http = OpenRouterHttp(Secret("nvapi-test-0123456789abcdef"), base_url=BASE, timeout=60.0, transport=httpx.MockTransport(handler))
+    try:
+        return await run_probe(http, model, (events if events is not None else []).append, read_loaded=read)
+    finally:
+        await http.aclose()
+
+
+async def test_the_step_saves_a_loaded_context_on_the_model():
+    events: list = []
+    m = await context_probe(None, loaded(4096), events=events)
+    assert (m.context_length, m.context_source) == (4096, "loaded")
+    assert {"kind": "step", "step": "context", "status": "pass", "detail": "loaded at 4,096 tokens"} in events
+
+
+async def test_a_failed_long_request_fails_the_step_and_the_rest_still_runs():
+    events: list = []
+    listed = ModelInfo(id=TEXT.id, name=TEXT.id, kinds=["text"], guessed=True, context_length=32768, context_source="listing")
+    m = await context_probe(_timeout, loaded(None), model=listed, events=events)
+    final = {e["step"]: e["status"] for e in events}
+    assert final["context"] == "fail" and final["decision"] == "fail" and final["typed"] == "fail"
+    assert m.kinds == ["text"] and (m.context_length, m.context_source) == (32768, "listing")
+
+
+async def test_a_hosted_model_skips_the_step_and_keeps_its_context():
+    events: list = []
+    listed = ModelInfo(id=TEXT.id, name=TEXT.id, kinds=["text"], guessed=True, context_length=32768, context_source="listing")
+    m = await context_probe(None, None, model=listed, events=events)
+    assert {"kind": "step", "step": "context", "status": "skip"} in events
+    assert (m.context_length, m.context_source) == (32768, "listing")
 
 
 # -- the jobs and routes ------------------------------------------------------
@@ -411,7 +534,7 @@ async def test_probe_enables_the_model_with_what_it_found(client, harness: Harne
     pid = nim(harness)
     r = await client.post(f"/settings/providers/{pid}/models/probe", json={"model": NIM_MODEL})
     assert r.status_code == 200, r.text
-    assert r.json()["steps"] == STEPS == ["chat", "embeddings", "tools", "structured", "image", "decision", "typed"]
+    assert r.json()["steps"] == STEPS == ["chat", "embeddings", "tools", "structured", "image", "context", "decision", "typed"]
     evs = await events_of(client, pid, r.json()["probe_id"])
     end = evs[-1]
     assert end["kind"] == "end" and end["status"] == "done"
@@ -471,7 +594,7 @@ async def test_late_subscriber_gets_the_whole_run(client, harness: Harness):
     probe_id = (await client.post(f"/settings/providers/{pid}/models/probe", json={"model": NIM_MODEL})).json()["probe_id"]
     first = await events_of(client, pid, probe_id)
     late = await events_of(client, pid, probe_id)
-    assert late == first and late[-1]["kind"] == "end" and len(late) == 15
+    assert late == first and late[-1]["kind"] == "end" and len(late) == 16
 
 
 async def test_a_model_that_neither_chats_nor_embeds_is_not_enabled(client, harness: Harness):
@@ -575,3 +698,44 @@ async def test_a_provider_changed_during_the_test_does_not_get_its_result(client
     end = (await events_of(client, pid, r.json()["probe_id"]))[-1]
     assert end["status"] == "failed" and "was changed while" in end["error"] and "test it again" in end["error"]
     assert harness.provider_store.get(pid).model(NIM_MODEL) is None
+
+
+LOCAL = "http://127.0.0.1:1234/v1"
+
+
+async def test_a_local_provider_measures_the_context_and_a_failure_still_enables_the_model(client, harness: Harness):
+    seen: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        step = step_of(json.loads(request.content))
+        seen.append(step)
+        if step == "context":
+            raise httpx.ReadTimeout("slow")
+        return GOOD[step]()
+    e = harness.provider_store.add("LM Studio", "openai-compatible", LOCAL, key=None)
+    harness.probes = ProbeJobs(transport=httpx.MockTransport(handler))
+    r = await client.post(f"/settings/providers/{e.id}/models/probe", json={"model": "qwen"})
+    assert r.status_code == 200, r.text
+    evs = await events_of(client, e.id, r.json()["probe_id"])
+    assert "context" in seen  # the reader found nothing (conftest's inert client), so the long request went out
+    assert {"kind": "step", "step": "context", "status": "fail", "detail": "unknown"} in evs
+    assert evs[-1]["status"] == "done" and harness.provider_store.get(e.id).model("qwen") is not None
+
+
+async def test_a_local_provider_saves_the_measured_context(client, harness: Harness):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return GOOD[step_of(json.loads(request.content))]()
+    e = harness.provider_store.add("LM Studio", "openai-compatible", LOCAL, key=None)
+    harness.probes = ProbeJobs(transport=httpx.MockTransport(handler))
+    r = await client.post(f"/settings/providers/{e.id}/models/probe", json={"model": "qwen"})
+    evs = await events_of(client, e.id, r.json()["probe_id"])
+    assert evs[-1]["status"] == "done"
+    saved = harness.provider_store.get(e.id).model("qwen")
+    assert (saved.context_length, saved.context_source) == (65000, "at_least")
+
+
+async def test_a_hosted_provider_skips_the_context_step(client, harness: Harness):
+    pid = nim(harness)
+    r = await client.post(f"/settings/providers/{pid}/models/probe", json={"model": NIM_MODEL})
+    evs = await events_of(client, pid, r.json()["probe_id"])
+    assert {"kind": "step", "step": "context", "status": "skip"} in evs

@@ -144,7 +144,7 @@ from src.providers.models import ModelInfo, ModelLister, guess_kinds
 from src.providers.probe import ProbeFailed, ProbeJobs
 from src.providers.openrouter import OpenRouterHttp
 from src.providers.secrets import Secret
-from src.providers import lmstudio
+from src.providers import local_context, lmstudio
 from .summary_context import SummaryContext
 from src.providers.store import KINDS as PROVIDER_KINDS, OPENROUTER_BASE, PRESETS as PROVIDER_PRESETS, ProviderStore, ProviderStoreError
 from .model_roles import OPTIONAL_ROLES, ROLE_LABELS, ROLES, Choice, ModelRoles, load_bot_models, pick_other_models, save_bot_models
@@ -2673,9 +2673,19 @@ def create_app(h: Harness) -> FastAPI:
             h.ledger.append(Kind.settings, "", "", event="model_unusable", provider=provider_id, model=model_id)
             return provider_out(h.provider_store.mark_unusable(provider_id, model_id))
 
+        read_loaded = on_end = None
+        if e.local():  # the context step reads what the server has the model loaded with; a hosted one skips it
+            reader = lmstudio.new_client()
+            raw_key = key.reveal() if key else None
+
+            async def read_loaded(model_id: str) -> int | None:
+                return await local_context.loaded_context(base_url, raw_key, model_id, reader)
+            on_end = reader.aclose
         try:
-            job = h.probes.start(e.id, base_url, key, model, enable, hide)
+            job = h.probes.start(e.id, base_url, key, model, enable, hide, read_loaded=read_loaded, on_end=on_end)
         except RuntimeError as ex:
+            if on_end is not None:
+                await on_end()
             raise HTTPException(409, str(ex)) from None
         return {"probe_id": job.id, "model": mid, "steps": job.steps}
 
