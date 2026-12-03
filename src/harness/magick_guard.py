@@ -65,7 +65,7 @@ OPTIONS: dict[str, tuple[str, ...]] = {
         "monochrome", "enhance", "despeckle", "flatten", "append", "coalesce", "magnify", "minify", "verbose", "ping",
         "transpose", "transverse", "mosaic", "separate", "combine", "reverse", "respect-parentheses", "antialias",
         "quiet", "regard-warnings", "adjoin", "deconstruct", "identify", "clamp", "contrast", "unique-colors",
-        "version", "synchronize", "taint", "screen", "matte")},
+        "version", "synchronize", "taint", "screen", "matte", "composite", "clut", "hald-clut", "white-balance")},
     **{o: (_V,) for o in (
         "resize", "thumbnail", "scale", "sample", "adaptive-resize", "resample", "density", "units", "crop", "shave",
         "chop", "extent", "border", "gravity", "geometry", "compose", "rotate", "frame", "shadow", "mode", "page",
@@ -78,9 +78,17 @@ OPTIONS: dict[str, tuple[str, ...]] = {
         "virtual-pixel", "precision", "grayscale", "dither", "clone", "delete", "insert", "duplicate", "swap",
         "orient", "lat", "median", "paint", "solarize", "fx", "cycle", "blue-shift", "adaptive-blur",
         "adaptive-sharpen", "motion-blur", "radial-blur", "rotational-blur", "selective-blur", "mean-shift",
-        "segment", "linear-stretch", "sigmoidal-contrast", "tint", "colorize", "intensity", "metric")},
+        "segment", "linear-stretch", "sigmoidal-contrast", "tint", "colorize", "intensity", "metric",
+        # the composite tool's blends, and more plain pixel and text-layout settings (none names a file)
+        "dissolve", "blend", "watermark", "stereo", "displace", "deskew", "polaroid", "level-colors", "channel-fx",
+        "kerning", "interline-spacing", "interword-spacing", "weight", "stretch", "style", "evaluate-sequence",
+        "canny", "hough-lines", "connected-components", "perceptible", "quantize", "treedepth", "ordered-dither",
+        "random-threshold", "color-matrix", "recolor", "region")},
     **{o: (_C,) for o in ("fill", "stroke", "background", "bordercolor", "mattecolor", "transparent", "opaque",
-                          "highlight-color", "lowlight-color")},
+                          "highlight-color", "lowlight-color", "undercolor", "alpha-color")},
+    "floodfill": (_V, _C), "sparse-color": (_V, _V),
+    # an image that maps, masks or clips: checked as an input like any other
+    **{o: ("in",) for o in ("remap", "read-mask", "write-mask", "clip-mask", "mask")},
     **{o: (_T,) for o in ("label", "title", "comment", "format", "print", "caption", "family")},
     "define": ("define",), "font": ("font",), "profile": ("profile",), "tile": ("tile",),
     "write": ("out",), "read": ("in",), "path": ("dir",), "texture": ("in",),
@@ -88,7 +96,8 @@ OPTIONS: dict[str, tuple[str, ...]] = {
     **{o: (_V, _V) for o in ("distort", "evaluate", "function", "statistic", "morphology", "limit")},
 }
 PLUS: dict[str, tuple[str, ...]] = {"profile": (_T,), "clone": (), "delete": (), "swap": (), "repage": (),
-                                    "noise": (_V,), "dither": (), "set": (_T,), "define": (_T,)}
+                                    "noise": (_V,), "dither": (), "set": (_T,), "define": (_T,),
+                                    **{o: () for o in ("read-mask", "write-mask", "clip-mask", "mask", "region")}}
 NO_PATH_CHECK = {"fx"}  # its expressions use '/' for division
 
 # pseudo-images ImageMagick draws itself: fine as inputs (label:/caption: only with plain text, never '@file')
@@ -248,6 +257,11 @@ class MagickGuard:
         tokens = command.split()  # exactly the server's split_whitespace
         if not tokens:
             raise Refused("an empty command")
+        for t in tokens:  # a bot writing shell quoting: say so, rather than refuse the half-word it made
+            if t[:1] in "\"'" or t[-1:] in "\"'":
+                raise Refused(f"{t}: the command is split on spaces and quotes are not removed, so quoting does not"
+                              " work here. Write every value and path without quotes and without spaces"
+                              " (-format %wx%h, not -format \"%w x %h\"); run one -format per value if you need several")
         first = tokens[0].lower()
         if first in DENIED_SUBCOMMANDS:
             raise Refused(f"'{tokens[0]}' is not allowed: leave out 'magick' (the server adds it); the tools allowed"
