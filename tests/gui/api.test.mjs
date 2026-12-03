@@ -89,6 +89,10 @@ test('routes map to the harness paths and bodies', async () => {
   ]);
   assert.deepEqual(calls[0].body, { task: 'do it', conversation: true });
   assert.deepEqual(calls.find(c => c.url.endsWith('/orchestrate')).body, { text: 'hi', new_topic: true });
+  // a message's files go with it, so a room can be given the photo; none sent when there are none
+  await api.orchestrate('headshots from this', { uploads: ['a'.repeat(32)] });
+  assert.deepEqual(calls.findLast(c => c.url.endsWith('/orchestrate')).body,
+    { text: 'headshots from this', new_topic: false, uploads: ['a'.repeat(32)] });
   assert.equal(api.attachmentUrl('r 1', 'a1'), 'http://127.0.0.1:8765/rooms/r%201/attachments/a1');
   assert.deepEqual(calls[8].body, { approved: true });
   assert.deepEqual(calls[12].body, { text: 'hi' });

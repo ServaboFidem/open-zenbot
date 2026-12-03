@@ -326,7 +326,8 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     setRoomMembers: (roomId, members) => put(`/rooms/${enc(roomId)}/members`, { members }),
     postToRoom: (roomId, text, { reply_to = null, author = 'user' } = {}) => post(`/rooms/${enc(roomId)}/posts`, { text, reply_to, author }),
     roomTurn: roomId => get(`/rooms/${enc(roomId)}/turn`),
-    orchestrate: (text, { newTopic = false } = {}) => post('/orchestrate', { text, new_topic: newTopic }),
+    orchestrate: (text, { newTopic = false, uploads = [] } = {}) =>
+      post('/orchestrate', { text, new_topic: newTopic, ...(uploads.length ? { uploads } : {}) }),
     archiveRoom: (roomId, archived) => put(`/rooms/${enc(roomId)}/archived`, { archived }),
     deleteRoom: roomId => del(`/rooms/${enc(roomId)}`),
     newRoomConversation: roomId => post(`/rooms/${enc(roomId)}/conversations`),

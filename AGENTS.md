@@ -9,7 +9,7 @@ name each top-level system and run the harness and the tests.
 | `src/providers/` | Provider interface, registry, provider store (`providers.json`) and secrets, OpenRouter and OpenAI-compatible adapters, model listing and probing, the image provider, the speech provider (`speech.py`), Langfuse tracing, LM Studio's model list (`lmstudio.py`: the only code that reads its `/api/v1/models` and `/api/v0/models`), llama.cpp's and Ollama's loaded context (`llamacpp.py`: the only reader of `/props`; `ollama.py`: the only reader of `/api/ps`), and the loaded context from whichever of the three answers (`local_context.py`) |
 | `src/decider/` | Decider interface, scorer registry (each scorer names the provider kinds its model may be on, `registry.provider_kinds`), skill and MCP routing (band and floor), skill-to-bot fit, supervisor, `answers.py` (typed answers from a probability per option), `adapters/`: `decision_model.py` (`openrouter-decision-1`, OpenRouter's Decisions API), `letter_model.py` (`letter-logprobs`, a local decision model asked through chat) and `systemone.py` (`systemone`, a local server's own decision route); see `### Local decision models` |
 | `src/context/` | Compaction, the protected (pinned) task, transcript rendering, the fitting rules for a summary model's context (`fit.py`) |
-| `src/generation/` | Generator boundary: compaction summaries and folds, vault summaries; the `image.generate` tool (`images.py`); reading replies aloud (`speech.py`: the Narrator, then the speech model) |
+| `src/generation/` | Generator boundary: compaction summaries and folds, vault summaries; the `image.generate` tool (`images.py`: offered and answered only to a bot that names `image` in its `mcps`, which is PicassoBot alone, through an own-only catalog entry the router never offers another bot (`CatalogEntry.own_only`); pictures named in `images` go to the model as references, read by `Harness.image_reference`); reading replies aloud (`speech.py`: the Narrator, then the speech model) |
 | `src/memory/` | Exclusion filter (secrets and approvals), ledger (`ledger.py`), recall, ingest, directory import, learning from a crawl, profile memory and store routing, Hindsight store and processes, dreaming (`dream.py`: learning facts from the user's own messages while idle) |
 | `src/skilltuner/` | SkillTuner, a second job of dreaming: the switch and its state (`settings.py`: `TunerSettings`, `TunerState`), the CaseMark connector for agentskills.finance (`casemark.py`, the only code that reaches its endpoint), the GitHub sources (`repos.py`: the owner's repositories and the address parser; `github.py`: the only code that reaches `api.github.com` and `raw.githubusercontent.com`; `index.py`, `match.py`, `licences.py`; `github_source.py`: `GitHubSkills`, reading, searching and fetching), the conversion to a `SKILL.md` (`convert.py`), the suggestion store (`suggestions.py`), the watcher of `<vault>-skills/discovered/` (`watcher.py`), the pass (`tuner.py`: `SkillTuner`) and the `/skilltuner` routes (`routes.py`); `apache-2.0.txt` is the licence text written beside a converted skill; see `### SkillTuner` |
 | `src/rooms/` | Rooms, turns, handoff, orchestrator |
@@ -2563,8 +2563,13 @@ was done on).
   never twice); a picture's line ends " (this model can't see pictures; use your tools on the
   file)" unless the model is known to take pictures (`CANT_SEE_LINE`). Later turns read the same line from the
   exchange (`conversations.user_text`), never the content; a conversation fold summarises those lines like any other
-  text. A message with files to ZenBot is ZenBot's own task: the page
-  does not call `/orchestrate`, so no room takes it. When ZenBot routes a later message to a room, every file of its
+  text. A message to ZenBot with words and files is routed with its files (`POST /orchestrate` takes `uploads`, at
+  most 10 ids, claimed before the first await and read with `chat_files.read` as a task's are, 422 on a refused one or
+  more than 4 pictures): when it goes to a room, the room gets their `Attached:` lines and ZenBot's `routed` exchange
+  names them (`Conversations.record(files=...)`), so they are kept like any sent file; when ZenBot keeps it (outcome
+  `task`), or it goes to a studio bot, the page sends the same ids with the task it starts next. So "professional
+  headshots from this" with a photo reaches PicassoBot in a room with the photo. Files with no words stay ZenBot's own
+  task. When ZenBot routes a later message to a room, every file of its
   current conversation from the last `ZEN_ROUTE_CONTEXT_MINUTES` (default 30) goes with it, whatever was routed in
   between: the files the user sent and the ones ZenBot attached, as `Attached:` lines (`Harness.recent_files`; a
   bot's file in the vault by its vault path, else its full path). A new room gets them under "Files from our chat:"

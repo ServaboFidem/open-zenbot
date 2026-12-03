@@ -194,6 +194,59 @@ async def test_a_routed_message_takes_the_conversations_files_into_the_room(clie
     await harness.rooms.settle(room.id)
 
 
+def _png() -> str:
+    import base64
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (30, 20), "green").save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+async def _upload(client, name: str = "me.png") -> dict:
+    r = await client.post("/uploads", json={"name": name, "data": _png()})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_a_message_with_a_photo_goes_to_the_room_with_the_photo(client, harness: Harness):
+    """ "Make professional headshots from this" with a photo attached: the room gets the photo, ZenBot's record names
+    it, so it is never swept, and the user can no longer delete it from under the room."""
+    up = await _upload(client)
+    r = await client.post("/orchestrate", json={"text": "Make professional headshots from this", "uploads": [up["id"]]})
+    assert r.status_code == 200 and r.json()["outcome"] == "room"
+    room = harness.rooms.get(r.json()["room_id"])
+    attached = f"Attached: me.webp (uploads/chat/{up['id']}/me.webp)"
+    assert any(attached in p.text for p in room.posts)
+    scored = harness.scorer.requests[-1].state
+    assert attached in scored["files"]  # the scorer sees the photo too
+    ex = harness.conversations.current("personal-assistant").exchanges[-1]
+    assert ex.outcome == "routed" and [f["id"] for f in ex.files] == [up["id"]]
+    assert up["id"] in harness.sent_uploads() and not harness.sending_uploads
+    assert (await client.delete(f"/uploads/{up['id']}")).status_code == 409
+    await harness.rooms.settle(room.id)
+
+
+async def test_a_photo_zenbot_keeps_is_left_for_its_own_task(vault: Path, tmp_path: Path):
+    h = build(vault, tmp_path, MockScorer(scores()), topic_provider())  # no specialist fits: ZenBot answers itself
+    transport = httpx.ASGITransport(app=create_app(h))
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+        up = await _upload(c)
+        r = await c.post("/orchestrate", json={"text": "what is in this photo?", "uploads": [up["id"]]})
+        assert r.json()["outcome"] == "task"
+        assert up["id"] not in h.sent_uploads() and not h.sending_uploads  # the task the page starts next names it
+        assert h.conversations.current("personal-assistant") is None or not h.conversations.current("personal-assistant").exchanges
+
+
+async def test_a_bad_upload_is_refused_before_anything_is_routed(client, harness: Harness):
+    r = await client.post("/orchestrate", json={"text": "headshots please", "uploads": ["f" * 32]})
+    assert r.status_code == 422 and harness.rooms.list() == [] and not harness.sending_uploads
+    many = await client.post("/orchestrate", json={"text": "x", "uploads": [f"{i:032x}" for i in range(11)]})
+    assert many.status_code == 422
+
+
 async def test_rebind_keeps_rooms_and_reregisters_tools(harness: Harness):
     room = harness.rooms.create("r", ["personal-assistant", "research-partner"])
     harness.rebind(ScriptedProvider(), MockScorer(scores()))

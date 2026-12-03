@@ -115,9 +115,10 @@ class CatalogRouter:
             hit = self._cache[key]
             return RouteResult(hit.skills, hit.mcps, hit.bands, hit.outcome, hit.scorer, cached=True, fallback=hit.fallback)
 
-        # the bot's own servers load on every task, so they are not asked about; a name not connected is skipped
+        # the bot's own servers load on every task, so they are not asked about; a name not connected is skipped.
+        # An own-only group (image generation) is never routed: only a bot that names it ever has it
         own = [m for ref in dict.fromkeys(bot.mcps) for m in self.catalog.mcps() if m.ref == ref]
-        routed = [m for m in self.catalog.mcps() if m.ref not in set(bot.mcps)]
+        routed = [m for m in self.catalog.mcps() if m.ref not in set(bot.mcps) and not m.own_only]
         entries = [skill_entry(s) for s in bot.skills] + routed
         if not entries:
             result = RouteResult([], own, {}, Outcome.act, self.scorer.kind)

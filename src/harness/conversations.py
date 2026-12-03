@@ -363,8 +363,9 @@ class Conversations:
             return None
         return next((a for ex in c.exchanges for a in ex.attachments if a["id"] == attachment_id), None)
 
-    def record(self, owner: str, user_text: str, outcome: str, reply: str) -> Exchange:
-        c, ex = self.begin(owner, user_text)
+    def record(self, owner: str, user_text: str, outcome: str, reply: str,
+               files: list[dict[str, str]] | None = None) -> Exchange:
+        c, ex = self.begin(owner, user_text, files=files)
         ex.outcome, ex.reply = outcome, reply
         self._touch(c)
         return ex

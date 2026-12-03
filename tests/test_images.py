@@ -13,6 +13,8 @@ import pytest
 from src.generation.images import (
     DEFAULT_MODEL,
     GROUP,
+    MAX_REFERENCE_BYTES,
+    MAX_REFERENCES,
     TOOL,
     ImageConfig,
     ImageGenerator,
@@ -122,6 +124,72 @@ def test_register_adds_a_routed_group_and_a_catalog_entry_once(tmp_path: Path, m
     assert TOOL in [s.name for s in tools.specs(allowed_tool_groups(route_with))]
 
 
+async def test_only_a_bot_that_names_the_group_is_offered_the_tool_or_may_call_it(tmp_path: Path, monkeypatch):
+    calls = []
+    tools, catalog = ToolRunner(tmp_path), Catalog()
+    gen = _gen(tmp_path, lambda r: calls.append(r) or _ok(), monkeypatch)
+    gen.allowed = lambda bot_id: bot_id == "picasso-bot"
+    gen.register(tools, catalog)
+    assert catalog.mcps()[0].own_only  # never routed to another bot
+    assert TOOL in [s.name for s in tools.specs(None, caller=("picasso-bot", "s1"))]
+    assert TOOL not in [s.name for s in tools.specs(None, caller=("personal-assistant", "s2"))]
+    assert TOOL not in [s.name for s in tools.specs(None)]  # no caller, no tool
+    token = current_call.set(("personal-assistant", "s2"))  # a model may name a tool it was never shown
+    try:
+        assert "PicassoBot" in await gen.generate("a fox")
+    finally:
+        current_call.reset(token)
+    assert calls == []
+    token = current_call.set(("picasso-bot", "s1"))
+    try:
+        assert "Generated" in await gen.generate("a fox")
+    finally:
+        current_call.reset(token)
+
+
+async def test_pictures_given_go_to_the_model_as_references(tmp_path: Path, monkeypatch):
+    seen, asked = {}, []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return _ok()
+
+    webp = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 20
+    files = {"uploads/chat/a/me.webp": webp, "workspace/b.png": PNG, "notes.txt": b"just text", "big.png": PNG + b"\x00" * 50}
+
+    def read(path: str, limit: int) -> bytes | str:
+        asked.append((path, limit))
+        return files[path][:limit] if path in files else "Refused: that file is outside the folders you may use."
+
+    gen = _gen(tmp_path, handler, monkeypatch)
+    gen.read_reference = read
+    out = await gen.generate("a professional headshot of the person in the photo", images=["uploads/chat/a/me.webp", "workspace/b.png"])
+    assert "Generated" in out
+    refs = seen["body"]["input_references"]
+    assert [r["type"] for r in refs] == ["image_url", "image_url"]
+    assert refs[0]["image_url"]["url"] == "data:image/webp;base64," + base64.b64encode(webp).decode()
+    assert refs[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert asked[0] == ("uploads/chat/a/me.webp", MAX_REFERENCE_BYTES + 1)
+
+    seen.clear()
+    assert "outside the folders" in await gen.generate("x", images=["/etc/passwd"])
+    assert "not a PNG, JPEG, WebP or GIF" in await gen.generate("x", images=["notes.txt"])
+    assert f"at most {MAX_REFERENCES}" in await gen.generate("x", images=["workspace/b.png"] * (MAX_REFERENCES + 1))
+    assert "list of paths" in await gen.generate("x", images="workspace/b.png")
+    monkeypatch.setattr("src.generation.images.MAX_REFERENCE_BYTES", len(PNG) + 10)
+    assert "too large" in await gen.generate("x", images=["big.png"])
+    assert seen == {}  # nothing refused reached the provider
+    gen.read_reference = None
+    assert "cannot read pictures" in await gen.generate("x", images=["workspace/b.png"])
+
+
+def test_the_tool_takes_pictures_by_path():
+    from src.generation.images import SPEC
+
+    images = SPEC["properties"]["images"]
+    assert images["type"] == "array" and images["items"] == {"type": "string"} and images["maxItems"] == MAX_REFERENCES
+
+
 def test_unknown_provider_registers_nothing(tmp_path: Path, monkeypatch):
     tools, catalog = ToolRunner(tmp_path), Catalog()
     gen = _gen(tmp_path, lambda r: _ok(), monkeypatch, env={"ZEN_IMAGE_PROVIDER": "nowhere"})
@@ -140,6 +208,33 @@ def test_the_harness_offers_the_tool_with_attach_file(tmp_path: Path, vault: Pat
     assert TOOL in h.tools.names()
     assert h.images is not None and h.images.attach is h.tools.fn("attach_file")
     assert any(e.ref == GROUP for e in h.catalog.mcps())
+
+
+def test_the_harness_gives_the_tool_only_to_bots_that_name_it_and_reads_pictures_safely(tmp_path: Path, vault: Path):
+    from src.harness.api import Harness
+    from src.harness.bot import Bot
+    from src.harness.config import HarnessConfig
+
+    from .conftest import ScriptedProvider
+
+    work = vault / "workspace"
+    work.mkdir(parents=True, exist_ok=True)
+    h = Harness(config=HarnessConfig(vault_root=vault, shell_cwd=work), provider=ScriptedProvider(), ledger=Ledger(vault),
+                catalog=Catalog())
+    h.add_bot(Bot(name="ZenBot", role="assistant", id="personal-assistant"))
+    h.add_bot(Bot(name="PicassoBot", role="pictures", id="picasso-bot", mcps=[GROUP]))
+    assert h.images is not None and h.images.allowed is not None
+    assert h.images.allowed("picasso-bot") and not h.images.allowed("personal-assistant") and not h.images.allowed("gone")
+    (vault / "uploads" / "chat" / "a").mkdir(parents=True)
+    (vault / "uploads" / "chat" / "a" / "me.png").write_bytes(PNG)
+    (work / "mine.png").write_bytes(PNG)
+    read = h.images.read_reference
+    assert read is not None
+    assert read("uploads/chat/a/me.png", 100) == PNG  # an Attached: line's vault path
+    assert read("mine.png", 100) == PNG  # the working folder first
+    assert read(str(vault / "uploads" / "chat" / "a" / "me.png"), 5) == PNG[:5]  # never more than asked
+    assert "harness's own folders" in read(str(vault.parent / f"{vault.name}-settings" / "x.png"), 100)
+    assert "There is no file" in read("uploads/chat/a/gone.png", 100)
 
 
 @pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live: needs OPENROUTER_API_KEY")

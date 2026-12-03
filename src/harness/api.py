@@ -134,7 +134,7 @@ from src.speakers.routes import speakers_router
 from src.speakers.service import SpeakerService
 from src.music.routes import music_router
 from src.music.service import MANAGED_BY as MUSIC_MANAGED_BY, MusicService
-from src.generation.images import DEFAULT_MODEL as DEFAULT_IMAGE_MODEL, ImageConfig, ImageGenerator
+from src.generation.images import DEFAULT_MODEL as DEFAULT_IMAGE_MODEL, GROUP as IMAGE_GROUP, ImageConfig, ImageGenerator
 from src.generation.speech import LOCAL as LOCAL_SPEECH
 from src.generation.speech import Speech, SpeechConfig
 from src.kokoro.engine import KokoroEngine
@@ -239,7 +239,7 @@ class Harness:
     profile: ProfileMemory | None = None
     extract_queue: ExtractQueue | None = None
     learner: Learner | None = None  # the learn_page tool: a fetched page teaches memory what touches a known org, person, or product
-    images: ImageGenerator | None = None  # the image.generate tool; the decider offers it like an MCP server
+    images: ImageGenerator | None = None  # the image.generate tool; only a bot naming `image` in its mcps gets it
     speech: Speech | None = None  # reading replies aloud: the Narrator, then the speech model (POST /speech)
     phonon_files: PhononFiles | None = None  # Phonon's files, served to paired phones (/speech/phone/...)
     agents: Agents | None = None  # Claude Code and Codex: where they are, sign-in, switches (agent_clis.py)
@@ -409,6 +409,8 @@ class Harness:
             self.phonon_files = PhononFiles(c.vault_root, ledger=self.ledger)
         self.images.workspace = self.tools.cwd
         self.images.attach = self.tools.fn("attach_file")
+        self.images.allowed = self.makes_images  # PicassoBot's alone: offered and answered only to a bot naming it
+        self.images.read_reference = self.image_reference
         self.images.register(self.tools, self.catalog)  # idempotent, like the room tools
         self.delegator.register(self.tools)  # idempotent; offered only while an agent is on
         self.tools.register(  # idempotent; offered only to a studio bot in its own design conversation
@@ -1509,6 +1511,28 @@ class Harness:
                 out.append(a)
         return out
 
+    def makes_images(self, bot_id: str) -> bool:
+        """Whether `bot_id` may generate images: only a bot whose prompt file names the `image` group (PicassoBot)."""
+        bot = self.bots.get(bot_id)
+        return bot is not None and IMAGE_GROUP in bot.mcps
+
+    def image_reference(self, path: str, limit: int) -> bytes | str:
+        """A picture the image model is given to work from, read once: at most `limit` bytes of a file a bot may read
+        (`attachable`), or the refusal. A relative path is the working folder's, else the vault's, since an
+        `Attached:` line names an upload by its vault path."""
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            here = self.tools.cwd / p
+            p = here if here.exists() else self.config.vault_root / p
+        target = self.attachable(str(p))
+        if isinstance(target, str):
+            return target.replace("then attach it", "then give it again")
+        try:
+            with open(target, "rb") as f:
+                return f.read(limit)
+        except OSError:
+            return f"Refused: {path} cannot be read."
+
     def attachable(self, path: str) -> Path | str:
         """`attach_file`'s check, for one-to-one tasks and rooms alike, and again when the file is served."""
         return workspace_file(self.tools.cwd, path, self.reach())
@@ -1994,6 +2018,7 @@ class MembersIn(BaseModel):
 class OrchestrateIn(BaseModel):
     text: str
     new_topic: bool = False
+    uploads: list[str] = Field(default_factory=list, max_length=10)  # the message's files (POST /uploads), as for a task
 
 
 class ArchivedIn(BaseModel):
@@ -4155,9 +4180,32 @@ def create_app(h: Harness) -> FastAPI:
             raise HTTPException(503, UnboundProvider.MESSAGE)
         if h.orchestrator is None or ASSISTANT_ID not in h.bots:
             return {"outcome": "task"}
+        # held from before the first await, as a task's are: DELETE and the sweep leave them while this routes. A
+        # message routed to a room is recorded naming them, which keeps them; otherwise the page sends them with the
+        # task it starts next, and the claim is released here
+        sending = list(dict.fromkeys(body.uploads))
+        h.claim_uploads(sending)
+        try:
+            return await _orchestrate(body, sending)
+        finally:
+            h.release_uploads(sending)
+
+    async def _orchestrate(body: OrchestrateIn, sending: list[str]) -> dict[str, Any]:
+        files: list[chat_files.Upload] = []
+        for upload_id in sending:  # read and checked as a task's are, before anything is routed
+            try:
+                files.append((await asyncio.to_thread(chat_files.read, h.config.vault_root, upload_id))[0])
+            except chat_files.FileRefused as e:
+                raise HTTPException(422, str(e)) from None
+        if sum(up.kind == "image" for up in files) > MAX_PICTURES:
+            raise HTTPException(422, TOO_MANY_PICTURES)
+        vault = h.config.vault_root
+        sent = [{"id": up.id, "name": up.name, "kind": up.kind, "path": chat_turn.relative(vault, up)} for up in files]
+        lines = [chat_turn.attached(f["name"], f["path"]) for f in sent]
+        recent = [x for x in h.recent_files(ASSISTANT_ID) if x not in lines]
         try:
             out = await h.orchestrator.route(body.text, context=h.recent_exchange(ASSISTANT_ID),
-                                             files=h.recent_files(ASSISTANT_ID), new_topic=body.new_topic)
+                                             files=recent + lines, new_topic=body.new_topic)
         except (ProviderError, RoomError) as e:  # RoomError: a room refused the text; answer directly instead
             err = f"{type(e).__name__}: {e}"
             h.ledger.append("error", ASSISTANT_ID, "", where="orchestrate", error=err)
@@ -4166,7 +4214,8 @@ def create_app(h: Harness) -> FastAPI:
             h._last_routed_at = datetime.now(timezone.utc)  # the direct chat before this is no longer "just now"
             room = h.rooms.get(out.room_id) if out.room_id else None
             try:
-                h.conversations.record(ASSISTANT_ID, body.text, "routed", f"(Sent to the room {room.name if room else ''!r}.)")
+                h.conversations.record(ASSISTANT_ID, body.text, "routed", f"(Sent to the room {room.name if room else ''!r}.)",
+                                       files=sent)
             except Exception as e:  # noqa: BLE001 - the room is open; a failed record must not turn the route into a 500
                 h.ledger.append("error", ASSISTANT_ID, "", where="orchestrate_record", error=f"{type(e).__name__}: {e}")
         if out.outcome == "studio" and out.bot_id:
