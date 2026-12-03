@@ -136,6 +136,21 @@ async def test_a_bots_own_servers_always_load_and_are_not_scored(ledger: Ledger)
     assert [m.ref for m in (await r.route(b, "brighten beach.jpg")).mcps] == ["files", "magick", "exa"]  # cached
 
 
+async def test_an_own_only_group_loads_for_the_bot_that_names_it_and_is_never_routed(ledger: Ledger):
+    """Image generation is PicassoBot's alone: no other bot is asked about it or given it, scorer down or not."""
+    cat = servers("exa")
+    cat.add_mcp(CatalogEntry(kind="mcp", name="image", use="make a new image", ref="image", own_only=True))
+    scorer = MockScorer(fit_by_name({"exa": 0.9, "image": 0.99}))
+    r = CatalogRouter(scorer, cat, ledger)
+    zen = await r.route(Bot(name="ZenBot", role="assistant", id="personal-assistant"), "draw me a fox")
+    assert [m.ref for m in zen.mcps] == ["exa"] and set(scorer.requests[0].questions) == {"mcp:exa"}
+    picasso = await r.route(Bot(name="PicassoBot", role="pictures", id="picasso-bot", mcps=["image"]), "draw me a fox")
+    assert [m.ref for m in picasso.mcps] == ["image", "exa"]
+    down = CatalogRouter(MockScorer(script=[ProviderUnavailable("decider down")]), cat, ledger)
+    failed = await down.route(Bot(name="ZenBot", role="assistant", id="personal-assistant"), "draw me a fox")
+    assert failed.fallback and [m.ref for m in failed.mcps] == ["exa"]
+
+
 async def test_own_servers_load_when_the_scorer_fails(ledger: Ledger):
     b = Bot(name="b", role="r", mcps=["files"])
     scorer = MockScorer(script=[ProviderUnavailable("decider down")])

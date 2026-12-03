@@ -1,13 +1,20 @@
 """Image generation: the `image.generate` tool.
 
-It registers as its own tool group, `image`, and joins the catalog as an `mcp` entry, so the decider
-scores it per task the way it scores an MCP server: a bot is offered the tool only when the task
-needs a picture. The provider and model come from the environment (the repo's .env):
+It registers as its own tool group, `image`, and joins the catalog as an own-only `mcp` entry: the tool is
+offered only to a bot that names `image` in its prompt file's `mcps` (PicassoBot), never routed to another bot,
+and the handler refuses any other caller (`allowed`). ZenBot hands a picture to make to PicassoBot through the
+orchestrator. The provider and model come from the environment (the repo's .env):
 `ZEN_IMAGE_PROVIDER` (default `openrouter`, the only one today) and `ZEN_IMAGE_MODEL` (default
 `tencent/hy-image-v3.5-preview`), and `ZEN_IMAGE_ENABLED` (default on). Settings > Models > Jobs
 changes any of the three; its choice is kept in `vault-settings/tools.json` and wins over the
 environment from then on. The key is the harness's own provider key, resolved per call, so
 binding a key in Settings reaches this tool too. The HTTP call lives in `src/providers/images.py`.
+
+Pictures the bot names in `images` (a photo the user sent, by the path its `Attached:` line gives) go to the
+model as references (OpenRouter's `input_references`), for a headshot from a photo, a restyle or a new scene with
+someone in it. Each is read through `read_reference` (the harness's: a file a bot may read, the working folder
+first, then the vault; never the harness's own folders), at most `MAX_REFERENCES` of them and
+`MAX_REFERENCE_BYTES` each, a PNG, JPEG, WebP or GIF by its first bytes, and sent as a `data:` URL.
 
 An image lands in `<workspace>/generated-images/` and is attached to the reply through the
 `attach_file` tool, so it shows in the conversation like any file a bot made.
@@ -15,6 +22,7 @@ An image lands in `<workspace>/generated-images/` and is attached to the reply t
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -37,6 +45,12 @@ DEFAULT_MODEL = "tencent/hy-image-v3.5-preview"
 OUT_DIR = "generated-images"
 ASPECTS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21")
 RESOLUTIONS = ("512", "768", "1K", "1.5K", "2K", "4K")
+MAX_REFERENCES = 4  # pictures a call may give the model; models take 1 to 20, and a model that takes fewer says so
+MAX_REFERENCE_BYTES = 10_000_000
+REFERENCE_KINDS = (("image/png", b"\x89PNG\r\n\x1a\n"), ("image/jpeg", b"\xff\xd8\xff"), ("image/gif", b"GIF87a"),
+                   ("image/gif", b"GIF89a"))
+NOT_PICASSO = ("Refused: image generation is PicassoBot's. Say that PicassoBot makes new images, and ask the user to "
+               "send the request again so it goes to PicassoBot.")
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/svg+xml": "svg"}
 
 USE = ("Generate a new image from a text description: an illustration, a picture, a logo, an icon, artwork, "
@@ -53,6 +67,9 @@ SPEC: dict[str, Any] = {
         "aspect_ratio": {"type": "string", "enum": list(ASPECTS), "description": "width:height; defaults to 1:1"},
         "resolution": {"type": "string", "enum": list(RESOLUTIONS), "description": "size tier; defaults to the model's own"},
         "title": {"type": "string", "description": "short label shown under the image"},
+        "images": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_REFERENCES,
+                   "description": "pictures for the model to work from (a photo of the person for a headshot, an image "
+                                  "to restyle): each the path its Attached: line gives, or a full path"},
     },
     "required": ["prompt"],
 }
@@ -107,6 +124,22 @@ class ImageConfig:
         tmp.replace(path)
 
 
+def reference_type(head: bytes) -> str | None:
+    """The media type of a picture the image model may be given, by its first bytes; None for anything else."""
+    for kind, sig in REFERENCE_KINDS:
+        if head.startswith(sig):
+            return kind
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _caller() -> str:
+    from src.harness.tools import current_call  # local import: generation stays free of a harness import cycle
+
+    return current_call.get()[0]
+
+
 def _slug(text: str) -> str:
     words = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return words[:40].rstrip("-") or "image"
@@ -129,6 +162,8 @@ class ImageGenerator:
         self._provider_kwargs = provider_kwargs
         self.provider_kind = provider_kind  # a provider id (providers.json) to its kind; only an openrouter one makes images
         self.provider = provider or image_provider(provider_kind(config.provider) or "", **provider_kwargs)
+        self.allowed: Callable[[str], bool] | None = None  # bot id -> may it use the tool; None: any caller
+        self.read_reference: Callable[[str, int], bytes | str] | None = None  # (path, limit) -> bytes, or a refusal
 
     def reconfigure(self, config: ImageConfig) -> None:
         """Take a new provider, model, or on/off; call `register` after to apply it."""
@@ -153,12 +188,17 @@ class ImageGenerator:
             tools.unregister(TOOL)
             catalog.remove_mcp(GROUP)
             return False
-        tools.register(TOOL, DESCRIPTION, SPEC, self.generate, group=GROUP)
+        allowed = self.allowed
+        tools.register(TOOL, DESCRIPTION, SPEC, self.generate, group=GROUP,
+                       offered=(lambda bot_id, _session: allowed(bot_id)) if allowed is not None else None)
         if not any(e.ref == GROUP for e in catalog.mcps()):
-            catalog.add_mcp(CatalogEntry(kind="mcp", name=GROUP, use=USE, inputs=[TOOL], ref=GROUP))
+            catalog.add_mcp(CatalogEntry(kind="mcp", name=GROUP, use=USE, inputs=[TOOL], ref=GROUP, own_only=True))
         return True
 
-    async def generate(self, prompt: str, aspect_ratio: str = "1:1", resolution: str = "", title: str = "") -> str:
+    async def generate(self, prompt: str, aspect_ratio: str = "1:1", resolution: str = "", title: str = "",
+                       images: Any = None) -> str:
+        if self.allowed is not None and not self.allowed(_caller()):  # the wall holds at the call, not only the offer
+            return NOT_PICASSO
         prompt = (prompt or "").strip()
         if not prompt:
             return "Refused: the prompt is empty."
@@ -166,6 +206,9 @@ class ImageGenerator:
             return f"Refused: aspect_ratio must be one of {', '.join(ASPECTS)}."
         if resolution and resolution not in RESOLUTIONS:
             return f"Refused: resolution must be one of {', '.join(RESOLUTIONS)}."
+        refs = self._references(images)
+        if isinstance(refs, str):
+            return refs
         if self.provider is None:
             return f"Image generation is off: {self.config.provider!r} is not a provider that makes images."
         if not self.bound():
@@ -174,14 +217,41 @@ class ImageGenerator:
             key = resolve_secret(self.key_ref())
         except (SecretNotFound, ValueError):
             return NO_KEY
-        image = await self.provider.generate(key, self.config.model, prompt, aspect_ratio=aspect_ratio, resolution=resolution)
+        options: dict[str, Any] = {"aspect_ratio": aspect_ratio, "resolution": resolution}
+        if refs:
+            options["input_references"] = [{"type": "image_url", "image_url": {"url": url}} for url in refs]
+        image = await self.provider.generate(key, self.config.model, prompt, **options)
         path = self._save(image.data, prompt, EXTENSIONS.get(image.media_type, "png"))
-        self._log(prompt=prompt[:500], model=self.config.model, file=path.name, bytes=len(image.data), cost=image.cost)
+        self._log(prompt=prompt[:500], model=self.config.model, file=path.name, bytes=len(image.data), cost=image.cost,
+                  references=len(refs))
         rel = path.relative_to(self.workspace.resolve()).as_posix()
         done = f"Generated {rel} with {self.config.model}."
         if self.attach is None:
             return f"{done} Call attach_file with path {rel!r} to show it."
         return f"{done} {self.attach(path=rel, title=title or prompt[:60])}"
+
+    def _references(self, images: Any) -> list[str] | str:
+        """The pictures as `data:` URLs, or the refusal to hand back. Nothing is sent until every one is read."""
+        if images in (None, "", []):
+            return []
+        if not isinstance(images, list) or not all(isinstance(p, str) and p.strip() for p in images):
+            return "Refused: images must be a list of paths, one per picture."
+        if len(images) > MAX_REFERENCES:
+            return f"Refused: give at most {MAX_REFERENCES} pictures."
+        if self.read_reference is None:
+            return "Refused: this harness cannot read pictures for the image model."
+        urls = []
+        for path in images:
+            raw = self.read_reference(path.strip(), MAX_REFERENCE_BYTES + 1)
+            if isinstance(raw, str):
+                return raw if raw.startswith(("Refused", "There is no")) else f"Refused: {raw}"
+            if len(raw) > MAX_REFERENCE_BYTES:
+                return f"Refused: {path} is too large (at most {MAX_REFERENCE_BYTES // 1_000_000} MB a picture)."
+            kind = reference_type(raw)
+            if kind is None:
+                return f"Refused: {path} is not a PNG, JPEG, WebP or GIF."
+            urls.append(f"data:{kind};base64," + base64.b64encode(raw).decode("ascii"))
+        return urls
 
     def _save(self, raw: bytes, prompt: str, ext: str) -> Path:
         folder = self.workspace.resolve() / OUT_DIR

@@ -689,14 +689,19 @@ function App() {
     if (!answersTo && holdLine(chipsRef.current)) { setNotice(holdLine(chipsRef.current)); return; }
     if (interviewing && !interview.done) return sendInterview(task);
     if (!bound) { setNotice('Bind a provider and key in Settings first.'); navigate('Settings'); openProviders(); return; }
-    // a message with files to ZenBot is ZenBot's own task: rooms and other bots never get the files
-    if (bot.id === ASSISTANT_ID && !uploads.length) {
+    // a message to ZenBot is routed with its files: a room it goes to is given them ("headshots from this photo"
+    // reaches PicassoBot). Files with no words stay ZenBot's own task
+    if (bot.id === ASSISTANT_ID && task) {
       setRouting(true);
-      const routed = await guard(() => api.orchestrate(task, { newTopic })).finally(() => setRouting(false));
+      const routed = await guard(() => api.orchestrate(task, { newTopic, uploads })).finally(() => setRouting(false));
       setNewTopic(false);
       if (!routed) return;
+      // a file removed while the route was out does not go on to a task (the room's files were read already)
+      const sentFiles = uploads;
+      uploads = stillSendable(uploads, chipsRef.current);
       if (routed.outcome === 'room' && routed.room_id) {
         setComposer('');
+        updateChips(c => afterSend(c, sentFiles));
         const r = await api.roomTurn(routed.room_id).catch(() => null);
         api.rooms().then(setRooms).catch(() => {});
         setRoomId(routed.room_id); if (r) setRoom(r); setMode('room');
@@ -707,7 +712,7 @@ function App() {
         // a design bot works one to one, where its preview, forms and comments are: open it and start there
         openBot(routed.bot_id);
         log('Sent to a bot', bots.find(b => b.id === routed.bot_id)?.name || routed.bot_id);
-        return start(routed.bot_id, task, { conversationId: routed.conversation_id });
+        return start(routed.bot_id, task, { conversationId: routed.conversation_id, uploads });
       }
     }
     // comments on a design are refinements, and form answers reply to the bot's own question: no scope check

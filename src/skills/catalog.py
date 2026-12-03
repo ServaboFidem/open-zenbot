@@ -27,6 +27,7 @@ class CatalogEntry:
     limits: list[str] = field(default_factory=list)
     ref: str = ""  # slug for skills, server:tool for mcp
     band_width: float | None = None
+    own_only: bool = False  # loads only for a bot that names it in `mcps`; never routed to any other bot
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -38,6 +39,7 @@ class CatalogEntry:
             "limits": self.limits,
             "ref": self.ref,
             "band_width": self.band_width,
+            "own_only": self.own_only,
         }
 
 
