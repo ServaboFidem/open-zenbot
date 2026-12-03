@@ -1,7 +1,7 @@
 ---
 name: Prompt master
 slug: prompt-master
-use: "When the user explicitly asks to write, fix, improve, or adapt a prompt for a specific AI tool: a chat model, a coding agent (Cursor, Claude Code, Copilot), an image model (Midjourney, Stable Diffusion, ComfyUI), a video or voice model, or an automation tool. Not for general conversation, coding, or document writing."
+use: "When the user explicitly asks to write, fix, improve, or adapt a prompt for a specific AI tool: a chat model, a coding agent (Cursor, Claude Code, Copilot), an image model (Midjourney, Stable Diffusion, ComfyUI), a video or voice model, or an automation tool; also when a bot writes the prompt it feeds to its own image generation tool. Not for general conversation, coding, or document writing."
 inputs:
   - idea: the rough idea, goal, or existing prompt to turn into a better one
   - tool: the AI tool the prompt is for (asked for when unclear)

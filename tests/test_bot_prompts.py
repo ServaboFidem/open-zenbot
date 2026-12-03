@@ -175,6 +175,21 @@ def test_picasso_writes_cards_and_explainer_attaches():
     assert "attach_file" in (REPO / "bot-prompts" / "explainer.md").read_text(encoding="utf-8")
 
 
+def test_picasso_writes_the_prompt_with_prompt_master_and_generates_the_image():
+    """PicassoBot makes an image itself: prompt-master writes the prompt and image.generate draws it. Its two groups load
+    on every task, so a request to make a picture is never routed away from the tool, and the skill's use line names
+    this case, so the router loads the skill for it."""
+    p = parse((REPO / "bot-prompts" / "picasso-bot.md").read_text(encoding="utf-8"), "picasso-bot")
+    assert p.skills == ["prompt-master"] and set(p.mcps or []) == {"pexels", "image"}
+    making = p.instructions.split("Making:", 1)[1].split("Rules:", 1)[0]
+    assert "prompt-master" in making and "image.generate" in making
+    assert making.index("prompt-master") < making.index("image.generate")  # the prompt first, then the picture
+    assert "ChatGPT" not in p.role
+    skill = (REPO / "skills" / "prompt-master" / "SKILL.md").read_text(encoding="utf-8")
+    use = next(line for line in skill.splitlines() if line.startswith("use:"))
+    assert "image generation tool" in use
+
+
 def test_darkroom_edits_with_magick_and_shows_the_result():
     """ImageEditor (id darkroom-bot) reaches the magick tools only through routing, so its role must name them, and every
     option it suggests must be one the magick gate lets through."""
