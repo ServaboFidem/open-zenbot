@@ -143,6 +143,37 @@ async def test_options_are_an_allow_list(w):
         await refused(w, cmd, why, w.work)
 
 
+async def test_compositing_and_other_plain_edits_bots_reach_for(w):
+    # from the ledger, 2026-12-03: a background swap refused at -composite and -floodfill
+    (w.work / "b.png").write_bytes(PNG)
+    await run(w, "b.png a.png -gravity center -compose over -composite o.png", w.work)
+    await run(w, "a.png -fuzz 12% -fill none -floodfill +5+5 white o.png", w.work)
+    await run(w, "a.png b.png -alpha set -compose dst-in -composite +repage o.png", w.work)
+    await run(w, "composite -dissolve 40 -gravity south a.png b.png o.png", w.work)
+    await run(w, "composite -blend 50 a.png b.png o.png", w.work)
+    await run(w, "composite -watermark 30 a.png b.png o.png", w.work)
+    await run(w, "a.png b.png -hald-clut o.png", w.work)
+    await run(w, "a.png b.png -clut o.png", w.work)
+    await run(w, "a.png -remap b.png o.png", w.work)
+    await run(w, "a.png -read-mask b.png -blur 0x4 +read-mask o.png", w.work)
+    await run(w, "a.png -sparse-color barycentric 0,0,red,100,100,blue o.png", w.work)
+    await run(w, "a.png -level-colors navy,ivory -white-balance -deskew 40% -trim o.png", w.work)
+    await run(w, "a.png -polaroid 5 -channel-fx red=>alpha -undercolor white o.png", w.work)
+    await run(w, "-size 300x100 -background none -fill black -kerning 2 -interline-spacing 4 label:Hi o.png", w.work)
+    await run(w, "a.png -alpha-color white -evaluate-sequence mean -canny 0x1+10%+30% o.png", w.work)
+    await refused(w, "a.png -remap evil.png o.png", "not a raster image", w.work)  # a mask or map is an input
+    await refused(w, f"a.png -read-mask {w.outside / 'a.png'} o.png", "outside the allowed folders", w.work)
+    await refused(w, "a.png -floodfill +5+5 o/o.png o.png", "not a color", w.work)
+
+
+async def test_shell_quoting_gets_a_sentence_that_says_why(w):
+    # magick-mcp splits on spaces and keeps quotes, so a quoted -format or path never works as the bot meant
+    for cmd in ['identify -format "%w x %h" a.png', 'a.png -format "TL=%[pixel:p{5,5}] TC=%[pixel:p{9,5}]" info:',
+                '"a.png" -resize 50% o.png', "a.png -annotate +0+0 'Hello there' o.png"]:
+        await refused(w, cmd, "quotes are not removed", w.work)
+    await run(w, "-size 100x40 xc:white label:It's o.png", w.work)  # an apostrophe inside a word is text
+
+
 async def test_outputs_are_raster_files_named_plainly(w):
     for cmd, why in [("a.png o.mp4", "write a raster"), ("a.png o.svg", "write a raster"), ("a.png o", "extension"),
                      ("a.png o-%[w].png", "built at run time"), ('a.png o";calc;".png', "not allowed in file names"),

@@ -3913,7 +3913,9 @@ Layer 1, the gate, is fixed rules and only refuses:
   not add the shell workspace, so a `ZEN_SHELL_CWD` outside those folders is out of magick's reach.
   Symlinks are resolved; `..`, `~`, quotes and shell characters are refused. Relative paths need a
   `workspace`, an absolute folder the bot may read. Wildcards only in input names.
-- The command is split on whitespace exactly as magick-mcp splits it (no quoting, no shell). The leading
+- The command is split on whitespace exactly as magick-mcp splits it (no quoting, no shell); a word that starts
+  or ends with a quote is refused with a sentence saying so, since a bot writing `-format "%w x %h"` or a quoted
+  path meant shell quoting, which does not happen here. The leading
   tool may be `identify`, `mogrify`, `montage`, `composite` or `compare` (not `convert`, `import`, `script`
   and the like). Options are an allow-list with argument counts (`OPTIONS`); `-draw`, `-script` and
   anything unlisted are refused.
