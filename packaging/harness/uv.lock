@@ -3125,7 +3125,7 @@ wheels = [
 
 [[package]]
 name = "open-zenbot-harness"
-version = "0.5.0"
+version = "0.5.1"
 source = { virtual = "." }
 dependencies = [
     { name = "async-upnp-client" },
