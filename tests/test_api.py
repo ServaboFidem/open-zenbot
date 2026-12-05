@@ -1634,6 +1634,7 @@ async def test_an_unreadable_routines_file_is_reported_and_left_alone(harness):
 
 async def test_studio_flag_survives_a_bot_edit(monkeypatch, vault: Path, tmp_path: Path):
     from src.harness.main import build_harness
+    from src.vault_settings import user_bots_dir
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
@@ -1646,11 +1647,12 @@ async def test_studio_flag_survives_a_bot_edit(monkeypatch, vault: Path, tmp_pat
         assert (await c.patch("/bots/designer", json={"role": "New role"})).status_code == 200
         bots = {b["id"]: b for b in (await c.get("/bots")).json()}
     assert bots["designer"]["studio"] is True and bots["designer"]["role"] == "New role"
-    assert "studio: true" in (prompts / "designer.md").read_text(encoding="utf-8")
+    assert "studio: true" in (user_bots_dir(vault) / "designer.md").read_text(encoding="utf-8")
 
 
 async def test_places_survive_a_bot_edit(monkeypatch, vault: Path, tmp_path: Path):
     from src.harness.main import build_harness
+    from src.vault_settings import user_bots_dir
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
@@ -1663,12 +1665,13 @@ async def test_places_survive_a_bot_edit(monkeypatch, vault: Path, tmp_path: Pat
         assert (await c.patch("/bots/writer", json={"role": "New role"})).status_code == 200
         bots = {b["id"]: b for b in (await c.get("/bots")).json()}
     assert bots["writer"]["places"] == ["text"] and bots["writer"]["role"] == "New role"
-    assert "places:\n- text" in (prompts / "writer.md").read_text(encoding="utf-8") or "places: [text]" in (prompts / "writer.md").read_text(encoding="utf-8")
+    assert "places:\n- text" in (user_bots_dir(vault) / "writer.md").read_text(encoding="utf-8") or "places: [text]" in (user_bots_dir(vault) / "writer.md").read_text(encoding="utf-8")
 
 
 async def test_a_closed_bot_keeps_closed_and_mcps_through_an_edit_and_refuses_new_mcps(monkeypatch, vault: Path, tmp_path: Path):
     from src.harness.bot_prompts import parse
     from src.harness.main import build_harness
+    from src.vault_settings import user_bots_dir
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
@@ -1686,7 +1689,7 @@ async def test_a_closed_bot_keeps_closed_and_mcps_through_an_edit_and_refuses_ne
         bot = (await c.get("/bots/scout")).json()
         assert bot["mcps"] == ["events"] and bot["closed"] is True
         assert (await c.patch("/bots/scout", json={"mcps": ["events"], "role": "New role"})).status_code == 200
-    saved = parse((prompts / "scout.md").read_text(encoding="utf-8"), "scout")
+    saved = parse((user_bots_dir(vault) / "scout.md").read_text(encoding="utf-8"), "scout")
     assert saved.closed is True and saved.mcps == ["events"] and saved.instructions == "Scout harder." and saved.role == "New role"
     reloaded = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=prompts))
     assert reloaded.bots["scout"].closed is True and reloaded.bots["scout"].mcps == ["events"]

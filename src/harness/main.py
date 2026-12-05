@@ -94,19 +94,7 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
             print(f"vault-settings/harness.json not applied: {e}", file=sys.stderr)
     else:  # nothing saved and no key in the environment: a key saved on a provider (providers.json) still binds
         h.bind_saved_key()
-    folders = [config.bot_prompts_dir]
-    if config.user_content:
-        from src.vault_settings import user_bots_dir
-
-        folders.append(user_bots_dir(config.vault_root))
-    by_id = {}
-    for folder in folders:  # the user's folder loads last and wins on the same id
-        found, errors = load_bot_prompts(folder, report=True)
-        for err in errors:
-            print(f"{folder.name}: skipped {err}", file=sys.stderr)
-        for p in found:
-            by_id[p.id] = p
-    prompts = list(by_id.values())
+    prompts = _bot_prompts(config, ledger)
     for p in prompts:
         bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []), studio=p.studio, places=list(p.places), closed=p.closed, narrates=p.narrates, tunes_skills=p.tunes_skills, always_skills=list(p.always_skills))
         wanted = catalog.skills() if p.skills is None else [s for s in (catalog.skill(ref) for ref in p.skills) if s is not None]
@@ -114,6 +102,41 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
             bot.attach_skill(s, config.max_skills_per_bot)
         h.add_bot(bot)
     return h
+
+
+def _bot_prompts(config: HarnessConfig, ledger: Ledger) -> list:
+    """Bring <vault>-bots/ up to date from the shipped folder, then load bots from <vault>-bots/ only. A shipped bot
+    whose copy could not be written or read stands in for this run."""
+    from src.memory.ledger import Kind
+
+    from .bot_sync import sync
+
+    installed = config.bots_write_dir
+    try:
+        report = sync(config.bot_prompts_dir, installed)
+    except Exception as e:  # never stop a start over the sync: load what is there
+        print(f"bots: the sync from {config.bot_prompts_dir} failed ({type(e).__name__}); loading {installed} as it is",
+              file=sys.stderr)
+        report = None
+    if report is not None and report.changed():
+        ledger.append(Kind.bots, "", "", event="sync", **report.counts())
+        if report.source_missing:
+            print(f"bots: no shipped bots in {config.bot_prompts_dir}; loading {installed} as it is", file=sys.stderr)
+        for bot_id in report.clashed:
+            print(f"bots: {bot_id}: kept your text where the release changed the same lines", file=sys.stderr)
+        for bot_id in report.invalid:
+            print(f"bots: {bot_id}: the release could not be merged into your copy; it was left as it is", file=sys.stderr)
+        for bot_id in report.failed:
+            print(f"bots: {bot_id}: could not be read or written", file=sys.stderr)
+        for bot_id in report.skipped:
+            print(f"bots: {bot_id}: a new shipped bot has the id of one of yours; yours was kept", file=sys.stderr)
+    found, errors = load_bot_prompts(installed, report=True)
+    for err in errors:
+        print(f"{installed.name}: skipped {err}", file=sys.stderr)
+    by_id = {p.id: p for p in found}
+    for p in report.fallback if report is not None else []:
+        by_id.setdefault(p.id, p)
+    return list(by_id.values())
 
 
 def skill_config(config: HarnessConfig):
@@ -235,9 +258,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"sentry tracing on ({DSN_ENV if eff['sentry']['source'] == '.env' else settings_dir(vault_root).name + '/tracing.json'})", file=sys.stderr)
     if llm_tracing.init_langfuse(tracing_settings.langfuse_env(eff["langfuse"])):
         print(f"langfuse tracing on ({eff['langfuse']['base_url'] or 'cloud'}, from {eff['langfuse']['source']})", file=sys.stderr)
+    print(f"vault: {Path(vault_root).expanduser()}", file=sys.stderr)
     h = build_harness(HarnessConfig(api_token=token))
     if not h.bots:
-        print(f"no bots: add a file under {h.config.bot_prompts_dir}/ (name, role in frontmatter; instructions in the body) or create one in the app", file=sys.stderr)
+        print(f"no bots: add a file under {h.config.bots_write_dir}/ (name, role in frontmatter; instructions in the body) or create one in the app", file=sys.stderr)
     if not h.bound:
         print("no usable key in the environment or on a saved provider: the harness is unbound until Settings binds a provider (or set OPENROUTER_API_KEY / ZEN_KEY_REF)", file=sys.stderr)
     print(f"zen-agents harness on http://{h.config.host}:{h.config.port}  provider={h.provider.kind}  scorer={h.scorer.kind if h.scorer else None}  "

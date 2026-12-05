@@ -10,7 +10,7 @@ from src.vault_settings import discovered_skills_dir, user_skills_dir
 
 
 def test_skills_write_dir_is_the_user_folder_with_the_switch_off(tmp_path):
-    c = HarnessConfig(vault_root=tmp_path / "vault", user_content=False)
+    c = HarnessConfig(vault_root=tmp_path / "vault")
     assert c.skills_write_dir == user_skills_dir(tmp_path / "vault")
 
 
@@ -40,7 +40,7 @@ def test_main_loads_the_user_skills_folder_with_the_switch_off(tmp_path: Path):
     d = user_skills_dir(vault) / "x"
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text("---\nname: Xray\nuse: Do x.\n---\nBody\n", encoding="utf-8")
-    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", user_content=False))
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills"))
     assert h.catalog.skill("xray") is not None
 
 
@@ -60,7 +60,7 @@ def _harness(tmp_path: Path, monkeypatch, bots: Path | None = None):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
     return build_harness(HarnessConfig(vault_root=tmp_path / "vault", skills_dir=tmp_path / "shipped",
-                                       bot_prompts_dir=bots or tmp_path / "no-bots", user_content=True))
+                                       bot_prompts_dir=bots or tmp_path / "no-bots"))
 
 
 def _dropped(h) -> list[tuple]:

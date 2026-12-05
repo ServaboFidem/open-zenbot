@@ -82,7 +82,6 @@ function createHarness({ paths, platform, port = 8765, baseEnv = process.env, to
     Object.assign(env, {
       ZEN_PORT: String(port),
       ZEN_HARNESS_URL: url,
-      ZEN_USER_CONTENT: '1',
       ZEN_ENV_FILE: paths.envFile,
       PYTHONUNBUFFERED: '1',
     });
