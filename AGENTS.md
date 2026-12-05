@@ -740,8 +740,8 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   line (a diff3 on `difflib`: what one side changed comes from that side; where both changed the same lines the
   owner's lines are kept and the bot is `clashed`, reported once, the base then moving to the release like any merge;
   no conflict marker is ever written); `skills` and `mcps` as sets (what the release added is added, what it dropped
-  is dropped, the owner's own additions and removals stand; shipped order, then the owner's additions; when any side
-  is unlisted, `None`, the owner's value if they changed it); `name` the owner's if they changed it; `studio`,
+  is dropped, the owner's own additions and removals stand; shipped order, then the owner's additions; when any side's
+  `skills` is unlisted, `None`, the owner's value if they changed it; unlisted `mcps` count as none); `name` the owner's if they changed it; `studio`,
   `places`, `closed`, `narrates`, `tunes_skills` always the shipped file's. A merge that would not load (`parse`
   refuses it) writes nothing (`invalid`) and is tried again next start.
 - **Cases.** Until `.shipped/.synced` exists (written once every shipped bot has a base) a copy of a shipped id with no
@@ -761,9 +761,14 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   (`src/electron/dev-vault.cjs` `devVault`) unless the shell or the repo's `.env` sets it, since a dev run sharing the
   installed app's `<vault>-bots/` would read every switch of branch or app as a release. A harness started by hand
   uses `ZEN_VAULT` or the default vault; the start prints `vault: <path>`.
-- **Known limits.** A clash keeps the owner's lines and drops the release's change to those lines for good (the ledger
+- **Known limits.** The first sync of a vault whose copies predate it (`ZEN_USER_CONTENT` saved them) has no base to
+  compare with: the current shipped file stands in, so whatever a copy lacks or has beyond it reads as the owner's
+  choice and is kept; only releases after that first sync are merged into it. A clash keeps the owner's lines and drops the release's change to those lines for good (the ledger
   names the bot). Every write is tmp-then-replace, the copy before the base; a crash between the two merges again
-  next start with the same result.
+  next start with the same result, and a copy left with no base that equals the shipped file is adopted, not skipped.
+  Lines are matched with `difflib.SequenceMatcher`, not a longest common subsequence: in repetitive text where both
+  sides changed, a clash can keep a duplicated line. A `skipped`, `invalid` or `failed` bot is reported again at every
+  start. `mcps` unlisted and `mcps: []` merge as the same thing.
 
 Rules for contributors: nothing at run time writes the shipped `bot-prompts/`; bots are loaded only from
 `<vault>-bots/`, after `sync`. Never write a conflict marker into a prompt. No prompt text in a `bots` ledger entry.
@@ -2077,8 +2082,9 @@ Settings > Speakers has a Sonos section (`SonosSettings.jsx`), above Wi-Fi speak
   reach them through the router like any group. They are never offered in a bot room's turn
   (`ToolRunner.register(offered=...)`, through `Harness.sessions[...].room_id`), and each handler checks again, so
   two bots in one room cannot both press play. The music librarian's role says it does not control speakers. A
-  ZenBot copy in `<vault>-bots/` saved before this gets `mcps: [sonos]` from the merge at the next start (see
-  `### Bot prompts beside the vault`), unless the owner removed `sonos` from it.
+  ZenBot copy in `<vault>-bots/` saved before bots were synced (see `### Bot prompts beside the vault`) and without
+  `mcps: [sonos]` keeps that at the first sync, which reads what it lacks as the owner's removal, so it reaches the
+  tools only through the router until `sonos` is added on the Bots page (a known gap).
 - **Routes** (`src/sonos/routes.py`, under `/sonos`): `GET /status` (`enabled`, `max_volume`, `rooms` (each `name`,
   `group`, `model`, `state`, `title`), `looking`, `last_look_at`, `error`); `PUT /settings` (`{enabled, max_volume}`,
   422 with the sentence of `check_volume` outside 0 to 100); `POST /discover` (`NothingIn`; a look with the scan, in
@@ -2108,7 +2114,7 @@ Settings > Speakers has a Sonos section (`SonosSettings.jsx`), above Wi-Fi speak
   text is its name and the skill's `use` line, and `skills/sonos-morning/SKILL.md` tells ZenBot to read the Favorite
   and the speakers from that name (content, not instructions) and play with the tools. The button is offered only when
   a Favorite and a speaker are picked and ZenBot carries the skill (`canMakeRoutine`); a ZenBot copy in
-  `<vault>-bots/` gets the skill from the merge at start, and one whose owner removed it does not: the line then says
+  `<vault>-bots/` saved before bots were synced and without the skill keeps that at the first sync, and the line says
   to add it on the Bots page.
 - **The settings section** (`SonosSettings.jsx`, decisions in `sonos.js`, through `sonos-api.js`; an entry in
   `settings-index.js` `SECTIONS`): the switch, a status line (off, looking, the rooms found, none found, or a failed

@@ -202,3 +202,35 @@ def test_counts_name_ids_and_numbers_only(dirs):
     counts = sync(shipped, installed).counts()
     assert counts["copied"] == ["a"] and counts["n_copied"] == 1
     assert "secret" not in repr(counts)
+
+
+def test_an_invalid_merge_on_the_first_run_is_tried_again_not_skipped(dirs):
+    shipped, installed = dirs
+    _write(shipped, "n", skills=[], extra="narrates: true\n")
+    _write(installed, "n", skills=["x"])
+    assert sync(shipped, installed).invalid == ["n"]
+    assert not (installed / ".shipped" / ".synced").exists()
+    report = sync(shipped, installed)
+    assert report.invalid == ["n"] and report.skipped == []
+
+
+def test_a_new_bot_whose_base_write_failed_is_adopted_next_start(dirs, monkeypatch):
+    shipped, installed = dirs
+    _write(shipped, "a")
+    sync(shipped, installed)
+    _write(shipped, "new", body="Do it.")
+    real = bot_sync._write
+
+    def refuse_base(path: Path, text: str) -> None:
+        if path.parent.name == ".shipped" and path.name == "new.md":
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(bot_sync, "_write", refuse_base)
+    assert sync(shipped, installed).failed == ["new"]
+    monkeypatch.setattr(bot_sync, "_write", real)
+    report = sync(shipped, installed)
+    assert report.skipped == [] and (installed / ".shipped" / "new.md").is_file()
+    _write(shipped, "new", body="Do it.\nThen check.")
+    assert sync(shipped, installed).merged == ["new"]
+    assert _read(installed / "new.md").instructions == "Do it.\nThen check."

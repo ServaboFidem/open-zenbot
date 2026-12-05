@@ -89,7 +89,8 @@ def sync(shipped_dir: Path, installed_dir: Path) -> SyncReport:
     for base_file in sorted(bases.glob(f"*{SUFFIX}")) if bases.is_dir() else []:
         if base_file.stem not in stems:
             _dropped(base_file, installed_dir / base_file.name, report)
-    if first_run and not report.failed:
+    # written only once every shipped bot has a base: an invalid or failed one keeps this a first run
+    if first_run and not report.failed and all((bases / f"{i}{SUFFIX}").is_file() for i in shipped):
         try:
             _write(bases / MARKER, "")
         except OSError:
@@ -117,6 +118,9 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
                 report.copied.append(bot_id)
             return  # a base and no copy: the owner removed it, and it is not put back
         if base is None:
+            if not first_run and render(owner[1]) == render(s):
+                _write(base_file, s_text)  # a copy whose base was never written (a failed write, a crash): adopted
+                return
             if not first_run:
                 report.skipped.append(bot_id)  # the owner's own bot under an id a release has just taken
                 return

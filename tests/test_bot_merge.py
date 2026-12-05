@@ -83,3 +83,10 @@ def test_merge_prompt_reports_a_clash_in_role_or_instructions():
     assert clashed
     merged, clashed = merge_prompt(_p(instructions="Theirs."), _p(), _p(instructions="Mine."))
     assert clashed and merged.instructions == "Mine."
+
+
+def test_tool_groups_unlisted_mean_none_so_a_release_still_adds_them():
+    merged, _ = merge_prompt(_p(mcps=["hound"]), _p(mcps=None), _p(mcps=["files"]))
+    assert merged.mcps == ["hound", "files"]
+    merged, _ = merge_prompt(_p(mcps=["hound"]), _p(mcps=["files"]), _p(mcps=None))
+    assert merged.mcps == ["hound"]

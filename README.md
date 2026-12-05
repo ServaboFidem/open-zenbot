@@ -435,7 +435,7 @@ curl -s 'localhost:8765/ledger?n=20' -H "Authorization: Bearer $TOKEN"
 The ledger is JSONL in a directory next to the vault (default
 `~/.zen-agents/vault-ledger/`, or `dev-vault-ledger/` for a `dev` run). Set `ZEN_VAULT` to move it.
 
-Bots live next to the vault too, in `<vault>-bots/`: the harness loads and saves them only there. At every start it copies in shipped bots it has not seen and merges a release's changes into your copies, keeping your edits and the skills you or SkillTuner attached; where you and the release changed the same lines, your text is kept and the start says so. The repo's `bot-prompts/` is only the source and is never written.
+Bots live next to the vault too, in `<vault>-bots/`: the harness loads and saves them only there. At every start it copies in shipped bots it has not seen and merges a release's changes into your copies, keeping your edits and the skills you or SkillTuner attached; where you and the release changed the same lines, your text is kept and the start says so. Copies you had before this version keep what they had at the first such start; releases after it are merged. The repo's `bot-prompts/` is only the source and is never written.
 
 ## From your phone
 
