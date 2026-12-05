@@ -58,6 +58,13 @@ function Get-SettingsDir([string]$EnvFile = (Join-Path $root '.env'), [string]$B
     return [Uri]::UnescapeDataString(($encoded -join ''))
 }
 
+# A dev run gets its own vault unless ZEN_VAULT is set in the shell or .env (src/electron/dev-vault.cjs), so it never
+# edits the installed app's bots. node writes it percent-encoded, as Get-SettingsDir does, for a non-ASCII home.
+$devVault = & node (Join-Path $root 'src\electron\dev-vault.cjs') (Join-Path $root '.env') --encoded
+if ($LASTEXITCODE -ne 0) { throw 'could not work out the dev vault' }
+if ($devVault) { $env:ZEN_VAULT = [Uri]::UnescapeDataString(($devVault -join '')) }
+Write-Host "== vault: $(if ($env:ZEN_VAULT) { $env:ZEN_VAULT } else { 'from .env' })"
+
 $env:ZEN_PORT = "$Port"
 $env:ZEN_HARNESS_URL = "http://127.0.0.1:$Port"
 

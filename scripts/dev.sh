@@ -49,6 +49,12 @@ if ! npm run build; then
     exit 1
 fi
 
+# a dev run gets its own vault unless ZEN_VAULT is set in the shell or .env (src/electron/dev-vault.cjs), so it never
+# edits the installed app's bots
+dev_vault="$(node src/electron/dev-vault.cjs .env)"
+if [[ -n "$dev_vault" ]]; then export ZEN_VAULT="$dev_vault"; fi
+echo "== vault: ${ZEN_VAULT:-from .env}"
+
 export ZEN_PORT="$port"
 export ZEN_HARNESS_URL="http://127.0.0.1:$port"
 export ZEN_RECALL_GRAPH_TIMEOUT="${ZEN_RECALL_GRAPH_TIMEOUT:-60}"
