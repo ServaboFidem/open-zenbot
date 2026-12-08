@@ -76,13 +76,8 @@ def refs(css: str) -> list[str]:
     return list(seen)
 
 
-def read_font(root: Path, catalog: dict[str, Face], ref: str) -> bytes | None:
-    """The bytes of a listed font file, or None when anything about it is off."""
-    family, _, file = ref.partition("/")
-    face = catalog.get(family)
-    if face is None or not _FILE.fullmatch(file) or not any(f.file == file for f in face.files):
-        return None
-    p = Path(root) / family / file
+def _read_regular(p: Path, limit: int) -> bytes | None:
+    """The bytes of a regular, single-link file read without following a link, or None (also over `limit`)."""
     try:
         if not hasattr(os, "O_NOFOLLOW") and p.is_symlink():  # Windows: no O_NOFOLLOW, so look first
             return None
@@ -92,14 +87,32 @@ def read_font(root: Path, catalog: dict[str, Face], ref: str) -> bytes | None:
     try:
         with os.fdopen(fd, "rb") as f:  # every check is on the file that was opened
             st = os.fstat(f.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > FONT_MAX_BYTES:
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit:
                 return None
-            data = f.read(FONT_MAX_BYTES + 1)
+            data = f.read(limit + 1)
     except OSError:
         return None
-    if len(data) > FONT_MAX_BYTES or data[:4] != b"wOF2":
+    return None if len(data) > limit else data
+
+
+def read_font(root: Path, catalog: dict[str, Face], ref: str) -> bytes | None:
+    """The bytes of a listed font file, or None when anything about it is off."""
+    family, _, file = ref.partition("/")
+    face = catalog.get(family)
+    if face is None or not _FILE.fullmatch(file) or not any(f.file == file for f in face.files):
         return None
-    return data
+    data = _read_regular(Path(root) / family / file, FONT_MAX_BYTES)
+    return data if data is not None and data[:4] == b"wOF2" else None
+
+
+LICENCE_MAX_BYTES = 100_000
+
+
+def read_licence(root: Path, catalog: dict[str, Face], family: str) -> bytes | None:
+    """The `OFL.txt` beside a listed family's files, under the same file checks, or None."""
+    if family not in catalog:
+        return None
+    return _read_regular(Path(root) / family / "OFL.txt", LICENCE_MAX_BYTES)
 
 
 def embed(css: str, root: Path, budget: int) -> tuple[str, list[tuple[str, str]]]:
@@ -151,9 +164,10 @@ def embed_all(texts: list[str], root: Path, budget: int) -> tuple[list[str], lis
     return [REF.sub(one, t) for t in texts], notes
 
 
-def rewrite_for_export(css: str) -> str:
-    """`zen-font:<ref>` becomes `fonts/<ref>`, for a ZIP that carries the files in a `fonts/` folder."""
-    return css.replace("zen-font:", "fonts/")
+def rewrite_for_export(css: str, included: set[str]) -> str:
+    """Each well-formed `zen-font:<ref>` whose ref is in `included` becomes `fonts/<ref>`, for a ZIP that carries
+    the files in a `fonts/` folder; any other text is left as written."""
+    return REF.sub(lambda m: m[0].replace("zen-font:", "fonts/", 1) if m["ref"] in included else m[0], css)
 
 
 def catalog_markdown(root: Path) -> str:

@@ -137,7 +137,15 @@ def test_the_catalogue_loads_faces(tmp_path):
 
 
 def test_rewrite_for_export_points_at_the_fonts_folder():
-    assert df.rewrite_for_export('src:url("zen-font:alpha/regular.woff2")') == 'src:url("fonts/alpha/regular.woff2")'
+    css = 'src:url("zen-font:alpha/regular.woff2")'
+    assert df.rewrite_for_export(css, {"alpha/regular.woff2"}) == 'src:url("fonts/alpha/regular.woff2")'
+
+
+def test_rewrite_for_export_leaves_malformed_and_excluded_references_alone():
+    css = 'a{src:url("zen-font:../x")} b{src:url("zen-font:beta/bold.woff2")} c{src:url("zen-font:alpha/regular.woff2")}'
+    out = df.rewrite_for_export(css, {"alpha/regular.woff2"})
+    assert 'url("zen-font:../x")' in out and 'url("zen-font:beta/bold.woff2")' in out
+    assert 'url("fonts/alpha/regular.woff2")' in out
 
 
 def test_the_catalogue_renders_as_markdown(tmp_path):
