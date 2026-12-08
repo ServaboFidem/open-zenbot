@@ -498,6 +498,17 @@ def is_current(vault_root: Path, slug: str, v: SiteVersion, skip: str = "") -> b
 # ---- the served page and the site's tweaks --------------------------------------------------------------
 
 
+def inline_sheet(html: str, css: str) -> str:
+    """`html` with each `<link rel="stylesheet" href="styles.css">` start tag (the href exactly that) replaced by
+    `<style data-zen-site>` + `css` + `</style>`."""
+    sheet = "<style data-zen-site>" + css + "</style>"
+    for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
+        rel = el.attrs.get("rel", "").lower().split()
+        if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == STYLES:
+            html = html[:el.start[0]] + sheet + html[el.start[1]:]
+    return html
+
+
 def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool, fonts: Path | None = None) -> bytes:
     """The page copy as it is served: a `<link rel="stylesheet" href="styles.css">` start tag (the href exactly
     that) becomes `<style data-zen-site>` + the version's styles copy + `</style>`; pictures stay as the copy has
@@ -520,13 +531,7 @@ def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge:
         css_text = css.decode("utf-8", "replace")
 
     def inline(sheet_css: str) -> bytes:
-        html = data.decode("utf-8", "replace")
-        sheet = "<style data-zen-site>" + sheet_css + "</style>"
-        for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
-            rel = el.attrs.get("rel", "").lower().split()
-            if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == STYLES:
-                html = html[:el.start[0]] + sheet + html[el.start[1]:]
-        return html.encode("utf-8")
+        return inline_sheet(data.decode("utf-8", "replace"), sheet_css).encode("utf-8")
 
     if css_text is not None:
         plain = inline(css_text)
