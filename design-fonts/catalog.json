@@ -1,0 +1,464 @@
+{
+  "families": [
+    {
+      "family": "bricolage-grotesque",
+      "name": "Bricolage Grotesque",
+      "category": "sans",
+      "character": "quirky ink-trapped grotesk that widens and tightens; warm and a little wonky, for headlines with a voice",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/bricolagegrotesque",
+      "files": [
+        {
+          "file": "bricolage-grotesque.woff2",
+          "weight": "200 800",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "schibsted-grotesk",
+      "name": "Schibsted Grotesk",
+      "category": "sans",
+      "character": "newsroom grotesk, sturdy and plain-spoken, built for dense editorial text and tight headlines",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/schibstedgrotesk",
+      "files": [
+        {
+          "file": "schibsted-grotesk.woff2",
+          "weight": "400 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "hanken-grotesk",
+      "name": "Hanken Grotesk",
+      "category": "sans",
+      "character": "clean geometric-leaning grotesk with open shapes; neutral without being Helvetica, good for long text",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/hankengrotesk",
+      "files": [
+        {
+          "file": "hanken-grotesk.woff2",
+          "weight": "100 900",
+          "style": "normal"
+        },
+        {
+          "file": "hanken-grotesk-italic.woff2",
+          "weight": "100 900",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "familjen-grotesk",
+      "name": "Familjen Grotesk",
+      "category": "sans",
+      "character": "Scandinavian grotesk with sharp cut terminals and a tall x-height; brisk, a touch mechanical",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/familjengrotesk",
+      "files": [
+        {
+          "file": "familjen-grotesk.woff2",
+          "weight": "400 700",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "figtree",
+      "name": "Figtree",
+      "category": "sans",
+      "character": "friendly geometric UI sans, round and light on its feet; for apps, dashboards and forms",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/figtree",
+      "files": [
+        {
+          "file": "figtree.woff2",
+          "weight": "300 900",
+          "style": "normal"
+        },
+        {
+          "file": "figtree-italic.woff2",
+          "weight": "300 900",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "onest",
+      "name": "Onest",
+      "category": "sans",
+      "character": "compact, even-handed UI sans with a slight softness; reads well small, for interfaces and tables",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/onest",
+      "files": [
+        {
+          "file": "onest.woff2",
+          "weight": "100 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "manrope",
+      "name": "Manrope",
+      "category": "sans",
+      "character": "semi-condensed modern grotesk with geometric bones; technical and tidy, for product pages",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/manrope",
+      "files": [
+        {
+          "file": "manrope.woff2",
+          "weight": "200 800",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "red-hat-text",
+      "name": "Red Hat Text",
+      "category": "sans",
+      "character": "workhorse text sans with generous spacing and a corporate calm; for documentation and operating pages",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/redhattext",
+      "files": [
+        {
+          "file": "red-hat-text.woff2",
+          "weight": "300 700",
+          "style": "normal"
+        },
+        {
+          "file": "red-hat-text-italic.woff2",
+          "weight": "300 700",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "big-shoulders",
+      "name": "Big Shoulders",
+      "category": "display",
+      "character": "condensed industrial grotesk, tall and tight, for loud display: posters, signage, big numbers",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/bigshoulders",
+      "files": [
+        {
+          "file": "big-shoulders.woff2",
+          "weight": "100 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "anybody",
+      "name": "Anybody",
+      "category": "display",
+      "character": "variable-width grotesk that runs from very condensed to very wide; playful, sporty, for headlines only",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/anybody",
+      "files": [
+        {
+          "file": "anybody.woff2",
+          "weight": "100 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "barlow-condensed",
+      "name": "Barlow Condensed",
+      "category": "display",
+      "character": "condensed rounded grotesk from highway signage; firm and utilitarian, for headings and labels",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/barlowcondensed",
+      "files": [
+        {
+          "file": "barlow-condensed-regular.woff2",
+          "weight": "400",
+          "style": "normal"
+        },
+        {
+          "file": "barlow-condensed-bold.woff2",
+          "weight": "700",
+          "style": "normal"
+        },
+        {
+          "file": "barlow-condensed-black.woff2",
+          "weight": "900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "unbounded",
+      "name": "Unbounded",
+      "category": "display",
+      "character": "wide, rounded, blocky display sans; futuristic and heavy, for short headlines on bold pages",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/unbounded",
+      "files": [
+        {
+          "file": "unbounded.woff2",
+          "weight": "200 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "gloock",
+      "name": "Gloock",
+      "category": "display",
+      "character": "high-contrast serif with heavy wedges and tight curves; dramatic, for big headlines, never body text",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/gloock",
+      "files": [
+        {
+          "file": "gloock-regular.woff2",
+          "weight": "400",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "young-serif",
+      "name": "Young Serif",
+      "category": "serif",
+      "character": "heavy, soft old-style serif with chunky brackets; warm and hearty, for headings, one weight only",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/youngserif",
+      "files": [
+        {
+          "file": "young-serif-regular.woff2",
+          "weight": "400",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "bodoni-moda",
+      "name": "Bodoni Moda",
+      "category": "serif",
+      "character": "Didone with razor hairlines and optical sizes; fashion-magazine contrast, cold and elegant",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/bodonimoda",
+      "files": [
+        {
+          "file": "bodoni-moda.woff2",
+          "weight": "400 900",
+          "style": "normal"
+        },
+        {
+          "file": "bodoni-moda-italic.woff2",
+          "weight": "400 900",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "libre-caslon-text",
+      "name": "Libre Caslon Text",
+      "category": "serif",
+      "character": "classic Caslon tuned for screens; bookish and trustworthy, for long reading",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/librecaslontext",
+      "files": [
+        {
+          "file": "libre-caslon-text.woff2",
+          "weight": "400 700",
+          "style": "normal"
+        },
+        {
+          "file": "libre-caslon-text-italic.woff2",
+          "weight": "400 700",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "spectral",
+      "name": "Spectral",
+      "category": "serif",
+      "character": "slim, sharp-serifed screen text face; quiet, literary and a bit cool, for essays and reports",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/spectral",
+      "files": [
+        {
+          "file": "spectral-light.woff2",
+          "weight": "300",
+          "style": "normal"
+        },
+        {
+          "file": "spectral-regular.woff2",
+          "weight": "400",
+          "style": "normal"
+        },
+        {
+          "file": "spectral-italic.woff2",
+          "weight": "400",
+          "style": "italic"
+        },
+        {
+          "file": "spectral-semibold.woff2",
+          "weight": "600",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "alegreya",
+      "name": "Alegreya",
+      "category": "serif",
+      "character": "calligraphic humanist serif with lively rhythm; literary, for stories and long-form text",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/alegreya",
+      "files": [
+        {
+          "file": "alegreya.woff2",
+          "weight": "400 900",
+          "style": "normal"
+        },
+        {
+          "file": "alegreya-italic.woff2",
+          "weight": "400 900",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "zilla-slab",
+      "name": "Zilla Slab",
+      "category": "slab",
+      "character": "contemporary slab with a lot of personality in its bold; journalistic, for headings and short text",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/zillaslab",
+      "files": [
+        {
+          "file": "zilla-slab-regular.woff2",
+          "weight": "400",
+          "style": "normal"
+        },
+        {
+          "file": "zilla-slab-italic.woff2",
+          "weight": "400",
+          "style": "italic"
+        },
+        {
+          "file": "zilla-slab-bold.woff2",
+          "weight": "700",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "bitter",
+      "name": "Bitter",
+      "category": "slab",
+      "character": "sturdy screen slab with low contrast; dependable body text with a typewriter-ish firmness",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/bitter",
+      "files": [
+        {
+          "file": "bitter.woff2",
+          "weight": "100 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "aleo",
+      "name": "Aleo",
+      "category": "slab",
+      "character": "soft, rounded slab with a gentle slope; approachable and warm without going cute",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/aleo",
+      "files": [
+        {
+          "file": "aleo.woff2",
+          "weight": "100 900",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "josefin-slab",
+      "name": "Josefin Slab",
+      "category": "slab",
+      "character": "thin geometric slab with vintage 1930s proportions; light and airy, for headings and captions",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/josefinslab",
+      "files": [
+        {
+          "file": "josefin-slab.woff2",
+          "weight": "100 700",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "jetbrains-mono",
+      "name": "JetBrains Mono",
+      "category": "mono",
+      "character": "code mono with a tall x-height and clear 0/O, 1/l; for code blocks and terminals",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/jetbrainsmono",
+      "files": [
+        {
+          "file": "jetbrains-mono.woff2",
+          "weight": "100 800",
+          "style": "normal"
+        },
+        {
+          "file": "jetbrains-mono-italic.woff2",
+          "weight": "100 800",
+          "style": "italic"
+        }
+      ]
+    },
+    {
+      "family": "martian-mono",
+      "name": "Martian Mono",
+      "category": "mono",
+      "character": "wide, squarish mono with a width axis; techy and bold, for data, labels and display numbers",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/martianmono",
+      "files": [
+        {
+          "file": "martian-mono.woff2",
+          "weight": "100 800",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "red-hat-mono",
+      "name": "Red Hat Mono",
+      "category": "mono",
+      "character": "plain, even mono that sits beside Red Hat Text; quiet code and tabular figures",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/redhatmono",
+      "files": [
+        {
+          "file": "red-hat-mono.woff2",
+          "weight": "300 700",
+          "style": "normal"
+        }
+      ]
+    },
+    {
+      "family": "fira-code",
+      "name": "Fira Code",
+      "category": "mono",
+      "character": "humanist mono with programming ligatures; friendly code, for snippets and developer pages",
+      "licence": "OFL-1.1",
+      "source": "google/fonts@1179807583d5:ofl/firacode",
+      "files": [
+        {
+          "file": "fira-code.woff2",
+          "weight": "300 700",
+          "style": "normal"
+        }
+      ]
+    }
+  ]
+}
