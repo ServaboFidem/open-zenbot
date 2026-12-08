@@ -47,8 +47,10 @@ layer or scroll reveal is not a thesis.
 Transform and opacity are reliable foundations, not the entire palette. Choose properties for what the transition
 communicates:
 
-- **Continuity and relationship:** FLIP-style transforms, view transitions (`@view-transition` between the site's
-  pages, `document.startViewTransition` within one), or deliberate spatial movement.
+- **Continuity and relationship:** FLIP-style transforms, view transitions within one page
+  (`document.startViewTransition`), or deliberate spatial movement. A cross-page `@view-transition` cannot be seen
+  in the studio preview (each page opens in a new frame) and only works in the exported site, so it is not a first
+  choice: the user would never see it while judging the design.
 - **Focus and depth:** bounded blur, filter, backdrop, light or shadow changes.
 - **Reveal and composition:** masks, clip paths, cropping or controlled occlusion.
 - **Material and energy:** colour, gradient position, texture or distortion when the world supports them.
@@ -86,7 +88,8 @@ out from under a pointer near its edge and flickers. Optional previews wait for 
 
 - CSS transitions and keyframes for declarative state and bounded sequences.
 - The Web Animations API in an inline script for interruption, sequencing and dynamic values.
-- View transitions when continuity across states or pages is the point.
+- View transitions when continuity across states within a page is the point; a cross-page `@view-transition` only
+  as an extra for the exported site, never the motion the design depends on, since the preview cannot show it.
 - Scroll-driven animation (`animation-timeline`) only when the scroll relationship itself carries meaning, with a
   static fallback under `@supports`.
 - No library: the preview loads nothing from the network, and CSS and the Web Animations API cover the need.

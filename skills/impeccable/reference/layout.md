@@ -4,7 +4,7 @@
 Layout turns product priority into reading order, grouping, rhythm and usable space. Diagnose the structural
 problem before moving boxes.
 
-The target is the elements the comment block names, by `data-zen-id`. Move or regroup elements in the markup
+The target is the elements the comment block names, by `data-zen-id`. With no picked elements, the target is the page the user is looking at (the context names it), and the move applies to its most prominent region that the request fits; ask only when two regions fit equally and the choice changes the result. Move or regroup elements in the markup
 freely, but keep each one's `data-zen-id`; a wrapper you add gets an id of its own.
 
 ---

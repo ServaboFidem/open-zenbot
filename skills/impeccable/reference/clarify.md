@@ -4,7 +4,7 @@
 Rewrite unclear interface text so visitors understand what happened, what matters, and what to do next. Preserve
 factual meaning, product terminology and brand voice.
 
-The target is the text elements the comment block names, by `data-zen-id`. Rewrite their words in place and keep
+The target is the text elements the comment block names, by `data-zen-id`. With no picked elements, the target is the page the user is looking at (the context names it), and the move applies to its most prominent region that the request fits; ask only when two regions fit equally and the choice changes the result. Rewrite their words in place and keep
 each id. Know the audience's knowledge and emotional state first, from the brief and the page around the target.
 
 ## Audit the language

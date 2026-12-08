@@ -21,7 +21,10 @@ FORBIDDEN = (
     "concept-seed",
     "skill-base-dir",
     "CLAUDE_SKILL_DIR",
+    "DESIGN.md",
+    "detect --",
 )
+SHELL = re.compile(r"\bshell\b", re.IGNORECASE)
 
 
 def _router_files() -> set[str]:
@@ -54,6 +57,7 @@ def test_no_vendored_file_tells_a_bot_to_run_anything():
         text = p.read_text(encoding="utf-8")
         for word in FORBIDDEN:
             assert word not in text, (p.relative_to(SKILL), word)
+        assert not SHELL.search(text), (p.relative_to(SKILL), "shell")
 
 
 def test_every_adapted_file_names_its_upstream_file():
