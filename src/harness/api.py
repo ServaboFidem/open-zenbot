@@ -1184,7 +1184,7 @@ class Harness:
         msg = f"Attached {att.title!r}; it will show under your reply."
         rev = design_studio.revision_of(self.config.vault_root, target)
         if rev:  # a studio bot's design: say which pictures stayed as written
-            notes = design_studio.embed_notes(self.config.vault_root, self.config.vault_root / "designs" / rev[0] / rev[2])
+            notes = design_studio.embed_notes(self.config.vault_root, self.config.vault_root / "designs" / rev[0] / rev[2], fonts=self.config.design_fonts_dir)
             if notes:
                 msg += " Not embedded: " + "; ".join(notes) + "."
         return msg

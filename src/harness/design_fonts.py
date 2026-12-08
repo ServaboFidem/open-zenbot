@@ -105,6 +105,13 @@ def read_font(root: Path, catalog: dict[str, Face], ref: str) -> bytes | None:
 def embed(css: str, root: Path, budget: int) -> tuple[str, list[tuple[str, str]]]:
     """`css` with each usable reference replaced by a `data:` URL, and `(ref, reason)` for each left as written.
     `budget` counts the base64 bytes added."""
+    outs, notes = embed_all([css], root, budget)
+    return outs[0], notes
+
+
+def embed_all(texts: list[str], root: Path, budget: int) -> tuple[list[str], list[tuple[str, str]]]:
+    """`embed` over every text as one page: the family and file caps and the budget are counted once across
+    all of them, in order; a ref is noted once."""
     catalog = load_catalog(root)
     notes: list[tuple[str, str]] = []
     noted: set[str] = set()
@@ -141,7 +148,7 @@ def embed(css: str, root: Path, budget: int) -> tuple[str, list[tuple[str, str]]
         files.add(ref)
         return f'url("data:font/woff2;base64,{b64}")'
 
-    return REF.sub(one, css), notes
+    return [REF.sub(one, t) for t in texts], notes
 
 
 def rewrite_for_export(css: str) -> str:

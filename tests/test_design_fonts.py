@@ -153,3 +153,20 @@ def test_the_catalogue_renders_as_markdown(tmp_path):
         "| Name | Family | Files | Character |\n| --- | --- | --- | --- |\n"
         "| Beta | beta | regular.woff2 (400, normal), bold.woff2 (700, normal) | the beta face |\n"
     )
+
+
+def test_embed_all_counts_caps_across_texts(tmp_path):
+    root = _lib(tmp_path)
+    one = _css("alpha/regular.woff2", "beta/regular.woff2")
+    two = _css("gamma/regular.woff2", "delta/regular.woff2")
+    outs, notes = df.embed_all([one, two], root, 10**6)
+    assert notes == [("delta/regular.woff2", "more than 3 families")]
+    assert sum(o.count("data:font/woff2") for o in outs) == 3 and "zen-font:delta/regular.woff2" in outs[1]
+
+
+def test_embed_all_shares_the_budget_and_notes_a_ref_once(tmp_path):
+    root = _lib(tmp_path)
+    first, second = _b64(BODY["regular.woff2"]), _b64(BODY["bold.woff2"])
+    outs, notes = df.embed_all([_css("alpha/regular.woff2"), _css("alpha/bold.woff2"), _css("alpha/bold.woff2")], root, len(first) + len(second) - 1)
+    assert first in outs[0] and second not in outs[1] and second not in outs[2]
+    assert notes == [("alpha/bold.woff2", "the design would be too large")]

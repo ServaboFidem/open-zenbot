@@ -498,17 +498,6 @@ def is_current(vault_root: Path, slug: str, v: SiteVersion, skip: str = "") -> b
 # ---- the served page and the site's tweaks --------------------------------------------------------------
 
 
-_FONT_DATA = re.compile(r"data:font/woff2;base64,([A-Za-z0-9+/=]*)")
-
-
-def _embed_shared(css: str, fonts: Path, budget: list[int]) -> str:
-    """`css` with its library fonts embedded, taking from the one `budget` the page shares."""
-    out, _ = design_fonts.embed(css, fonts, budget[0])
-    if out != css:
-        budget[0] -= sum(len(m[1]) for m in _FONT_DATA.finditer(out)) - sum(len(m[1]) for m in _FONT_DATA.finditer(css))
-    return out
-
-
 def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool, fonts: Path | None = None) -> bytes:
     """The page copy as it is served: a `<link rel="stylesheet" href="styles.css">` start tag (the href exactly
     that) becomes `<style data-zen-site>` + the version's styles copy + `</style>`; pictures stay as the copy has
@@ -542,17 +531,16 @@ def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge:
     if css_text is not None:
         plain = inline(css_text)
         if fonts is not None and "zen-font:" in css_text:
-            budget = [max(0, BRIDGE_MAX_BYTES - len(plain))]
-            data = inline(_embed_shared(css_text, fonts, budget))
+            outs, _ = design_fonts.embed_all([css_text], fonts, max(0, BRIDGE_MAX_BYTES - len(plain)))
+            data = inline(outs[0])
         else:
             data = plain
     elif fonts is not None and b"zen-font:" in data:
         html = data.decode("utf-8", "replace")
-        budget = [max(0, BRIDGE_MAX_BYTES - len(data))]
-        for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
-            if el.tag == "style" and el.inner is not None:
-                i, j = el.inner
-                html = html[:i] + _embed_shared(html[i:j], fonts, budget) + html[j:]
+        spans = sorted((el.inner for el in design_html.scan(html) if el.tag == "style" and el.inner is not None))
+        outs, _ = design_fonts.embed_all([html[i:j] for i, j in spans], fonts, max(0, BRIDGE_MAX_BYTES - len(data)))
+        for (i, j), out in reversed(list(zip(spans, outs))):
+            html = html[:i] + out + html[j:]
         data = html.encode("utf-8")
     if bridge and len(data) <= BRIDGE_MAX_BYTES:
         data = design_studio.with_bridge(data)
