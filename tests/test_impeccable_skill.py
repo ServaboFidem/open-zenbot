@@ -74,3 +74,25 @@ def test_the_floor_points_at_the_library_not_the_network():
     floor = (SKILL / "reference" / "craft-floor.md").read_text(encoding="utf-8")
     assert "fonts.md" in floor and "zen-font:" in floor
     assert "Google" not in floor
+
+
+TYPOGRAPHY = REPO / "skills" / "typography"
+
+
+def test_design_studio_no_longer_ships_anti_slop():
+    assert not (REPO / "skills" / "design-studio" / "references" / "anti-slop.md").exists()
+    assert "anti-slop" not in (REPO / "skills" / "design-studio" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_typography_no_longer_routes_to_webfont_loading():
+    assert "font-loading-and-performance" not in (TYPOGRAPHY / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_typography_recommends_no_overused_or_network_font():
+    kept = TYPOGRAPHY / "skills" / "font-loading-and-performance"
+    for p in (TYPOGRAPHY / "skills").rglob("*.md"):
+        if kept in p.parents:
+            continue
+        text = p.read_text(encoding="utf-8")
+        assert not re.search(r"\bInter\b", text), p
+        assert "fonts.googleapis" not in text and "Google Fonts" not in text, p

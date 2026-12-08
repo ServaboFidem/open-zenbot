@@ -1,7 +1,7 @@
 # Typography: source and attribution
 
-This skill is vendored, unmodified apart from one frontmatter and the corrections listed
-below, from
+This skill is vendored, unmodified apart from one frontmatter, the corrections and the
+trimming listed below, from
 **[jpoindexter/typography-skills](https://github.com/jpoindexter/typography-skills)** by
 **Jason Poindexter**.
 
@@ -18,8 +18,8 @@ below, from
   `skills/typography/` like any other skill.
 - Everything under [skills/](skills/): the 21 `SKILL.md` files (the `type` router and
   the 20 focused skills) and `skills/type/references/`, at upstream's paths, so their
-  relative links (`../type/references/...`) still resolve, except for the corrections
-  below.
+  relative links (`../type/references/...`) still resolve, except for the corrections and
+  the trimming below.
 - The body of [SKILL.md](SKILL.md) below the provenance comment, which is
   `skills/type/SKILL.md`'s body.
 
@@ -34,6 +34,22 @@ below, from
   are references and are never loaded as skills of their own.
 - Left out: upstream's `AGENTS.md`, `install.sh` and `.gitignore`, which install the
   pack into other agents.
+
+- **Trimmed for the Designer (2026-12-08).** Made so the Designer follows the impeccable skill: faces come only from the font library
+(`skills/impeccable/fonts.md`, referenced as `zen-font:`), nothing loads from the network,
+and the overused faces listed there are never recommended. The minimum was changed; the
+authors' voice is kept. A re-vendor must apply these again.
+
+  - `SKILL.md`: the `use:` line no longer promises "webfont loading"; the router body no
+    longer routes to `font-loading-and-performance` (its table row, the co-load rule and the
+    marketing-site example) and the provenance comment says so; a step says faces come from
+    the font library and webfont loading advice is skipped. The folder
+    `skills/font-loading-and-performance/` stays on disk, unrouted.
+  - `typeface-selection`: the worked example no longer recommends Inter; it points at the font
+    library and names Onest, with a check of its file.
+  - `variable-fonts`: the Inter example is now Hanken Grotesk; the fallbacks paragraph no longer
+    points at `font-loading-and-performance` or loading, and the web.dev font-loading link is
+    gone.
 
 ## Corrections to upstream's text
 

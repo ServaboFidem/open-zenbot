@@ -1,26 +1,9 @@
 # Colour rules
 
-The design system supplies the palette; these rules cover how to use it.
+The design system supplies the palette; these rules cover the mechanics.
 
-## Palette layers
-
-Plan all four before writing CSS.
-
-| Layer | Share of pixels | Tokens |
-| --- | --- | --- |
-| Neutrals | 70 to 90% | `--bg`, `--surface`, `--fg`, `--muted`, `--border` |
-| Accent (one) | 5 to 10% | `--accent` only; never a second accent |
-| Semantic | 0 to 5% | `--success`, `--warn`, `--danger` |
-| Effect | under 1% | gradients, glows; rarely justified |
-
-## Accent discipline
-
-Accent overuse is the biggest readability failure in generated pages.
-
-- At most **two** visible uses of `--accent` per screen, such as one eyebrow chip
-  and one primary button.
-- Links count. If a CTA is on screen, set links in `--fg` with an underline.
-- Hover and focus rings count too.
+Colour strategy (how much colour, which accent, how it is spent) comes from the
+impeccable skill's craft floor and `new-design.md`.
 
 ## Contrast gates
 
@@ -49,10 +32,3 @@ over a solid dark one.
 
 Name tokens by purpose, never by hue: `--accent`, `--success`, not `--blue-500`.
 A hue name blocks theming.
-
-## Anti-defaults
-
-- Indigo `#6366f1` is the surest generated-page tell. Use it only if the user asks.
-- A purple-to-blue hero gradient is the second. Use a flat surface and type.
-- Gradients should separate levels (header from body, primary from secondary
-  action), not fill empty space.
