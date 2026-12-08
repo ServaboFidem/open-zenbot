@@ -187,13 +187,14 @@ def test_vendored_wondelai_skills_load_with_their_attribution():
 
 
 def test_the_other_vendored_writing_and_design_skills_load():
-    for slug, licensed in (("clarify-crit", True), ("humanizer", True)):
+    for slug, licensed in (("clarify-crit", True), ("humanizer", True), ("impeccable", True)):
         d = REPO / "skills" / slug
         r = load_skill(d)
         assert r.ok and r.skill.slug == slug and r.skill.use, (slug, r.reason, r.detail)
         assert (d / "NOTICE.md").is_file()
         if licensed:
-            assert "MIT License" in (d / "LICENSE").read_text(encoding="utf-8")
+            licence = (d / "LICENSE").read_text(encoding="utf-8")
+            assert "MIT License" in licence or "Apache License" in licence, slug
     assert (REPO / "skills" / "humanizer" / "scripts" / "check_tells.py").is_file()
 
 
