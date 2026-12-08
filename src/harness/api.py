@@ -1184,7 +1184,7 @@ class Harness:
         msg = f"Attached {att.title!r}; it will show under your reply."
         rev = design_studio.revision_of(self.config.vault_root, target)
         if rev:  # a studio bot's design: say which pictures stayed as written
-            notes = design_studio.embed_notes(self.config.vault_root, self.config.vault_root / "designs" / rev[0] / rev[2])
+            notes = design_studio.embed_notes(self.config.vault_root, self.config.vault_root / "designs" / rev[0] / rev[2], fonts=self.config.design_fonts_dir)
             if notes:
                 msg += " Not embedded: " + "; ".join(notes) + "."
         return msg
@@ -3721,7 +3721,8 @@ def create_app(h: Harness) -> FastAPI:
         # route's only await; building the ZIP reads files only, off the event loop. After it the ledger records
         # the outcome.
         try:
-            data = await asyncio.to_thread(studio_edits.zip_bytes, h.config.vault_root, conv)
+            data = await asyncio.to_thread(studio_edits.zip_bytes, h.config.vault_root, conv,
+                                        h.config.design_fonts_dir)
         except studio_edits.EditRefused as e:
             raise _edit_refused(conv, "export", e) from None
         h.ledger.append(Kind.design_edit, conv.owner, "", event="export", format="zip", version=version,
@@ -3747,7 +3748,7 @@ def create_app(h: Harness) -> FastAPI:
         if v is None:
             raise HTTPException(404, "no such design")
         try:
-            data = design_sites.page_html(root, slug, v, page, bridge=studio)
+            data = design_sites.page_html(root, slug, v, page, bridge=studio, fonts=h.config.design_fonts_dir)
         except KeyError:
             raise HTTPException(404, design_sites.NOT_IN_VERSION.format(n=n)) from None
         except (design_sites.SiteRefused, design_studio.SnapshotRefused):  # a linked `.versions` is no copy to read

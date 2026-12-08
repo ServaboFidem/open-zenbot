@@ -1,6 +1,6 @@
 # Typography rules
 
-The design system decides which fonts; these rules decide how they behave.
+The design system and the impeccable skill (`fonts.md`, the type rules in its craft floor) decide which fonts; these rules decide how they behave.
 
 ## Scale
 
@@ -44,10 +44,8 @@ The most skipped rule, and the most reliable tell.
 
 ## Pairing and weight
 
-- At most two typefaces: display and body, or one variable face.
-- Always end `font-family` with a fallback chain. Fonts must be inline `data:`
-  fonts or system fonts; the preview loads nothing from the network.
-- Never set `system-ui` alone on a heading.
+- Always end `font-family` with a fallback chain. Faces come from the font
+  library, referenced as `zen-font:`; the preview loads nothing from the network.
 - Use three weights: read (400), emphasise (500 to 550), announce (590 to 600).
   Weight 700 and above is rarely needed.
 
@@ -61,5 +59,4 @@ Keep body lines to 50 to 75 characters: `max-width: 65ch`.
 - Display text with no negative tracking (Latin only).
 - CJK display text at leading of 1.2 or less, or with negative tracking.
 - More than three type sizes above the fold.
-- Serif and slab mixed on one screen with no clear role split.
 - Justified body text. It makes rivers.

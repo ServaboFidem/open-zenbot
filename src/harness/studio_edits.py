@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import design_html, design_images, design_parts, design_sites, design_studio, design_tweaks
+from . import design_fonts, design_html, design_images, design_parts, design_sites, design_studio, design_tweaks
 from .design_sites import SiteRefused, SiteVersion, read_plain
 from .design_parts import Change, PartRefused, Slot
 from .studio_helpers import _decode_uri, _replace, _too_large, design_dir
@@ -485,12 +485,14 @@ def restore(vault_root: Path, conv: Any, version: int, newest: int) -> Made | No
     return Made(v, shown if shown in v.pages else v.entry, {}, [])
 
 
-def zip_bytes(vault_root: Path, conv: Any) -> bytes:
+def zip_bytes(vault_root: Path, conv: Any, fonts: Path | None = None) -> bytes:
     """A ZIP of the newest site version as the folder holds it: every page (its `<link>` to `styles.css` kept),
     `styles.css` and `tweaks.json` when the version has them, and each regular, single-link file directly in
     `images/` whose name a design picture may have (no picture over the picture limit). No link is followed, no
     subfolder read, nothing else taken. More than EXPORT_MAX_BYTES in all is refused, a file's size checked before
-    it is read and every read bounded. Reads only: the export route runs it in a thread."""
+    it is read and every read bounded. With `fonts` (the font library), the fonts the styles refer to travel in
+    `fonts/<family>/` with each family's `OFL.txt`, and those references are rewritten to point there. Reads only:
+    the export route runs it in a thread."""
     found = _design(vault_root, conv)
     if found is None:
         raise EditRefused(409, SHOW_AGAIN)
@@ -512,6 +514,7 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
             return None
 
     shared = [n for n, copy in ((design_sites.STYLES, v.styles), (design_sites.TWEAKS, v.tweaks)) if copy is not None]
+    texts: dict[str, bytes] = {}
     for name in [*sorted(v.pages), *shared]:
         left = EXPORT_MAX_BYTES - total
         n = size(folder / name)
@@ -520,7 +523,15 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
         data = read_plain(folder / name, left)
         if data is None:
             raise EditRefused(409, SHOW_AGAIN)
-        add(name, data)
+        texts[name] = data
+        total += len(data)  # counted as read, so each later read is bounded by what is left
+    if fonts is not None:
+        raw = sum(len(b) for b in texts.values())
+        carried = _carry_fonts(Path(fonts), texts)
+        total -= raw - sum(len(b) for b in texts.values())  # a rewritten reference is shorter
+        for name, data in carried:
+            add(name, data)
+    entries.extend(texts.items())
     d = folder / design_images.IMAGES
     try:
         names = sorted(p.name for p in design_images._images_dir(folder).iterdir()) if d.exists() else []
@@ -540,6 +551,60 @@ def zip_bytes(vault_root: Path, conv: Any) -> bytes:
         for name, data in entries:
             z.writestr(name, data)
     return out.getvalue()
+
+
+def _carry_fonts(root: Path, texts: dict[str, bytes]) -> list[tuple[str, bytes]]:
+    """Add the library fonts the site's styles refer to, within the family and file caps across the whole site,
+    and rewrite their references in `texts` (the shared sheet, and each page's own `<style>` text, found as
+    `page_html` finds it). Answers the files to add: each font, then each family's licence."""
+    catalog = design_fonts.load_catalog(root)
+    sheet: str | None = None
+    pages: dict[str, tuple[str, list[tuple[int, int]]]] = {}
+    for name, data in texts.items():
+        if name == design_sites.STYLES or name.endswith(".html"):
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                continue  # a non-UTF-8 page is left unrewritten, as other studio routes refuse it
+            if name == design_sites.STYLES:
+                sheet = text
+            else:
+                spans = sorted(el.inner for el in design_html.scan(text) if el.tag == "style" and el.inner is not None)
+                pages[name] = (text, spans)
+    css_texts = ([sheet] if sheet is not None else []) + [t[i:j] for _n, (t, sp) in sorted(pages.items()) for i, j in sp]
+    families: list[str] = []
+    included: dict[str, bytes] = {}
+    licences: dict[str, bytes | None] = {}
+    for ref in design_fonts.refs("\n".join(css_texts)):
+        family = ref.partition("/")[0]
+        if (family not in families and len(families) >= design_fonts.MAX_FAMILIES) or len(included) >= design_fonts.MAX_FILES:
+            continue
+        if family not in licences:
+            licences[family] = design_fonts.read_licence(root, catalog, family) or None  # empty is unreadable
+        if licences[family] is None:
+            continue
+        data = design_fonts.read_font(root, catalog, ref)
+        if data is None:
+            continue
+        if family not in families:
+            families.append(family)
+        included[ref] = data
+    if not included:
+        return []
+    out = [(f"fonts/{ref}", data) for ref, data in included.items()]
+    out += [(f"fonts/{family}/OFL.txt", licences[family]) for family in families]
+    keys = set(included)
+    if sheet is not None:
+        new = design_fonts.rewrite_for_export(sheet, keys)
+        if new != sheet:
+            texts[design_sites.STYLES] = new.encode("utf-8")
+    for name, (text, spans) in pages.items():
+        new = text
+        for i, j in reversed(spans):
+            new = new[:i] + design_fonts.rewrite_for_export(new[i:j], keys) + new[j:]
+        if new != text:
+            texts[name] = new.encode("utf-8")
+    return out
 
 
 def _remove(p: Path) -> None:

@@ -225,10 +225,12 @@ def is_current(vault_root: Path, live: Path, copy: Path) -> bool:
         return False
 
 
-def embed_notes(vault_root: Path, live: Path) -> list[str]:
+def embed_notes(vault_root: Path, live: Path, fonts: Path | None = None) -> list[str]:
     """What a bot should fix before the next attach: `images/x.png: <reason>` for each picture left as
     written (one that would take the copy past BRIDGE_MAX_BYTES among them), and one line when the copy is
-    over BRIDGE_MAX_BYTES even so (it could not be commented on)."""
+    over BRIDGE_MAX_BYTES even so (it could not be commented on). With `fonts` (the library folder), also
+    `zen-font:<ref>: <reason>` for each font reference of `styles.css` (else the page's own `<style>` texts)
+    that the page route would leave as written."""
     real = _live(vault_root, live)
     if real is None:
         return []
@@ -239,7 +241,28 @@ def embed_notes(vault_root: Path, live: Path) -> list[str]:
     notes = [f"{src}: {why}" for src, why in left]
     if len(data) > BRIDGE_MAX_BYTES:
         notes.append("the design is too large to comment on (over 5 MB)")
+    if fonts is not None:
+        notes += _font_notes(real, data, fonts)
     return notes
+
+
+def _font_notes(real: Path, data: bytes, fonts: Path) -> list[str]:
+    from src.harness import design_fonts, design_html, design_sites  # design_sites imports this module
+    sheet = design_sites.read_plain(real.parent / "styles.css")
+    size = len(data)
+    if sheet is not None:
+        css = sheet.decode("utf-8", "replace")
+        texts = [css]
+        # page_html budgets against the page with the sheet in place of its link tag, before fonts
+        html = design_sites.inline_sheet(data.decode("utf-8", "replace"), css)
+        size = len(html.encode("utf-8"))
+    else:
+        html = data.decode("utf-8", "replace")
+        texts = [html[i:j] for i, j in sorted(el.inner for el in design_html.scan(html) if el.tag == "style" and el.inner is not None)]
+    if not any("zen-font:" in t for t in texts):
+        return []
+    _, left = design_fonts.embed_all(texts, fonts, max(0, BRIDGE_MAX_BYTES - size))
+    return [f"zen-font:{ref}: {why}" for ref, why in left]
 
 
 def revision_of(vault_root: Path, path: Path) -> tuple[str, int, str] | None:

@@ -9,11 +9,11 @@ access:
   - files
 steps:
   - Read the brief. If the audience, tone or content is open and no answers have come back yet, ask once with a question form, then stop.
-  - Choose a type scale, a palette (neutrals, one accent, semantic colours) and a layout before writing any markup.
+  - Take direction, colour strategy and type from the impeccable skill, then fix a type scale, a palette and a layout before writing any markup.
   - Write the shared styles.css and tweaks.json (even for one page), then each page (index.html first, one write per page) linking it, with a stable data-zen-id on every element that holds text and every other meaningful element.
-  - Check the file against the references below before attaching it.
+  - Check the file against the references below and the impeccable skill's self-check before attaching it.
 validation:
-  - No external requests of any kind; styles are in the shared `styles.css`, scripts are inline in each page, fonts are system fonts, and pictures are files in the design's `images/` folder (added with `design_add_image`, or saved there with the files tools when that tool is not offered).
+  - No external requests of any kind; styles are in the shared `styles.css`, scripts are inline in each page, fonts are the library's, referenced as `zen-font:`, and pictures are files in the design's `images/` folder (added with `design_add_image`, or saved there with the files tools when that tool is not offered).
   - Every element that holds text, and every other meaningful element, has a data-zen-id, and ids survive revisions.
   - Contrast, focus, labels and the five states hold up (see the references).
 return: The attached design page, with a short note on what was made or changed.
@@ -22,11 +22,11 @@ band_width: 0.1
 # Design studio
 
 Craft rules for sites of HTML pages with one shared `styles.css`. Read the reference that matches the
-decision you are making; do not load all five for a small tweak.
+decision you are making; do not load all four for a small tweak. Direction, colour strategy, type choice and
+the refusals come from the impeccable skill; these references cover the studio's mechanics.
 
 | Reference | Read it when |
 | --- | --- |
-| `references/anti-slop.md` | Starting a design, or checking it looks made rather than generated |
 | `references/typography.md` | Choosing sizes, leading, tracking and fonts |
 | `references/colour.md` | Choosing a palette, an accent, dark or light themes |
 | `references/accessibility.md` | Before attaching: contrast, focus, labels, keyboard, structure |
@@ -35,7 +35,7 @@ decision you are making; do not load all five for a small tweak.
 Working rules:
 
 - The preview blocks all network access. Keep styles in `styles.css`, scripts
-  inline in each page, and use system fonts. Link the sheet from every page as
+  inline in each page. Fonts come from the library, referenced as `zen-font:` (see the impeccable skill's `fonts.md`); nothing loads from the network. Link the sheet from every page as
   `<link rel="stylesheet" href="styles.css">` and link pages to each other with
   relative links such as `about.html`.
   Keep pictures as files: add a photo with `design_add_image` and reference it
@@ -66,4 +66,3 @@ Working rules:
   formatted words, links and icons in their own element with their own id.
   Other bots may change a design's text or pictures between your turns, so read
   the file again before each revision.
-- Aim for about 80% proven pattern and 20% one distinctive choice.

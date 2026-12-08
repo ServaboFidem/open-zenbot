@@ -1,7 +1,7 @@
 ---
 name: Typography
 slug: typography
-use: "When a design's type is being set, chosen or judged: picking or pairing typefaces, a type scale and heading sizes, body text, line length and line height, responsive or fluid type, UI labels and tables, webfont loading, variable fonts, non-Latin scripts, type tokens, or text accessibility; or when a page looks off and the cause may be typographic."
+use: "When a design's type is being set, chosen or judged: picking or pairing typefaces, a type scale and heading sizes, body text, line length and line height, responsive or fluid type, UI labels and tables, variable fonts, non-Latin scripts, type tokens, or text accessibility; or when a page looks off and the cause may be typographic."
 inputs:
   - task: the typographic decision or the page to set, review or critique
 access:
@@ -9,14 +9,14 @@ access:
 steps:
   - Follow the router below. It names focused skills by name (`typeface-pairing`, `body-text-and-reading`...); each is the file skills/<name>/SKILL.md in this skill's folder. Read the 2 to 4 the router points to with the files tools (else the shell), never all of them, and only when the task needs them.
   - The router's own reference files (`references/source-hierarchy.md` and the rest) are in skills/type/references/ in this skill's folder. A focused skill's links (`../type/references/...`) are relative to that focused skill's own file.
-  - Type decisions in a studio design go into the shared styles.css and its tweak variables, as the design-studio skill says.
+  - Type decisions in a studio design go into the shared styles.css and its tweak variables, as the design-studio skill says. Faces come only from the font library (the impeccable skill's fonts.md, referenced as `zen-font:`): nothing loads from the network, so skip webfont loading advice.
 validation:
   - Each recommendation states the decision procedure and the inputs that drove it, not a bare constant.
   - Anything not checked in the rendered page is said to be unverified.
 return: The typographic decisions made, each with its reason, and what was not verified in the rendered page.
 band_width: 0.1
 ---
-<!-- Vendored from jpoindexter/typography-skills (https://github.com/jpoindexter/typography-skills), commit 615006a (2026-07-29), MIT: see LICENSE, NOTICE.md and VENDORED.md in this folder. The frontmatter above is this harness's; the router below is upstream's skills/type/SKILL.md body, unchanged. -->
+<!-- Vendored from jpoindexter/typography-skills (https://github.com/jpoindexter/typography-skills), commit 615006a (2026-07-29), MIT: see LICENSE, NOTICE.md and VENDORED.md in this folder. The frontmatter above is this harness's; the router below is upstream's skills/type/SKILL.md body, with the webfont-loading routes taken out (see VENDORED.md). -->
 
 # Type — typography router
 
@@ -112,7 +112,6 @@ application, and never lets a trend override an accessibility floor.
 | variable fonts, weight/width/optical-size axes, `font-variation-settings` | `variable-fonts` |
 | animated or kinetic type, text transitions, scroll effects, streaming text | `motion-typography` |
 | colour fonts, layer fonts, `font-palette`, icon fonts vs SVG, emoji | `color-and-icon-fonts` |
-| webfont performance, FOUT/FOIT, CLS, subsetting, `font-display` | `font-loading-and-performance` |
 | contrast, zoom, Dynamic Type, dyslexia, screen readers, WCAG | `typography-accessibility` |
 | Arabic, Hebrew, CJK, Indic, bidi, vertical text, localization | `international-typography` |
 | exporting type as design tokens, Style Dictionary, theme config | `design-token-generation` |
@@ -131,7 +130,6 @@ application, and never lets a trend override an accessibility floor.
 ### Always co-load
 
 - Anything rendering **body text** → also `typography-accessibility`.
-- Anything shipping **webfonts** → also `font-loading-and-performance`.
 - Anything for a **non-English or multi-script** product → also
   `international-typography`.
 
@@ -193,8 +191,7 @@ Unverified: <what was not checked in a rendered context>
 
 > Greenfield and broad, so route in sequence rather than loading everything at once:
 > `typeface-selection` → `hierarchy-and-scale` → `responsive-typography`, co-loading
-> `typography-accessibility` (body text) and `font-loading-and-performance`
-> (webfonts). Answer each stage before moving on; don't try to produce a whole
+> `typography-accessibility` (body text). Answer each stage before moving on; don't try to produce a whole
 > system in one pass.
 
 ## 9. Counterexamples

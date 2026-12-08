@@ -29,7 +29,7 @@ Do not name a font before you have these:
 - **Figure requirements** — tabular for data, oldstyle for prose. Confirm the file
   actually ships them (`../type/references/opentype-features.md`).
 - **Licence and budget** — web, app, desktop, redistribution.
-- **Performance budget** — see `font-loading-and-performance`.
+- **Performance budget** — the payload of the files you will ship.
 - **Brand tone**, and any existing system constraint.
 - **Medium** — screen, print, low-DPI, e-ink, embedded.
 
@@ -148,7 +148,6 @@ render differently per platform.
 5. Test the worst case: longest locale word, densest table, smallest size, lowest
    DPI, reversed on dark.
 6. Check the fallback: how far are its metrics from your candidate?
-   (`font-loading-and-performance`)
 7. Check the payload for the weights you'll actually ship.
 8. Only now compare on tone — and state the visible evidence for the tone claim.
 
@@ -174,9 +173,12 @@ Unverified: <what wasn't rendered>
 > Hard constraints eliminate most candidates immediately: Polish requires
 > `ą ć ę ł ń ó ś ź ż`, tables require tabular figures, and dark mode means the
 > lightest weight must survive reversal. That leaves a Neo-Humanist or Grotesque
-> sans with a full Latin Extended set. Recommending Inter: open apertures keep
+> sans with a full Latin Extended set. Choose from the font library
+> (the impeccable skill's `fonts.md`; nothing loads from the network, and the
+> overused faces listed there are out), say Onest, after checking its file for the
+> Polish letters and tabular figures: open apertures keep
 > `c/e/s` distinct at 13px, `1 l I` and `0 O` are disambiguated, tabular figures
-> ship, and one variable file covers all four weights. Verified with the longest
+> ship, and one variable file covers all four weights (Onest's runs 100 to 900). Verified with the longest
 > German compound in the narrowest column and with the 300 weight reversed on the
 > dark surface — 300 washed out, so the minimum shipping weight is 400.
 

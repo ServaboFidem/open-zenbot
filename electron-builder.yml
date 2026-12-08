@@ -107,6 +107,8 @@ extraResources:
     filter: *python
   - from: design-systems
     to: harness/design-systems
+  - from: design-fonts
+    to: harness/design-fonts
   - from: mcp.json
     to: harness/mcp.json
   - from: packaging/harness/pyproject.toml
