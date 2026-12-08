@@ -249,14 +249,24 @@ def embed_notes(vault_root: Path, live: Path, fonts: Path | None = None) -> list
 def _font_notes(real: Path, data: bytes, fonts: Path) -> list[str]:
     from src.harness import design_fonts, design_html, design_sites  # design_sites imports this module
     sheet = design_sites.read_plain(real.parent / "styles.css")
+    size = len(data)
     if sheet is not None:
-        texts = [sheet.decode("utf-8", "replace")]
+        css = sheet.decode("utf-8", "replace")
+        texts = [css]
+        # page_html budgets against the page with the sheet in place of its link tag, before fonts
+        html = data.decode("utf-8", "replace")
+        inlined = "<style data-zen-site>" + css + "</style>"
+        for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
+            rel = el.attrs.get("rel", "").lower().split()
+            if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == design_sites.STYLES:
+                html = html[:el.start[0]] + inlined + html[el.start[1]:]
+        size = len(html.encode("utf-8"))
     else:
         html = data.decode("utf-8", "replace")
         texts = [html[i:j] for i, j in sorted(el.inner for el in design_html.scan(html) if el.tag == "style" and el.inner is not None)]
     if not any("zen-font:" in t for t in texts):
         return []
-    _, left = design_fonts.embed_all(texts, fonts, max(0, BRIDGE_MAX_BYTES - len(data)))
+    _, left = design_fonts.embed_all(texts, fonts, max(0, BRIDGE_MAX_BYTES - size))
     return [f"zen-font:{ref}: {why}" for ref, why in left]
 
 
