@@ -6,7 +6,7 @@ from src.harness import design_fonts as df
 REPO = Path(__file__).resolve().parent.parent
 ROOT = REPO / "design-fonts"
 OVERUSED = ("fraunces", "playfair display", "cormorant", "lora", "crimson", "newsreader", "syne", "space grotesk",
-            "space mono", "inter", "dm sans", "dm serif", "outfit", "plus jakarta sans", "instrument sans")
+            "space mono", "ibm plex", "inter", "dm sans", "dm serif", "outfit", "plus jakarta sans", "instrument sans")
 
 
 def _catalog():
@@ -32,8 +32,12 @@ def test_every_family_carries_its_licence():
 def test_no_overused_face_ships():
     for face in _catalog().values():
         name = face.name.casefold()
-        assert name not in OVERUSED, face.name
-        assert not name.startswith("ibm plex"), face.name
+        assert not any(name.startswith(o) for o in OVERUSED), face.name
+
+
+def test_every_file_is_within_the_size_limit():
+    for p in ROOT.rglob("*.woff2"):
+        assert p.stat().st_size <= df.FONT_MAX_BYTES, p.name
 
 
 def test_the_library_is_under_4_mb():

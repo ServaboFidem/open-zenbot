@@ -7,7 +7,7 @@ folder holds its woff2 files and its `OFL.txt`; `catalog.json` lists them.
 
 Each file is subset to Latin and Latin-1 Supplement (plus common punctuation, the euro and a few symbols), keeping the
 variable axes and every OpenType layout feature, and saved as woff2. Each file is at most 600,000 bytes and the whole
-library under 4,000,000 (about 1.66 MB as built: 26 families, 41 files).
+library under 4,000,000 (about 1.66 MB as built: 26 families, 40 files).
 
 ## Rebuilding
 
