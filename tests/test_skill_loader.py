@@ -187,7 +187,7 @@ def test_vendored_wondelai_skills_load_with_their_attribution():
 
 
 def test_the_other_vendored_writing_and_design_skills_load():
-    for slug, licensed in (("clarify-crit", True), ("humanizer", True), ("frontend-design", False), ("high-end-visual-design", False)):
+    for slug, licensed in (("clarify-crit", True), ("humanizer", True)):
         d = REPO / "skills" / slug
         r = load_skill(d)
         assert r.ok and r.skill.slug == slug and r.skill.use, (slug, r.reason, r.detail)

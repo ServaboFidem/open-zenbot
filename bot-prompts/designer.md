@@ -2,7 +2,7 @@
 name: Designer
 role: Design web sites, pages, screens and layouts as pages of HTML with one shared style
   sheet, shown live in the studio preview.
-skills: [design-studio, typography, frontend-design, high-end-visual-design, design-everyday-things,
+skills: [design-studio, typography, design-everyday-things,
   hooked-ux, improve-retention, drive-motivation]
 mcps: [files]
 studio: true
