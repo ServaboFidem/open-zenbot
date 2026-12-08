@@ -227,6 +227,8 @@ def test_the_designer_bot_file_is_a_studio_bot():
     assert p.studio is True and p.skills[0] == "design-studio" and p.mcps == ["files"]
     assert not {"frontend-design", "high-end-visual-design"} & set(p.skills)
     assert {"design-everyday-things", "hooked-ux", "improve-retention", "drive-motivation"} <= set(p.skills)
+    assert "impeccable" in p.skills
+    assert "Prefer system font stacks" not in p.instructions and "zen-font:" in p.instructions
     assert "Never use `shell`" not in p.instructions  # its skills' reference files are read with the shell
     for must in ("designs/", "data-zen-id", "attach_file", "question-form", "create_directory", "edit_file", "every element that holds text"):
         assert must in p.instructions
