@@ -96,3 +96,25 @@ def test_typography_recommends_no_overused_or_network_font():
         text = p.read_text(encoding="utf-8")
         assert not re.search(r"\bInter\b", text), p
         assert "fonts.googleapis" not in text and "Google Fonts" not in text, p
+
+
+OVERUSED = ("Fraunces", "Playfair Display", "Cormorant", "Lora", "Crimson", "Newsreader", "Syne",
+            "Space Grotesk", "Space Mono", "IBM Plex", "Inter", "DM Sans", "DM Serif", "Outfit",
+            "Plus Jakarta Sans", "Instrument Sans")
+
+
+def test_font_loading_skill_is_unreachable_from_the_rest_of_typography():
+    kept = TYPOGRAPHY / "skills" / "font-loading-and-performance"
+    for p in TYPOGRAPHY.rglob("*"):
+        if not p.is_file() or kept in p.parents or p.name == "VENDORED.md":
+            continue
+        assert "font-loading-and-performance" not in p.read_text(encoding="utf-8"), p
+
+
+def test_typography_names_no_overused_face():
+    kept = TYPOGRAPHY / "skills" / "font-loading-and-performance"
+    pattern = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in OVERUSED) + r")\b")
+    for p in (TYPOGRAPHY / "skills").rglob("*.md"):
+        if kept in p.parents:
+            continue
+        assert not pattern.search(p.read_text(encoding="utf-8")), p

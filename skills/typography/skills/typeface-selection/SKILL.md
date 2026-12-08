@@ -29,7 +29,7 @@ Do not name a font before you have these:
 - **Figure requirements** — tabular for data, oldstyle for prose. Confirm the file
   actually ships them (`../type/references/opentype-features.md`).
 - **Licence and budget** — web, app, desktop, redistribution.
-- **Performance budget** — see `font-loading-and-performance`.
+- **Performance budget** — the payload of the files you will ship.
 - **Brand tone**, and any existing system constraint.
 - **Medium** — screen, print, low-DPI, e-ink, embedded.
 
@@ -148,7 +148,6 @@ render differently per platform.
 5. Test the worst case: longest locale word, densest table, smallest size, lowest
    DPI, reversed on dark.
 6. Check the fallback: how far are its metrics from your candidate?
-   (`font-loading-and-performance`)
 7. Check the payload for the weights you'll actually ship.
 8. Only now compare on tone — and state the visible evidence for the tone claim.
 

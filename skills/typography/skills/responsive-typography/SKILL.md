@@ -42,7 +42,7 @@ The shift Brown argues for: stop designing screens and start designing
   anything. Browser support and behavior are inconsistent enough that Brown's
   standing recommendation is to leave the property alone rather than reach for it.
   (Don't confuse it with `font-size-adjust`, an unrelated property for matching
-  fallback-font apparent size — see `font-loading-and-performance`.)
+  fallback-font apparent size.)
 - **Never size type in raw viewport units alone.** `font-size: 4vw` doesn't respond
   to user zoom at all, because zoom doesn't change viewport units proportionally.
   Always combine with a rem term.

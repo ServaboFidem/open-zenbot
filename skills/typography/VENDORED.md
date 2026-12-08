@@ -45,6 +45,12 @@ authors' voice is kept. A re-vendor must apply these again.
     marketing-site example) and the provenance comment says so; a step says faces come from
     the font library and webfont loading advice is skipped. The folder
     `skills/font-loading-and-performance/` stays on disk, unrouted.
+  - `type/SKILL.md` (upstream's router, and the same body in `SKILL.md`): the same trim in
+    both, so the skill is unreachable from either. The `typeface-selection`,
+    `responsive-typography`, `type/references/opentype-features.md` and
+    `type/references/universal-principles-index.md` pointers to it are dropped, keeping the
+    check each carried (the fallback-metrics check, the payload budget, the feature's file
+    size); the README's table row for it is dropped.
   - `typeface-selection`: the worked example no longer recommends Inter; it points at the font
     library and names Onest, with a check of its file.
   - `variable-fonts`: the Inter example is now Hanken Grotesk; the fallbacks paragraph no longer
