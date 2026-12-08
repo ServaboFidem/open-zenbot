@@ -553,36 +553,38 @@ def zip_bytes(vault_root: Path, conv: Any, fonts: Path | None = None) -> bytes:
     return out.getvalue()
 
 
-_STYLE = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.S | re.I)
-
-
 def _carry_fonts(root: Path, texts: dict[str, bytes]) -> list[tuple[str, bytes]]:
     """Add the library fonts the site's styles refer to, within the family and file caps across the whole site,
-    and rewrite their references in `texts` (the shared sheet, and each page's own `<style>` text). Answers the
-    files to add: each font, then each family's licence."""
+    and rewrite their references in `texts` (the shared sheet, and each page's own `<style>` text, found as
+    `page_html` finds it). Answers the files to add: each font, then each family's licence."""
     catalog = design_fonts.load_catalog(root)
-    decoded: dict[str, str] = {}
+    sheet: str | None = None
+    pages: dict[str, tuple[str, list[tuple[int, int]]]] = {}
     for name, data in texts.items():
         if name == design_sites.STYLES or name.endswith(".html"):
             try:
-                decoded[name] = data.decode("utf-8")
+                text = data.decode("utf-8")
             except UnicodeDecodeError:
-                continue
-    css_of: dict[str, list[str]] = {}
-    for name in [design_sites.STYLES, *sorted(n for n in decoded if n != design_sites.STYLES)]:
-        if name in decoded:
-            css_of[name] = [decoded[name]] if name == design_sites.STYLES else [m[2] for m in _STYLE.finditer(decoded[name])]
+                continue  # a non-UTF-8 page is left unrewritten, as other studio routes refuse it
+            if name == design_sites.STYLES:
+                sheet = text
+            else:
+                spans = sorted(el.inner for el in design_html.scan(text) if el.tag == "style" and el.inner is not None)
+                pages[name] = (text, spans)
+    css_texts = ([sheet] if sheet is not None else []) + [t[i:j] for _n, (t, sp) in sorted(pages.items()) for i, j in sp]
     families: list[str] = []
     included: dict[str, bytes] = {}
     licences: dict[str, bytes | None] = {}
-    for ref in design_fonts.refs("\n".join(t for ts in css_of.values() for t in ts)):
+    for ref in design_fonts.refs("\n".join(css_texts)):
         family = ref.partition("/")[0]
-        if family not in licences:
-            licences[family] = design_fonts.read_licence(root, catalog, family)
-        data = design_fonts.read_font(root, catalog, ref)
-        if data is None or licences[family] is None:
-            continue
         if (family not in families and len(families) >= design_fonts.MAX_FAMILIES) or len(included) >= design_fonts.MAX_FILES:
+            continue
+        if family not in licences:
+            licences[family] = design_fonts.read_licence(root, catalog, family) or None  # empty is unreadable
+        if licences[family] is None:
+            continue
+        data = design_fonts.read_font(root, catalog, ref)
+        if data is None:
             continue
         if family not in families:
             families.append(family)
@@ -590,13 +592,16 @@ def _carry_fonts(root: Path, texts: dict[str, bytes]) -> list[tuple[str, bytes]]
     if not included:
         return []
     out = [(f"fonts/{ref}", data) for ref, data in included.items()]
-    out += [(f"fonts/{family}/OFL.txt", licences[family] or b"") for family in families]
+    out += [(f"fonts/{family}/OFL.txt", licences[family]) for family in families]
     keys = set(included)
-    for name, text in decoded.items():
-        if name == design_sites.STYLES:
-            new = design_fonts.rewrite_for_export(text, keys)
-        else:
-            new = _STYLE.sub(lambda m: m[1] + design_fonts.rewrite_for_export(m[2], keys) + m[3], text)
+    if sheet is not None:
+        new = design_fonts.rewrite_for_export(sheet, keys)
+        if new != sheet:
+            texts[design_sites.STYLES] = new.encode("utf-8")
+    for name, (text, spans) in pages.items():
+        new = text
+        for i, j in reversed(spans):
+            new = new[:i] + design_fonts.rewrite_for_export(new[i:j], keys) + new[j:]
         if new != text:
             texts[name] = new.encode("utf-8")
     return out

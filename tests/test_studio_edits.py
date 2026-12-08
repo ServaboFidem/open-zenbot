@@ -1048,3 +1048,22 @@ def test_zip_bytes_counts_fonts_toward_the_size_cap(tmp_path, monkeypatch):
 def test_zip_bytes_without_a_font_library_is_unchanged(tmp_path):
     s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")}, _face("alpha/regular.woff2"))
     assert "zen-font:alpha/regular.woff2" in _zipped_fonts(s, None)["styles.css"].decode()
+
+
+def test_zip_bytes_ignores_a_commented_out_style_and_rewrites_the_real_one(tmp_path):
+    fonts = _font_lib(tmp_path, families=("alpha", "beta"))
+    page = ('<html><head><!-- <style>' + _face("beta/regular.woff2") + '</style> -->'
+            '<style>' + _face("alpha/regular.woff2") + '</style></head><body>x</body></html>')
+    s = _site(tmp_path, {"index.html": page})
+    z = _zipped_fonts(s, fonts)
+    out = z["index.html"].decode()
+    assert "fonts/alpha/regular.woff2" in z and "fonts/beta/regular.woff2" not in z
+    assert 'url("fonts/alpha/regular.woff2")' in out and 'url("zen-font:beta/regular.woff2")' in out
+
+
+def test_zip_bytes_leaves_a_family_out_when_its_licence_is_empty(tmp_path):
+    fonts = _font_lib(tmp_path)
+    (fonts / "alpha" / "OFL.txt").write_text("")
+    s = _site(tmp_path, {"index.html": LINKED.format(i="home", t="Home")}, _face("alpha/regular.woff2"))
+    z = _zipped_fonts(s, fonts)
+    assert not [n for n in z if n.startswith("fonts/")]
