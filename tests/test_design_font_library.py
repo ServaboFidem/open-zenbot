@@ -60,3 +60,56 @@ def test_every_family_has_a_character_line():
 def test_packaging_ships_the_library():
     text = (REPO / "electron-builder.yml").read_text(encoding="utf-8")
     assert "from: design-fonts" in text and "to: harness/design-fonts" in text
+
+
+# Old designs reference faces by family and file name, so the library only grows: nothing here may go.
+PINNED = [
+    ("bricolage-grotesque", "bricolage-grotesque.woff2"),
+    ("schibsted-grotesk", "schibsted-grotesk.woff2"),
+    ("hanken-grotesk", "hanken-grotesk.woff2"),
+    ("hanken-grotesk", "hanken-grotesk-italic.woff2"),
+    ("familjen-grotesk", "familjen-grotesk.woff2"),
+    ("figtree", "figtree.woff2"),
+    ("figtree", "figtree-italic.woff2"),
+    ("onest", "onest.woff2"),
+    ("manrope", "manrope.woff2"),
+    ("red-hat-text", "red-hat-text.woff2"),
+    ("red-hat-text", "red-hat-text-italic.woff2"),
+    ("big-shoulders", "big-shoulders.woff2"),
+    ("anybody", "anybody.woff2"),
+    ("barlow-condensed", "barlow-condensed-regular.woff2"),
+    ("barlow-condensed", "barlow-condensed-bold.woff2"),
+    ("barlow-condensed", "barlow-condensed-black.woff2"),
+    ("unbounded", "unbounded.woff2"),
+    ("gloock", "gloock-regular.woff2"),
+    ("young-serif", "young-serif-regular.woff2"),
+    ("bodoni-moda", "bodoni-moda.woff2"),
+    ("bodoni-moda", "bodoni-moda-italic.woff2"),
+    ("libre-caslon-text", "libre-caslon-text.woff2"),
+    ("libre-caslon-text", "libre-caslon-text-italic.woff2"),
+    ("spectral", "spectral-light.woff2"),
+    ("spectral", "spectral-regular.woff2"),
+    ("spectral", "spectral-italic.woff2"),
+    ("spectral", "spectral-semibold.woff2"),
+    ("alegreya", "alegreya.woff2"),
+    ("alegreya", "alegreya-italic.woff2"),
+    ("zilla-slab", "zilla-slab-regular.woff2"),
+    ("zilla-slab", "zilla-slab-italic.woff2"),
+    ("zilla-slab", "zilla-slab-bold.woff2"),
+    ("bitter", "bitter.woff2"),
+    ("aleo", "aleo.woff2"),
+    ("josefin-slab", "josefin-slab.woff2"),
+    ("jetbrains-mono", "jetbrains-mono.woff2"),
+    ("jetbrains-mono", "jetbrains-mono-italic.woff2"),
+    ("martian-mono", "martian-mono.woff2"),
+    ("red-hat-mono", "red-hat-mono.woff2"),
+    ("fira-code", "fira-code.woff2"),
+]
+
+
+def test_every_pinned_family_and_file_is_still_shipped():
+    cat = _catalog()
+    for fam, file in PINNED:
+        assert fam in cat, fam
+        assert any(f.file == file for f in cat[fam].files), f"{fam}/{file}"
+        assert (ROOT / fam / file).is_file(), f"{fam}/{file}"

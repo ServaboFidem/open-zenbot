@@ -3043,15 +3043,20 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   does not happen in `snapshot`, in a version record or in a working file. A page takes at most 3 families
   (`MAX_FAMILIES`) and 6 files (`MAX_FILES`), a file at most 600,000 bytes (`FONT_MAX_BYTES`). A reference that is not
   in the library, passes a cap or would take the page past the budget stays as written, and `attach_file` names it as
-  `zen-font:<ref>: <reason>` (`design_studio.embed_notes(..., fonts=)`). `read_font` and `read_licence` open without
-  following a link. The ZIP export (`studio_edits.zip_bytes(..., fonts=)`) carries each included face as
+  `zen-font:<ref>: <reason>` (`design_studio.embed_notes(..., fonts=)`). `read_font` and `read_licence` open the file without
+  following a link (only the file itself: a family folder that is itself a link is followed, since the library is
+  shipped and bots cannot reach it). The ZIP export (`studio_edits.zip_bytes(..., fonts=)`) carries each included face as
   `fonts/<family>/<file>` with the family's `fonts/<family>/OFL.txt`, and rewrites the included references to those
   paths (`design_fonts.rewrite_for_export`); an excluded one stays as written. The impeccable skill's `fonts.md` is
   generated from the catalogue (`design_fonts.catalog_markdown`). `scripts/build-design-fonts.py` rebuilds the library
   from a pinned google/fonts commit. Never remove or rename a family or a file: old designs name faces by them. Add
   only. Tests: `tests/test_design_fonts.py`, `tests/test_design_font_library.py`, `tests/test_impeccable_skill.py`.
-  Unverified: nothing has been seen rendered in the app or exported to a ZIP, PDF or PNG, and no real Designer run has
-  used the library yet.
+  Checked once by hand (2026-12-08): three briefs (a coastal guesthouse, a command-line tool, a neighbourhood bakery)
+  given to the Designer on `meta/muse-spark-1.3-contributor`, in throwaway vaults, used library faces only (Zilla Slab,
+  Hanken Grotesk, Martian Mono, Bricolage Grotesque, JetBrains Mono); every page of the three designs, served through
+  `page_html`, embedded 2 to 5 font files with no `zen-font:` reference left and the bridge kept (285 to 360 KB), and
+  the entry pages rendered with their faces in headless Chromium. Not seen: the Electron app, Edit and Comment on such
+  a page, the HTML, ZIP, PDF and PNG exports, and an older version rendered with its face.
 - **Design systems.** A folder with `DESIGN.md` and optionally `tokens.css`: the shipped ones in
   `design-systems/` (`ZEN_DESIGN_SYSTEMS`), the user's in `<vault>/design-systems/`, which bots can write, so
   the files are untrusted text for a prompt. They grant nothing, so they may live in the vault. A conversation
@@ -4115,7 +4120,7 @@ for v0.1.0, then installed and run by hand on Windows.
   never run, see Unverified under `### Signing in to the harness API`), but a bare `npm start` now shows only a page
   asking for the dev scripts, since the app needs the harness's sign-in token (see `### Signing in to the harness API`).
 - **Where things are.** `<resources>` holds `bin/` (uv, uvx from `scripts/fetch-uv.mjs`) and `harness/` (the Python
-  packages from `src/`, `bot-prompts/`, `skills/`, `design-systems/`, `mcp.json`, and `packaging/harness/`'s
+  packages from `src/`, `bot-prompts/`, `skills/`, `design-systems/`, `design-fonts/`, `mcp.json`, and `packaging/harness/`'s
   `pyproject.toml` and `uv.lock`). `<userData>/runtime` (`runtime-paths.cjs`; `~/.config/OpenZenBot` on Linux,
   `%APPDATA%\OpenZenBot` on Windows) holds Python, the venv, uv's cache and tools, Node.js, `downloads/` and the stamp
   `setup.json`; `<userData>/.env` is the installed app's `.env` (`ZEN_ENV_FILE`, read by `src/harness/main.py`

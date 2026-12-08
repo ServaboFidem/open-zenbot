@@ -29,6 +29,11 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
+def _growth(root: Path, *refs: str) -> int:
+    css = _css(*refs)
+    return len(df.embed(css, root, 10**9)[0]) - len(css)
+
+
 def _css(*refs: str) -> str:
     return "".join('@font-face{src:url("zen-font:%s")}' % r for r in refs)
 
@@ -113,7 +118,7 @@ def test_a_fourth_family_and_a_seventh_file_are_left_out(tmp_path):
 def test_fonts_past_the_budget_are_left_out(tmp_path):
     root = _lib(tmp_path)
     first, second = _b64(BODY["regular.woff2"]), _b64(BODY["bold.woff2"])
-    out, notes = df.embed(_css("alpha/regular.woff2", "alpha/bold.woff2"), root, len(first) + len(second) - 1)
+    out, notes = df.embed(_css("alpha/regular.woff2", "alpha/bold.woff2"), root, _growth(root, "alpha/regular.woff2", "alpha/bold.woff2") - 1)
     assert first in out and second not in out
     assert notes == [("alpha/bold.woff2", "the design would be too large")]
 
@@ -175,6 +180,16 @@ def test_embed_all_counts_caps_across_texts(tmp_path):
 def test_embed_all_shares_the_budget_and_notes_a_ref_once(tmp_path):
     root = _lib(tmp_path)
     first, second = _b64(BODY["regular.woff2"]), _b64(BODY["bold.woff2"])
-    outs, notes = df.embed_all([_css("alpha/regular.woff2"), _css("alpha/bold.woff2"), _css("alpha/bold.woff2")], root, len(first) + len(second) - 1)
+    outs, notes = df.embed_all([_css("alpha/regular.woff2"), _css("alpha/bold.woff2"), _css("alpha/bold.woff2")], root, _growth(root, "alpha/regular.woff2", "alpha/bold.woff2") - 1)
     assert first in outs[0] and second not in outs[1] and second not in outs[2]
     assert notes == [("alpha/bold.woff2", "the design would be too large")]
+
+
+def test_the_budget_counts_the_real_growth_of_an_embed(tmp_path):
+    root = _lib(tmp_path)
+    css = _css("alpha/regular.woff2")
+    grown = len(df.embed(css, root, 10**6)[0]) - len(css)
+    out, notes = df.embed(css, root, grown)
+    assert "zen-font" not in out and notes == []
+    out, notes = df.embed(css, root, grown - 1)
+    assert "zen-font" in out and notes == [("alpha/regular.woff2", "the design would be too large")]

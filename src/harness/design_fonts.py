@@ -117,7 +117,7 @@ def read_licence(root: Path, catalog: dict[str, Face], family: str) -> bytes | N
 
 def embed(css: str, root: Path, budget: int) -> tuple[str, list[tuple[str, str]]]:
     """`css` with each usable reference replaced by a `data:` URL, and `(ref, reason)` for each left as written.
-    `budget` counts the base64 bytes added."""
+    `budget` counts the bytes the page grows by."""
     outs, notes = embed_all([css], root, budget)
     return outs[0], notes
 
@@ -153,13 +153,15 @@ def embed_all(texts: list[str], root: Path, budget: int) -> tuple[list[str], lis
             return skip(m, ref, TOO_MANY_FAMILIES)
         if ref not in files and len(files) >= MAX_FILES:
             return skip(m, ref, TOO_MANY_FILES)
-        if spent + len(b64) > budget:
+        replacement = f'url("data:font/woff2;base64,{b64}")'
+        growth = len(replacement) - len(m[0])
+        if spent + growth > budget:
             return skip(m, ref, TOO_LARGE)
-        spent += len(b64)
+        spent += growth
         if family not in families:
             families.append(family)
         files.add(ref)
-        return f'url("data:font/woff2;base64,{b64}")'
+        return replacement
 
     return [REF.sub(one, t) for t in texts], notes
 
