@@ -577,3 +577,55 @@ def test_a_version_number_over_the_cap_is_refused(vault):
         design_sites.snapshot_site(vault, "site", None, "designer")
     assert str(e.value) == "This design has too many versions"
     assert not (f / ".versions" / "site-1000000.json").exists()
+
+
+# ---- fonts in a served page -----------------------------------------------------------------------------
+
+
+def _font_lib(tmp_path: Path) -> Path:
+    root = tmp_path / "design-fonts"
+    (root / "alpha").mkdir(parents=True)
+    (root / "alpha" / "OFL.txt").write_text("licence")
+    (root / "alpha" / "regular.woff2").write_bytes(b"wOF2" + b"a" * 40)
+    (root / "catalog.json").write_text(json.dumps({"families": [{
+        "family": "alpha", "name": "Alpha", "category": "sans", "character": "plain",
+        "files": [{"file": "regular.woff2", "weight": "400", "style": "normal"}]}]}))
+    return root
+
+
+FACE = '@font-face{font-family:A;src:url("zen-font:alpha/regular.woff2")}'
+LINKED = '<html><head><link rel="stylesheet" href="styles.css"></head><body>hi</body></html>'
+
+
+def test_a_served_page_carries_its_fonts_and_the_copy_does_not(vault, tmp_path):
+    _site(vault, {"index.html": LINKED}, styles=FACE)
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    out = design_sites.page_html(vault, "site", v, "index.html", bridge=False, fonts=_font_lib(tmp_path))
+    assert b"data:font/woff2;base64," in out and b"zen-font:" not in out
+    held = (vault / "designs" / "site" / ".versions" / v.styles).read_text()
+    assert "zen-font:" in held and "base64" not in held
+    assert b"zen-font:" in design_sites.page_html(vault, "site", v, "index.html", bridge=False)
+
+
+def test_an_old_page_with_its_own_style_gets_its_fonts(vault, tmp_path):
+    page = f"<html><head><style>{FACE}</style></head><body>hi</body></html>"
+    _site(vault, {"index.html": page})
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    out = design_sites.page_html(vault, "site", v, "index.html", bridge=False, fonts=_font_lib(tmp_path))
+    assert b"data:font/woff2;base64," in out and b"zen-font:" not in out
+
+
+def test_fonts_never_cost_the_bridge(vault, tmp_path):
+    filler = "x" * (design_studio.BRIDGE_MAX_BYTES - len(LINKED) - len(FACE) - 30)
+    _site(vault, {"index.html": LINKED.replace("hi", filler)}, styles=FACE)
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    out = design_sites.page_html(vault, "site", v, "index.html", bridge=True, fonts=_font_lib(tmp_path))
+    assert b"data-zen-bridge" in out and len(out) > design_studio.BRIDGE_MAX_BYTES - 10_000
+    assert b"data:font/woff2" not in out
+
+
+def test_a_font_gone_from_the_library_still_serves_the_page(vault, tmp_path):
+    _site(vault, {"index.html": LINKED}, styles=FACE)
+    v = design_sites.snapshot_site(vault, "site", None, "designer")
+    out = design_sites.page_html(vault, "site", v, "index.html", bridge=False, fonts=tmp_path / "missing")
+    assert b"zen-font:alpha/regular.woff2" in out

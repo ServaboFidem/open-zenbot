@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import design_html, design_images, design_studio, design_tweaks
+from . import design_fonts, design_html, design_images, design_studio, design_tweaks
 from .design_studio import BRIDGE_MAX_BYTES, SnapshotRefused
 
 PAGE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\.html")
@@ -498,28 +498,61 @@ def is_current(vault_root: Path, slug: str, v: SiteVersion, skip: str = "") -> b
 # ---- the served page and the site's tweaks --------------------------------------------------------------
 
 
-def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool) -> bytes:
+_FONT_DATA = re.compile(r"data:font/woff2;base64,([A-Za-z0-9+/=]*)")
+
+
+def _embed_shared(css: str, fonts: Path, budget: list[int]) -> str:
+    """`css` with its library fonts embedded, taking from the one `budget` the page shares."""
+    out, _ = design_fonts.embed(css, fonts, budget[0])
+    if out != css:
+        budget[0] -= sum(len(m[1]) for m in _FONT_DATA.finditer(out)) - sum(len(m[1]) for m in _FONT_DATA.finditer(css))
+    return out
+
+
+def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool, fonts: Path | None = None) -> bytes:
     """The page copy as it is served: a `<link rel="stylesheet" href="styles.css">` start tag (the href exactly
     that) becomes `<style data-zen-site>` + the version's styles copy + `</style>`; pictures stay as the copy has
-    them; with `bridge`, the bridge goes in only when the result is within BRIDGE_MAX_BYTES. KeyError for a page
+    them; with `bridge`, the bridge goes in only when the result is within BRIDGE_MAX_BYTES. With `fonts` (the
+    library folder), each `zen-font:` reference in the styles copy (or, with no styles copy, in the page's own
+    `<style>` elements) becomes a data URL, within what BRIDGE_MAX_BYTES leaves after the page. KeyError for a page
     the version does not hold; SiteRefused when a copy cannot be read."""
     copy = v.pages[page]
     vdir = design_studio.versions_dir(_folder(vault_root, slug))
     data = read_plain(vdir / copy)
     if data is None:
         raise SiteRefused("a page copy cannot be read")
+    css_text: str | None = None
     if v.styles is not None:
         css = read_plain(vdir / v.styles)
         if css is None:
             raise SiteRefused("the styles copy cannot be read")
         if b"</style" in css.lower():  # the copy sits where a bot can write: it must not close the style element
             raise SiteRefused("the styles copy holds a closing style tag")
+        css_text = css.decode("utf-8", "replace")
+
+    def inline(sheet_css: str) -> bytes:
         html = data.decode("utf-8", "replace")
-        sheet = "<style data-zen-site>" + css.decode("utf-8", "replace") + "</style>"
+        sheet = "<style data-zen-site>" + sheet_css + "</style>"
         for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
             rel = el.attrs.get("rel", "").lower().split()
             if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == STYLES:
                 html = html[:el.start[0]] + sheet + html[el.start[1]:]
+        return html.encode("utf-8")
+
+    if css_text is not None:
+        plain = inline(css_text)
+        if fonts is not None and "zen-font:" in css_text:
+            budget = [max(0, BRIDGE_MAX_BYTES - len(plain))]
+            data = inline(_embed_shared(css_text, fonts, budget))
+        else:
+            data = plain
+    elif fonts is not None and b"zen-font:" in data:
+        html = data.decode("utf-8", "replace")
+        budget = [max(0, BRIDGE_MAX_BYTES - len(data))]
+        for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
+            if el.tag == "style" and el.inner is not None:
+                i, j = el.inner
+                html = html[:i] + _embed_shared(html[i:j], fonts, budget) + html[j:]
         data = html.encode("utf-8")
     if bridge and len(data) <= BRIDGE_MAX_BYTES:
         data = design_studio.with_bridge(data)

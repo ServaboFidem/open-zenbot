@@ -3747,7 +3747,7 @@ def create_app(h: Harness) -> FastAPI:
         if v is None:
             raise HTTPException(404, "no such design")
         try:
-            data = design_sites.page_html(root, slug, v, page, bridge=studio)
+            data = design_sites.page_html(root, slug, v, page, bridge=studio, fonts=h.config.design_fonts_dir)
         except KeyError:
             raise HTTPException(404, design_sites.NOT_IN_VERSION.format(n=n)) from None
         except (design_sites.SiteRefused, design_studio.SnapshotRefused):  # a linked `.versions` is no copy to read
