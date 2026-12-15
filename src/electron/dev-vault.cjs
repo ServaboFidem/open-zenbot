@@ -7,12 +7,13 @@ const path = require('node:path');
 const { loadEnvFile } = require('./env-file.cjs');
 
 /** The vault to export, or '' when the shell names one, or the .env does and the shell has no ZEN_VAULT at all. A blank
- * ZEN_VAULT in the shell would win over the .env's in the harness, so then the .env's is the one to export. */
+ * ZEN_VAULT in the shell would win over the .env's in the harness, so then the .env's is the one to export. The .env is
+ * ZEN_ENV_FILE when that is set, as the harness reads it (src/harness/main.py env_file). */
 function devVault(env, envFile, home = os.homedir()) {
   if (String(env.ZEN_VAULT ?? '').trim()) return '';
   const copy = { ...env };
   delete copy.ZEN_VAULT;
-  loadEnvFile(envFile, copy);
+  loadEnvFile(env.ZEN_ENV_FILE || envFile, copy);
   const fromFile = String(copy.ZEN_VAULT ?? '').trim();
   if (fromFile) return env.ZEN_VAULT === undefined ? '' : fromFile;
   return path.join(home, '.zen-agents', 'dev-vault');

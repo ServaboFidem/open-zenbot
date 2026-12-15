@@ -278,3 +278,53 @@ def test_an_unreadable_base_does_not_bring_back_a_deleted_copy(dirs):
     report = sync(shipped, installed)
     assert report.copied == [] and not (installed / "a.md").exists()
     assert _read(installed / ".shipped" / "a.md").name == "Bot"
+
+
+def test_an_unreadable_base_still_brings_the_releases_flags_to_the_copy(dirs):
+    shipped, installed = dirs
+    _write(shipped, "a", skills=[])
+    sync(shipped, installed)
+    mine = _write(installed, "a", skills=[], body="My way.")
+    (installed / ".shipped" / "a.md").write_text("---\n: : broken\n", encoding="utf-8")
+    _write(shipped, "a", skills=[], extra="narrates: true\n")
+    report = sync(shipped, installed)
+    assert report.failed == [] and report.invalid == []
+    assert _read(mine).narrates and _read(mine).instructions == "My way."
+
+
+def test_a_restriction_that_cannot_be_written_to_the_copy_is_loaded_from_shipped(dirs, monkeypatch):
+    shipped, installed = dirs
+    _write(shipped, "a", skills=[])
+    sync(shipped, installed)
+    _write(installed, "a", skills=[], body="My way.")
+    _write(shipped, "a", skills=[], extra="narrates: true\n")
+    real = bot_sync._write
+
+    def refuse_copy(path, text):
+        if path.parent == installed:
+            raise OSError("read-only")
+        real(path, text)
+
+    monkeypatch.setattr(bot_sync, "_write", refuse_copy)
+    report = sync(shipped, installed)
+    assert report.failed == ["a"]
+    assert [p.id for p in report.fallback] == ["a"] and report.fallback[0].narrates
+
+
+def test_a_base_that_cannot_be_written_keeps_the_merged_copy(dirs, monkeypatch):
+    shipped, installed = dirs
+    _write(shipped, "a", skills=[])
+    sync(shipped, installed)
+    mine = _write(installed, "a", skills=[], body="My way.")
+    _write(shipped, "a", skills=[], extra="narrates: true\n")
+    real = bot_sync._write
+
+    def refuse_base(path, text):
+        if path.parent.name == ".shipped":
+            raise OSError("read-only")
+        real(path, text)
+
+    monkeypatch.setattr(bot_sync, "_write", refuse_base)
+    report = sync(shipped, installed)
+    assert report.failed == ["a"] and report.fallback == []
+    assert _read(mine).narrates  # the copy took the release, so it is what loads

@@ -106,31 +106,31 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
         report.failed.append(bot_id)
         report.fallback.append(s)  # the harness cannot load the copy: the shipped bot stands in for this run
         return
+    lost = False  # a base that cannot be read: never "absent", which would skip the bot or put a deleted copy back
     try:
         base = _read(base_file)
     except (OSError, ValueError, yaml.YAMLError):
-        # an unreadable base: the release stands in for it, as on a first run, so a copy is the owner's edit of this
-        # release and a copy the owner deleted stays deleted; never "absent", which would skip the bot or put it back
-        try:
-            _write(base_file, s_text)
-        except OSError:
-            report.failed.append(bot_id)
-        return
+        base, lost = None, True
+    pending = False  # the release changes what the bot may do, and the owner's copy does not say so yet
     try:
         if owner is None:
-            if base is None:
+            if lost:
+                _write(base_file, s_text)  # a copy the owner deleted stays deleted
+            elif base is None:
                 _write(owner_file, s_text)
                 _write(base_file, s_text)
                 report.copied.append(bot_id)
             return  # a base and no copy: the owner removed it, and it is not put back
         if base is None:
-            if not first_run and render(owner[1]) == render(s):
+            if not lost and not first_run and render(owner[1]) == render(s):
                 _write(base_file, s_text)  # a copy whose base was never written (a failed write, a crash): adopted
                 return
-            if not first_run:
+            if not lost and not first_run:
                 report.skipped.append(bot_id)  # the owner's own bot under an id a release has just taken
                 return
-            base = (s_text, s)  # the first run: the owner's copy is their edit of this release
+            # the first run, or a lost base: the owner's copy is their edit of this release, merged so it gets the
+            # release's flags
+            base = (s_text, s)
         elif base[0] == s_text:
             return  # nothing new in the release
         merged, clashed = merge_prompt(s, base[1], owner[1])
@@ -139,12 +139,14 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
             parse(out, bot_id)
         except ValueError:
             report.invalid.append(bot_id)
-            if _flags(owner[1]) != _flags(s):
+            if flags(owner[1]) != flags(s):
                 report.fallback.append(s)  # the release changed what the bot may do: its rules hold, not the old copy's
             return
         edited = out != render(owner[1])
+        pending = flags(owner[1]) != flags(s)
         if edited:
             _write(owner_file, out)
+        pending = False
         _write(base_file, s_text)
         if clashed:
             report.clashed.append(bot_id)
@@ -152,12 +154,12 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
             report.merged.append(bot_id)
     except OSError:
         report.failed.append(bot_id)
-        if not owner_file.is_file():
-            report.fallback.append(s)
+        if pending or not owner_file.is_file():
+            report.fallback.append(s)  # no copy, or one without the release's new rules: the shipped bot stands in
 
 
-def _flags(p: BotPrompt) -> tuple:
-    """What a bot may do, set only in the file."""
+def flags(p) -> tuple:
+    """What a bot may do, set only in the file: of a BotPrompt or a Bot."""
     return p.studio, tuple(p.places), p.closed, p.narrates, p.tunes_skills
 
 

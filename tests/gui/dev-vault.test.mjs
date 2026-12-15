@@ -44,3 +44,9 @@ test('a blank ZEN_VAULT in the shell gives way to the .env', () => {
   // the harness keeps a variable the shell set, blank or not, over the .env's: so the script exports the .env's
   assert.equal(devVault({ ZEN_VAULT: ' ' }, scratchEnv('ZEN_VAULT=/elsewhere/vault\n'), home), '/elsewhere/vault');
 });
+
+test('ZEN_ENV_FILE names the .env, as it does for the harness', () => {
+  const moved = scratchEnv('ZEN_VAULT=/custom/vault\n');
+  assert.equal(devVault({ ZEN_ENV_FILE: moved }, scratchEnv(null), home), '');
+  assert.equal(devVault({ ZEN_ENV_FILE: moved, ZEN_VAULT: '' }, scratchEnv(null), home), '/custom/vault');
+});

@@ -744,7 +744,8 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   `skills` is unlisted, `None`, the owner's value if they changed it; unlisted `mcps` count as none); `name` the owner's if they changed it; `studio`,
   `places`, `closed`, `narrates`, `tunes_skills` always the shipped file's. A merge that would not load (`parse`
   refuses it) writes nothing (`invalid`) and is tried again next start; when the release changes those flags, the
-  shipped bot is loaded in place of the copy until then (`fallback`), so a restriction a release adds always holds.
+  shipped bot is loaded in place of the copy until then (`fallback`), and so it is when the copy could not be written,
+  so a restriction a release adds always holds.
 - **Cases.** Until `.shipped/.synced` exists (written once every shipped bot has a base) a copy of a shipped id with no
   base is the owner's edit of that bot, the current shipped file standing in for the base; after it, such a copy is the
   owner's own bot under an id a release has just taken, left alone and the shipped one not installed (`skipped`). A
@@ -752,10 +753,14 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   (`kept`), the base goes. A base with no copy (the owner deleted it) is not put back. A shipped folder that is missing
   or holds no bot changes nothing (`source_missing`). A file that cannot be read or written is `failed`; a shipped bot
   whose copy is missing or unreadable as a result is loaded from the shipped file for that run (`fallback`). A shipped
-  file that does not parse is `failed`, never read as removed. A base that cannot be read is replaced by the shipped
-  file, as on a first sync: a copy is the owner's edit of that release, and a copy the owner deleted stays deleted.
+  file that does not parse is `failed`, never read as removed. A base that cannot be read is treated as on a first
+  sync: the copy is the owner's edit of that release and is merged with it (so it takes the release's flags), and a
+  copy the owner deleted stays deleted.
 - **Saving** (`api._persist`, every create, edit and fit confirm): writes `<vault>-bots/<id>.md`; a new bot never takes
-  a shipped id; skill refs in the file the catalog could not load are kept, since the app never shows them.
+  a shipped id; skill refs in the file the catalog could not load are kept, since the app never shows them (not on a
+  `narrates` or `tunes_skills` bot, which may list none). Saving a bot the shipped file stood in for (the file does not
+  parse, or its flags are not the loaded bot's) first moves the file to `<id>.md.replaced-<unix seconds>`, never
+  loaded, so the owner's text is not lost (ledger kind `bots`, event `replaced`).
 - **Reporting.** Ledger kind `bots`, event `sync`, once per start that changed or reported anything: each outcome's ids
   and count (`copied`, `merged`, `clashed`, `removed`, `kept`, `skipped`, `invalid`, `failed`, with `n_<outcome>`) and
   `source_missing`; never prompt text. stderr names each clashed, invalid, failed and skipped id; a `bots` entry that cannot
@@ -769,7 +774,8 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   choice and is kept; only releases after that first sync are merged into it. A clash keeps the owner's lines and drops the release's change to those lines for good (the ledger
   names the bot). As in git, changes to adjacent lines (no unchanged line between them) count as both sides changing
   the same lines: a clash. Every write is tmp-then-replace, the copy before the base; a crash between the two merges again
-  next start with the same result, and a copy left with no base that equals the shipped file is adopted, not skipped.
+  next start, usually to the same result, though in repetitive text a line the release added can be added twice (a
+  diff3 is not idempotent), and a copy left with no base that equals the shipped file is adopted, not skipped.
   Lines are matched with `difflib.SequenceMatcher`, not a longest common subsequence: in repetitive text where both
   sides changed, a clash can keep a duplicated line. A `skipped`, `invalid` or `failed` bot is reported again at every
   start. `mcps` unlisted and `mcps: []` merge as the same thing. A release that pins a skill (`always_skills`, as the

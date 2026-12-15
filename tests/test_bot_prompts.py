@@ -585,3 +585,24 @@ def test_a_ledger_that_cannot_be_written_does_not_stop_the_start(monkeypatch, va
     monkeypatch.setattr(Ledger, "append", append)
     h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped))
     assert "a" in h.bots
+
+
+async def test_saving_a_stand_in_keeps_the_owners_copy_and_writes_a_file_that_loads(monkeypatch, vault: Path,
+                                                                                    tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "n", "N")
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped)
+    build_harness(cfg)
+    mine = user_bots_dir(vault) / "n.md"
+    mine.write_text("---\nname: N\nrole: Mine\nskills: [x]\n---\nMy own words.\n", encoding="utf-8")
+    (shipped / "n.md").write_text("---\nname: N\nrole: Role of N\nnarrates: true\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(cfg)
+    assert h.bots["n"].narrates  # the shipped bot stands in
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
+        assert (await c.patch("/bots/n", json={"name": "Renamed"})).status_code == 200
+    saved = parse(mine.read_text(encoding="utf-8"), "n")  # it loads: no skill ref beside narrates
+    assert saved.name == "Renamed" and saved.narrates and not saved.skills
+    kept = list(user_bots_dir(vault).glob("n.md.replaced-*"))
+    assert len(kept) == 1 and "My own words." in kept[0].read_text(encoding="utf-8")
+    assert [p.id for p in load_dir(user_bots_dir(vault))] == ["n"]  # the kept copy is not loaded as a bot
