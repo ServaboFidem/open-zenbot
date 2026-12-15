@@ -109,7 +109,13 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
     try:
         base = _read(base_file)
     except (OSError, ValueError, yaml.YAMLError):
-        base = None  # an unreadable base is taken as none: the owner's copy is merged against the release itself
+        # an unreadable base: the release stands in for it, as on a first run, so a copy is the owner's edit of this
+        # release and a copy the owner deleted stays deleted; never "absent", which would skip the bot or put it back
+        try:
+            _write(base_file, s_text)
+        except OSError:
+            report.failed.append(bot_id)
+        return
     try:
         if owner is None:
             if base is None:
@@ -133,6 +139,8 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
             parse(out, bot_id)
         except ValueError:
             report.invalid.append(bot_id)
+            if _flags(owner[1]) != _flags(s):
+                report.fallback.append(s)  # the release changed what the bot may do: its rules hold, not the old copy's
             return
         edited = out != render(owner[1])
         if edited:
@@ -146,6 +154,11 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
         report.failed.append(bot_id)
         if not owner_file.is_file():
             report.fallback.append(s)
+
+
+def _flags(p: BotPrompt) -> tuple:
+    """What a bot may do, set only in the file."""
+    return p.studio, tuple(p.places), p.closed, p.narrates, p.tunes_skills
 
 
 def _dropped(base_file: Path, owner_file: Path, report: SyncReport) -> None:

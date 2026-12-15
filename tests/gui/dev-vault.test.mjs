@@ -39,3 +39,8 @@ test('the .env is read into a copy, never the given environment', () => {
   devVault(env, scratchEnv('OTHER=1\n'), home);
   assert.deepEqual(env, {});
 });
+
+test('a blank ZEN_VAULT in the shell gives way to the .env', () => {
+  // the harness keeps a variable the shell set, blank or not, over the .env's: so the script exports the .env's
+  assert.equal(devVault({ ZEN_VAULT: ' ' }, scratchEnv('ZEN_VAULT=/elsewhere/vault\n'), home), '/elsewhere/vault');
+});

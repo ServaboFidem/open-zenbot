@@ -1,6 +1,7 @@
 """A three-way merge of one bot prompt: the new shipped file, the shipped file last merged (the base) and the owner's
 copy in <vault>-bots/. What only one side changed comes from that side; where both changed the same lines the owner's
-lines are kept and the merge reports a clash. No conflict markers are ever written: they would reach the model."""
+lines are kept and the merge reports a clash. As in git, changes to adjacent lines (no unchanged line between them)
+count as one change by both sides. No conflict markers are ever written: they would reach the model."""
 
 from __future__ import annotations
 

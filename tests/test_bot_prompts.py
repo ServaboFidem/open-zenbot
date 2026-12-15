@@ -557,3 +557,31 @@ async def test_a_skill_tuner_takes_no_task(monkeypatch, vault: Path, tmp_path: P
         r = await c.patch("/bots/skill-tuner", json={"instructions": "Go now."})
         assert r.status_code == 200 and r.json()["tunes_skills"] is True
     assert load_dir(prompts)[0].tunes_skills is True or load_dir(h.config.bots_write_dir)[0].tunes_skills is True
+
+
+def test_a_release_that_restricts_a_bot_holds_when_the_merge_fails(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "n", "N")
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped)
+    build_harness(cfg)
+    (user_bots_dir(vault) / "n.md").write_text("---\nname: N\nrole: Mine\nskills: [x]\n---\nGo.\n", encoding="utf-8")
+    (shipped / "n.md").write_text("---\nname: N\nrole: Role of N\nnarrates: true\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(cfg)
+    assert h.bots["n"].narrates  # the copy without the new flag is not what loads
+
+
+def test_a_ledger_that_cannot_be_written_does_not_stop_the_start(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "a", "A")
+    real = Ledger.append
+
+    def append(self, kind, *a, **k):
+        if str(kind) == "bots":
+            raise OSError("disk full")
+        return real(self, kind, *a, **k)
+
+    monkeypatch.setattr(Ledger, "append", append)
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped))
+    assert "a" in h.bots

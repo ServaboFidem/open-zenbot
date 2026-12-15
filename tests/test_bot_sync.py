@@ -154,6 +154,21 @@ def test_a_merge_that_does_not_parse_changes_nothing(dirs):
     report = sync(shipped, installed)
     assert report.invalid == ["n"]
     assert (mine.read_bytes(), base.read_bytes()) == before
+    # the release changed what the bot may do: its rules hold this run, not the older copy's
+    assert [p.id for p in report.fallback] == ["n"] and report.fallback[0].narrates
+
+
+def test_an_invalid_merge_that_changes_no_flag_keeps_the_copy(dirs, monkeypatch):
+    shipped, installed = dirs
+    _write(shipped, "n")
+    sync(shipped, installed)
+    _write(installed, "n", body="Mine.")
+    _write(shipped, "n", role="Helps more.")
+    real = bot_sync.parse
+    monkeypatch.setattr(bot_sync, "parse", lambda text, i: (_ for _ in ()).throw(ValueError("no"))
+                        if "Helps more." in text and "Mine." in text else real(text, i))
+    report = sync(shipped, installed)
+    assert report.invalid == ["n"] and report.fallback == []
 
 
 def test_a_missing_or_empty_shipped_folder_changes_nothing(dirs, tmp_path: Path):
@@ -234,3 +249,32 @@ def test_a_new_bot_whose_base_write_failed_is_adopted_next_start(dirs, monkeypat
     _write(shipped, "new", body="Do it.\nThen check.")
     assert sync(shipped, installed).merged == ["new"]
     assert _read(installed / "new.md").instructions == "Do it.\nThen check."
+
+
+def test_an_unreadable_base_is_replaced_by_the_release_and_the_copy_kept(dirs):
+    shipped, installed = dirs
+    _write(shipped, "a")
+    sync(shipped, installed)
+    mine = _write(installed, "a", body="My way.")
+    base = installed / ".shipped" / "a.md"
+    base.write_text("---\n: : broken\n", encoding="utf-8")
+    _write(shipped, "a", role="Helps more.")
+    report = sync(shipped, installed)
+    assert report.skipped == [] and report.failed == []
+    assert _read(mine).instructions == "My way."  # taken as the owner's edit of this release, as on a first run
+    assert base.read_text(encoding="utf-8") == (shipped / "a.md").read_text(encoding="utf-8")
+    _write(shipped, "a", role="Helps more.", skills=["s"])
+    report = sync(shipped, installed)  # the next release merges against a good base again
+    assert report.merged == ["a"]
+    assert (_read(mine).skills, _read(mine).instructions) == (["s"], "My way.")
+
+
+def test_an_unreadable_base_does_not_bring_back_a_deleted_copy(dirs):
+    shipped, installed = dirs
+    _write(shipped, "a")
+    sync(shipped, installed)
+    (installed / "a.md").unlink()
+    (installed / ".shipped" / "a.md").write_text("---\n: : broken\n", encoding="utf-8")
+    report = sync(shipped, installed)
+    assert report.copied == [] and not (installed / "a.md").exists()
+    assert _read(installed / ".shipped" / "a.md").name == "Bot"

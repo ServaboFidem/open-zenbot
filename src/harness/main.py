@@ -106,7 +106,8 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
 
 def _bot_prompts(config: HarnessConfig, ledger: Ledger) -> list:
     """Bring <vault>-bots/ up to date from the shipped folder, then load bots from <vault>-bots/ only. A shipped bot
-    whose copy could not be written or read stands in for this run."""
+    whose copy could not be written or read stands in for this run, and so does one whose release changed what the bot
+    may do but could not be merged into the copy."""
     from src.memory.ledger import Kind
 
     from .bot_sync import sync
@@ -118,14 +119,20 @@ def _bot_prompts(config: HarnessConfig, ledger: Ledger) -> list:
         print(f"bots: the sync from {config.bot_prompts_dir} failed ({type(e).__name__}); loading {installed} as it is",
               file=sys.stderr)
         report = None
+    standing_in = {p.id for p in report.fallback} if report is not None else set()
     if report is not None and report.changed():
-        ledger.append(Kind.bots, "", "", event="sync", **report.counts())
+        try:
+            ledger.append(Kind.bots, "", "", event="sync", **report.counts())
+        except Exception as e:  # the bots are synced already: a ledger that cannot be written does not stop the start
+            print(f"bots: the sync could not be written to the ledger ({type(e).__name__})", file=sys.stderr)
         if report.source_missing:
             print(f"bots: no shipped bots in {config.bot_prompts_dir}; loading {installed} as it is", file=sys.stderr)
         for bot_id in report.clashed:
             print(f"bots: {bot_id}: kept your text where the release changed the same lines", file=sys.stderr)
         for bot_id in report.invalid:
-            print(f"bots: {bot_id}: the release could not be merged into your copy; it was left as it is", file=sys.stderr)
+            print(f"bots: {bot_id}: the release could not be merged into your copy; it was left as it is"
+                  + ("; the release changes what the bot may do, so the shipped bot is used until then"
+                     if bot_id in standing_in else ""), file=sys.stderr)
         for bot_id in report.failed:
             print(f"bots: {bot_id}: could not be read or written", file=sys.stderr)
         for bot_id in report.skipped:
@@ -135,7 +142,7 @@ def _bot_prompts(config: HarnessConfig, ledger: Ledger) -> list:
         print(f"{installed.name}: skipped {err}", file=sys.stderr)
     by_id = {p.id: p for p in found}
     for p in report.fallback if report is not None else []:
-        by_id.setdefault(p.id, p)
+        by_id[p.id] = p  # over the copy: it is missing, unreadable, or lacks rules the release added
     return list(by_id.values())
 
 
