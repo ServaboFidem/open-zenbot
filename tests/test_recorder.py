@@ -348,7 +348,7 @@ async def test_draft_never_overwrites_a_foreign_skill_and_reports_the_catalog_re
     assert second.state == SkillState.added and catalog.skill("export-csv").use == "u2"
 
 
-# -- user skills beside the vault (ZEN_USER_CONTENT) --------------------------------
+# -- user skills beside the vault --------------------------------
 
 
 def _skill_file(folder: Path, slug: str, use: str) -> None:
@@ -366,7 +366,7 @@ def test_user_skills_win_over_shipped_on_the_same_slug(monkeypatch, vault: Path,
     _skill_file(shipped, "x", "shipped")
     _skill_file(user_skills_dir(vault), "x", "mine")
     _skill_file(user_skills_dir(vault), "y", "also mine")
-    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=shipped, bot_prompts_dir=tmp_path / "none", user_content=True))
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=shipped, bot_prompts_dir=tmp_path / "none"))
     assert h.catalog.skill("x").use == "mine"
     assert h.catalog.skill("y") is not None
 
@@ -387,7 +387,7 @@ async def test_a_recorded_skill_is_drafted_into_the_user_folder(vault: Path, tmp
     from src.vault_settings import user_skills_dir
 
     shipped = tmp_path / "shipped"
-    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=shipped, user_content=True)
+    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=shipped)
     body = await _draft_via_api(cfg, tmp_path, Catalog())
     assert body["state"] == "added"
     assert (user_skills_dir(vault) / body["slug"] / "SKILL.md").is_file()
@@ -404,7 +404,7 @@ async def test_a_recorded_skill_never_replaces_a_shipped_skill_of_the_same_slug(
     catalog = Catalog()
     for r in load_dir(shipped):
         catalog.add_skill(r.skill)
-    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=shipped, user_content=True)
+    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=shipped)
     body = await _draft_via_api(cfg, tmp_path, catalog)
     assert body["state"] == "added" and body["slug"] == "export-invoices-2"
     assert catalog.skill("export-invoices").use == "shipped"
@@ -418,7 +418,7 @@ async def test_a_recorded_skill_never_replaces_a_shipped_skill_of_the_same_slug(
     assert second.read_text(encoding="utf-8") == before
 
 
-async def test_draft_never_takes_a_shipped_slug_with_user_content_off(vault: Path, tmp_path: Path):
+async def test_draft_never_takes_a_shipped_slug(vault: Path, tmp_path: Path):
     shipped = tmp_path / "skills" / "export-invoices"
     shipped.mkdir(parents=True)
     (shipped / "SKILL.md").write_text("---\nname: Shipped export\nuse: Export.\n---\nBody\n", encoding="utf-8")
@@ -427,7 +427,7 @@ async def test_draft_never_takes_a_shipped_slug_with_user_content_off(vault: Pat
     shipped_skill = load_skill(shipped).skill
     shipped_skill.slug = "export-invoices"
     catalog.add_skill(shipped_skill)
-    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=tmp_path / "skills", user_content=False)
+    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=tmp_path / "skills")
     h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=catalog, recorder_driver=FakeDriver())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
         await c.post("/recorder/start", json={"name": "export invoices"})
@@ -455,7 +455,7 @@ async def test_a_recorded_skill_never_takes_a_discovered_skills_slug_or_name(vau
     for r in load_dir(disc):
         catalog.add_skill(r.skill)
     found = catalog.skill("export-invoices")
-    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=tmp_path / "shipped", user_content=True)
+    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path, skills_dir=tmp_path / "shipped")
     driver = FakeDriver()
     h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=catalog, recorder_driver=driver)
     bot = Bot("B", "r", "", id="b")

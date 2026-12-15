@@ -103,10 +103,10 @@ async def test_api_create_and_patch_persist_the_prompt_file(vault: Path, tmp_pat
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
         r = await c.post("/bots", json={"name": "Writer", "role": "Write things", "instructions": "Short sentences."})
         assert r.status_code == 201 and r.json()["id"] == "writer"
-        assert (prompts / "writer.md").exists()
+        assert (user_bots_dir(vault) / "writer.md").exists() and not prompts.exists()
         r = await c.patch("/bots/writer", json={"instructions": "Shorter."})
         assert r.status_code == 200
-    back = {p.id: p for p in load_dir(prompts)}
+    back = {p.id: p for p in load_dir(user_bots_dir(vault))}
     assert back["writer"].instructions == "Shorter." and back["writer"].role == "Write things"
 
 
@@ -135,12 +135,12 @@ async def test_build_harness_and_the_api_keep_a_bots_own_servers(monkeypatch, va
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
         r = await c.patch("/bots/dark", json={"instructions": "Go now."})  # what the GUI sends: no mcps key
         assert r.status_code == 200 and r.json()["mcps"] == ["files", "magick"]
-        assert load_dir(prompts)[0].mcps == ["files", "magick"]
+        assert {p.id: p for p in load_dir(user_bots_dir(vault))}["dark"].mcps == ["files", "magick"]
         r = await c.patch("/bots/dark", json={"mcps": ["magick"]})
-        assert r.json()["mcps"] == ["magick"] and load_dir(prompts)[0].mcps == ["magick"]
+        assert r.json()["mcps"] == ["magick"] and {p.id: p for p in load_dir(user_bots_dir(vault))}["dark"].mcps == ["magick"]
         r = await c.post("/bots", json={"name": "Scout", "role": "Look", "mcps": ["files"]})
         assert r.status_code == 201 and r.json()["mcps"] == ["files"]
-    assert {p.id: p.mcps for p in load_dir(prompts)}["scout"] == ["files"]
+    assert {p.id: p.mcps for p in load_dir(user_bots_dir(vault))}["scout"] == ["files"]
 
 
 def test_every_bot_speaks_in_the_shared_voice_last():
@@ -280,56 +280,68 @@ def _bot_file(folder: Path, stem: str, name: str) -> None:
     (folder / f"{stem}.md").write_text(f"---\nname: {name}\nrole: Role of {name}\nskills: []\n---\nGo.\n", encoding="utf-8")
 
 
-def test_user_bots_load_after_shipped_and_win_on_the_same_id(monkeypatch, vault: Path, tmp_path: Path):
+def _quiet(monkeypatch) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
+
+
+def test_bots_load_from_the_vaults_folder_after_sync(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
     shipped = tmp_path / "shipped"
     _bot_file(shipped, "a", "Shipped A")
     _bot_file(shipped, "b", "Shipped B")
     _bot_file(user_bots_dir(vault), "a", "My A")
     _bot_file(user_bots_dir(vault), "c", "C")
-    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped, user_content=True)
-    h = build_harness(cfg)
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped))
     assert {b.id: b.name for b in h.bots.values()} == {"a": "My A", "b": "Shipped B", "c": "C"}
-
-
-async def _patch_b(vault: Path, shipped: Path, user_content: bool) -> None:
-    cfg = HarnessConfig(vault_root=vault, skills_dir=vault.parent / "skills", bot_prompts_dir=shipped, user_content=user_content)
-    cfg.validate()
-    h = Harness(config=cfg, provider=None, ledger=Ledger(vault), catalog=Catalog())
-    for p in load_dir(shipped):
-        from src.harness.bot import Bot
-        h.add_bot(Bot(p.name, p.role, p.instructions, id=p.id))
-    transport = httpx.ASGITransport(app=create_app(h))
-    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
-        r = await c.patch("/bots/b", json={"role": "A new role"})
-        assert r.status_code == 200
-
-
-async def test_saving_a_bot_writes_the_user_folder_never_the_shipped_one(vault: Path, tmp_path: Path):
-    shipped = tmp_path / "shipped"
-    _bot_file(shipped, "b", "Shipped B")
-    before = (shipped / "b.md").read_text()
-    await _patch_b(vault, shipped, True)
     assert (user_bots_dir(vault) / "b.md").is_file()
-    assert (shipped / "b.md").read_text() == before
 
 
-async def test_without_user_content_bots_save_where_they_always_did(vault: Path, tmp_path: Path):
+async def test_saving_a_bot_never_writes_the_shipped_folder(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
     shipped = tmp_path / "shipped"
     _bot_file(shipped, "b", "Shipped B")
-    before = (shipped / "b.md").read_text()
-    await _patch_b(vault, shipped, False)
-    assert (shipped / "b.md").read_text() != before
-    assert not user_bots_dir(vault).exists()
+    before = (shipped / "b.md").read_bytes()
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
+        assert (await c.patch("/bots/b", json={"role": "A new role"})).status_code == 200
+    assert (shipped / "b.md").read_bytes() == before
+    assert parse((user_bots_dir(vault) / "b.md").read_text(encoding="utf-8"), "b").role == "A new role"
 
 
-async def test_a_new_bot_never_takes_a_shipped_bots_id_in_user_content_mode(monkeypatch, vault: Path, tmp_path: Path):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
+async def test_saving_keeps_refs_the_catalog_lacks(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
+    skills = tmp_path / "skills"
+    (skills / "present").mkdir(parents=True)
+    (skills / "present" / "SKILL.md").write_text("---\nname: Present\nuse: Here.\n---\nBody\n", encoding="utf-8")
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "b", "B")
+    mine = user_bots_dir(vault)
+    mine.mkdir(parents=True)
+    (mine / "b.md").write_text("---\nname: B\nrole: Mine\nskills: [present, gone]\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=skills, bot_prompts_dir=shipped))
+    assert [s.slug for s in h.bots["b"].skills] == ["present"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
+        assert (await c.patch("/bots/b", json={"role": "Still mine"})).status_code == 200
+    assert parse((mine / "b.md").read_text(encoding="utf-8"), "b").skills == ["present", "gone"]
+
+
+def test_the_sync_is_in_the_ledger_without_text(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    shipped.mkdir()
+    (shipped / "a.md").write_text("---\nname: A\nrole: R\nskills: []\n---\nA private plan.\n", encoding="utf-8")
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped))
+    entries = [e for e in h.ledger.tail(50, kind="bots") if e.data.get("event") == "sync"]
+    assert len(entries) == 1 and entries[0].data["copied"] == ["a"]
+    assert "private plan" not in repr(entries[0].data)
+
+
+async def test_a_new_bot_never_takes_a_shipped_bots_id(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
     shipped = tmp_path / "shipped"
     _bot_file(shipped, "designer", "Designer")
-    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped, user_content=True)
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped)
     h = build_harness(cfg)
     transport = httpx.ASGITransport(app=create_app(h))
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
@@ -545,3 +557,52 @@ async def test_a_skill_tuner_takes_no_task(monkeypatch, vault: Path, tmp_path: P
         r = await c.patch("/bots/skill-tuner", json={"instructions": "Go now."})
         assert r.status_code == 200 and r.json()["tunes_skills"] is True
     assert load_dir(prompts)[0].tunes_skills is True or load_dir(h.config.bots_write_dir)[0].tunes_skills is True
+
+
+def test_a_release_that_restricts_a_bot_holds_when_the_merge_fails(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "n", "N")
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped)
+    build_harness(cfg)
+    (user_bots_dir(vault) / "n.md").write_text("---\nname: N\nrole: Mine\nskills: [x]\n---\nGo.\n", encoding="utf-8")
+    (shipped / "n.md").write_text("---\nname: N\nrole: Role of N\nnarrates: true\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(cfg)
+    assert h.bots["n"].narrates  # the copy without the new flag is not what loads
+
+
+def test_a_ledger_that_cannot_be_written_does_not_stop_the_start(monkeypatch, vault: Path, tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "a", "A")
+    real = Ledger.append
+
+    def append(self, kind, *a, **k):
+        if str(kind) == "bots":
+            raise OSError("disk full")
+        return real(self, kind, *a, **k)
+
+    monkeypatch.setattr(Ledger, "append", append)
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped))
+    assert "a" in h.bots
+
+
+async def test_saving_a_stand_in_keeps_the_owners_copy_and_writes_a_file_that_loads(monkeypatch, vault: Path,
+                                                                                    tmp_path: Path):
+    _quiet(monkeypatch)
+    shipped = tmp_path / "shipped"
+    _bot_file(shipped, "n", "N")
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=shipped)
+    build_harness(cfg)
+    mine = user_bots_dir(vault) / "n.md"
+    mine.write_text("---\nname: N\nrole: Mine\nskills: [x]\n---\nMy own words.\n", encoding="utf-8")
+    (shipped / "n.md").write_text("---\nname: N\nrole: Role of N\nnarrates: true\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(cfg)
+    assert h.bots["n"].narrates  # the shipped bot stands in
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
+        assert (await c.patch("/bots/n", json={"name": "Renamed"})).status_code == 200
+    saved = parse(mine.read_text(encoding="utf-8"), "n")  # it loads: no skill ref beside narrates
+    assert saved.name == "Renamed" and saved.narrates and not saved.skills
+    kept = list(user_bots_dir(vault).glob("n.md.replaced-*"))
+    assert len(kept) == 1 and "My own words." in kept[0].read_text(encoding="utf-8")
+    assert [p.id for p in load_dir(user_bots_dir(vault))] == ["n"]  # the kept copy is not loaded as a bot

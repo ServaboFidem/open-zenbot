@@ -93,7 +93,6 @@ test('start spawns the venv python in the harness folder with the managed enviro
   assert.deepEqual([cmd, args, opts.cwd], [paths.python, ['-m', 'src.harness.main', '--token-stdin'], paths.harness]);
   assert.equal(opts.detached, true);
   assert.equal(opts.windowsHide, true);
-  assert.equal(opts.env.ZEN_USER_CONTENT, '1');
   assert.equal(opts.env.ZEN_PORT, '8765');
   assert.equal(opts.env.ZEN_HARNESS_URL, 'http://127.0.0.1:8765');
   assert.equal(opts.env.ZEN_ENV_FILE, paths.envFile);

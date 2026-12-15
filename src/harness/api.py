@@ -25,6 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
+import yaml
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -79,7 +80,8 @@ from src.skills.loader import SkillConfig, _slugify
 
 from .approvals import ApprovalStore
 from .bot import Bot
-from .bot_prompts import BotPrompt, save as save_bot_prompt
+from .bot_prompts import BotPrompt, parse as parse_bot_prompt, save as save_bot_prompt
+from .bot_sync import flags as bot_flags
 from . import mcp_keys
 from .host_deps import refresh_windows_path
 from .mcp_client import McpRegistry, load_config as load_mcp_config
@@ -4371,11 +4373,31 @@ def create_app(h: Harness) -> FastAPI:
 
 
 def _persist(h: Harness, bot: Bot) -> None:
-    """The bot's identity lives in bot-prompts/<id>.md; a new bot gets its id from the file name."""
-    taken: set[str] = set()
-    if h.config.user_content:  # the user's folder is empty of shipped ids: a new bot must not take one, or it would shadow it
-        taken = set(h.bots) | {f.stem for f in h.config.bot_prompts_dir.glob("*.md")} if h.config.bot_prompts_dir.is_dir() else set(h.bots)
-    p = save_bot_prompt(h.config.bots_write_dir, BotPrompt(id=bot.id, name=bot.name, role=bot.role, instructions=bot.instructions, skills=[s.slug for s in bot.skills], mcps=list(bot.mcps) or None, studio=bot.studio, places=list(bot.places), closed=bot.closed, narrates=bot.narrates, tunes_skills=bot.tunes_skills, always_skills=list(bot.always_skills)), taken)
+    """The bot's identity lives in <vault>-bots/<id>.md; a new bot gets its id from the file name. A new bot never takes
+    a shipped bot's id (a later sync would read it as that bot), and skill refs the catalog could not load are kept,
+    since the app never shows them, so no edit there means to drop them."""
+    shipped = h.config.bot_prompts_dir
+    taken = set(h.bots) | ({f.stem for f in shipped.glob("*.md")} if shipped.is_dir() else set())
+    skills = [s.slug for s in bot.skills]
+    if bot.id:
+        target = h.config.bots_write_dir / f"{bot.id}.md"
+        stood_in = False  # the bot loaded is not this file (the sync's shipped stand-in): keep the file, never write over it
+        try:
+            old = parse_bot_prompt(target.read_text(encoding="utf-8"), bot.id)
+            stood_in = bot_flags(old) != bot_flags(bot)
+        except FileNotFoundError:
+            old = None
+        except (OSError, ValueError, yaml.YAMLError):
+            old, stood_in = None, True
+        if not (bot.narrates or bot.tunes_skills):  # neither may list skills: a kept ref would make the file not load
+            for ref in (old.skills or []) if old is not None and not stood_in else []:
+                if ref not in skills and h.catalog.skill(ref) is None:
+                    skills.append(ref)
+        if stood_in:
+            kept = target.with_name(f"{target.name}.replaced-{int(time.time())}")
+            os.replace(target, kept)  # not *.md, so never loaded as a bot
+            h.ledger.append(Kind.bots, bot.id, "", event="replaced", kept=kept.name)
+    p = save_bot_prompt(h.config.bots_write_dir, BotPrompt(id=bot.id, name=bot.name, role=bot.role, instructions=bot.instructions, skills=skills, mcps=list(bot.mcps) or None, studio=bot.studio, places=list(bot.places), closed=bot.closed, narrates=bot.narrates, tunes_skills=bot.tunes_skills, always_skills=list(bot.always_skills)), taken)
     bot.id = p.id
 
 
