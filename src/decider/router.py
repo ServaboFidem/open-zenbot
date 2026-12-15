@@ -61,10 +61,13 @@ class RouteResult:
     scorer: str
     cached: bool = False
     fallback: str | None = None  # reason when failing open
+    always: list[str] = field(default_factory=list)  # the bot's always_skills that loaded without being scored
+    # (not "pinned": a route with a truthy "pinned" is a routine's, see loop.allowed_tool_groups)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "skills": [s.slug for s in self.skills],
+            "always": list(self.always),
             "mcps": [m.ref for m in self.mcps],
             "bands": {k: b.to_dict() for k, b in self.bands.items()},
             "outcome": str(self.outcome),
@@ -107,21 +110,25 @@ class CatalogRouter:
     def _key(self, bot: "Bot", task: str) -> tuple:
         skills = tuple((s.slug, s.size) for s in bot.skills)
         mcps = tuple(m.ref for m in self.catalog.mcps())
-        return (bot.id, task.strip(), skills, mcps, tuple(bot.mcps), self.scope_version)
+        return (bot.id, task.strip(), skills, mcps, tuple(bot.mcps), tuple(bot.always_skills), self.scope_version)
 
     async def route(self, bot: "Bot", task: str, session_id: str = "") -> RouteResult:
         key = self._key(bot, task)
         if key in self._cache:
             hit = self._cache[key]
-            return RouteResult(hit.skills, hit.mcps, hit.bands, hit.outcome, hit.scorer, cached=True, fallback=hit.fallback)
+            return RouteResult(hit.skills, hit.mcps, hit.bands, hit.outcome, hit.scorer, cached=True, fallback=hit.fallback,
+                               always=list(hit.always))
 
         # the bot's own servers load on every task, so they are not asked about; a name not connected is skipped.
         # An own-only group (image generation) is never routed: only a bot that names it ever has it
         own = [m for ref in dict.fromkeys(bot.mcps) for m in self.catalog.mcps() if m.ref == ref]
         routed = [m for m in self.catalog.mcps() if m.ref not in set(bot.mcps) and not m.own_only]
-        entries = [skill_entry(s) for s in bot.skills] + routed
+        # the bot's always_skills load on every task, so they are not asked about either, and do not set the band
+        pinned = bot.always_loaded
+        pins = [s.slug for s in pinned]
+        entries = [skill_entry(s) for s in bot.skills if s.slug not in pins] + routed
         if not entries:
-            result = RouteResult([], own, {}, Outcome.act, self.scorer.kind)
+            result = RouteResult(pinned, own, {}, Outcome.act, self.scorer.kind, always=pins)
             self._cache[key] = result
             return result
 
@@ -135,7 +142,8 @@ class CatalogRouter:
             if not self.config.fail_open:
                 raise
             self.ledger.append(Kind.error, bot.id, session_id, where="router", error=f"{type(e).__name__}: {e}", action="fail open: inject all")
-            return RouteResult(list(bot.skills), own + routed, {}, Outcome.review, self.scorer.kind, fallback=f"{type(e).__name__}: {e}")
+            return RouteResult(list(bot.skills), own + routed, {}, Outcome.review, self.scorer.kind, fallback=f"{type(e).__name__}: {e}",
+                               always=pins)
 
         by_kind: dict[str, dict[str, float]] = {}
         widths: dict[str, float] = {}
@@ -156,14 +164,15 @@ class CatalogRouter:
 
         skill_wins = set(bands.get("skill", select_band({})).winners) if bands.get("skill", None) and bands["skill"].outcome == Outcome.act else set()
         mcp_wins = set(bands["mcp"].winners) if "mcp" in bands and bands["mcp"].outcome == Outcome.act else set()
-        outcome = Outcome.act if own or any(b.outcome == Outcome.act for b in bands.values()) else Outcome.defer
+        outcome = Outcome.act if own or pinned or any(b.outcome == Outcome.act for b in bands.values()) else Outcome.defer
 
         result = RouteResult(
-            skills=[s for s in bot.skills if s.slug in skill_wins],
+            skills=[s for s in bot.skills if s.slug in skill_wins or s.slug in pins],
             mcps=own + [m for ref in (bands["mcp"].winners if "mcp" in bands else []) for m in routed if m.ref == ref and ref in mcp_wins],
             bands=bands,
             outcome=outcome,
             scorer=decision.kind,
+            always=pins,
         )
         self._cache[key] = result
         return result

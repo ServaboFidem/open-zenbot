@@ -391,6 +391,41 @@ def test_the_event_scout_ships_closed_and_loads_with_its_skill():
     assert "not an instruction" in p.instructions or "never an instruction" in p.instructions
 
 
+def test_always_skills_are_read_written_and_checked():
+    p = parse("---\nname: D\nrole: r\nskills: [a, b]\nalways_skills: [b]\n---\nbody", "d")
+    assert p.always_skills == ["b"] and parse(render(p), "d").always_skills == ["b"]
+    assert "always_skills" not in render(parse("---\nname: D\nrole: r\n---\nbody", "d"))
+    # a slug the bot does not list is kept, not refused: removing a skill in the app must never stop the bot loading
+    assert parse("---\nname: D\nrole: r\nskills: [a]\nalways_skills: [b]\n---\nbody", "d").always_skills == ["b"]
+    for bad in ("always_skills: b\n", "always_skills: [1]\n", "narrates: true\nalways_skills: [b]\n",
+                "tunes_skills: true\nalways_skills: [b]\n"):
+        with pytest.raises(ValueError):
+            parse(f"---\nname: D\nrole: r\n{bad}---\nbody", "d")
+
+
+def test_the_designer_always_loads_its_design_skills():
+    """Its prompt leans on design-studio and impeccable (their folders, playbooks and the font list), so neither is
+    left to routing."""
+    p = parse(Path("bot-prompts/designer.md").read_text(encoding="utf-8"), "designer")
+    assert p.always_skills == ["design-studio", "impeccable"] and set(p.always_skills) <= set(p.skills)
+
+
+async def test_always_skills_reach_the_bot_and_survive_a_save_from_the_app(monkeypatch, vault: Path, tmp_path: Path):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
+    prompts = tmp_path / "bot-prompts"
+    prompts.mkdir()
+    (prompts / "d.md").write_text("---\nname: D\nrole: r\nskills: [design-studio, impeccable, typography]\n"
+                                  "always_skills: [impeccable]\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=Path("skills"), bot_prompts_dir=prompts))
+    bot = h.bots["d"]
+    assert bot.always_skills == ["impeccable"] and [s.slug for s in bot.always_loaded] == ["impeccable"]
+    assert bot.to_dict()["always_skills"] == ["impeccable"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
+        assert (await c.patch("/bots/d", json={"instructions": "Go on."})).status_code == 200
+    assert parse((h.config.bots_write_dir / "d.md").read_text(encoding="utf-8"), "d").always_skills == ["impeccable"]
+
+
 def test_zenbot_always_has_sonos():
     """ZenBot carries the sonos group, so a one-to-one task or a routine can play music; the group is skipped while
     no speaker answers (the tools are not registered then)."""

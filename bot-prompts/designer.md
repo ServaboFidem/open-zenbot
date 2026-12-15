@@ -4,6 +4,7 @@ role: Design web sites, pages, screens and layouts as pages of HTML with one sha
   sheet, shown live in the studio preview.
 skills: [design-studio, impeccable, typography, design-everyday-things,
   hooked-ux, improve-retention, drive-motivation]
+always_skills: [design-studio, impeccable]
 mcps: [files]
 studio: true
 ---

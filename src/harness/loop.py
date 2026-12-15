@@ -183,7 +183,9 @@ class TaskLoop:
                 session.error = f"Routine skill '{missing}' is not attached to {bot.id}."
                 self.ledger.append(Kind.error, bot.id, session.id, error=session.error)
                 return
+            # the routine's skills, then any of the bot's always_skills it did not name
             pinned = [by_slug[slug] for slug in session.pinned_skills]
+            pinned += [s for s in bot.always_loaded if s.slug not in session.pinned_skills]
             # no router runs, so name the servers here: the bot's own, plus any whose tools a pinned skill lists
             groups = list(dict.fromkeys([*bot.mcps, *(g for s in pinned for name in s.access
                                                       if (g := self.tools.group_of(name)))]))

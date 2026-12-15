@@ -165,6 +165,43 @@ async def test_own_servers_load_when_nothing_else_is_scored(ledger: Ledger):
     assert [m.ref for m in res.mcps] == ["files"] and not scorer.requests
 
 
+async def test_a_bots_always_skills_load_on_every_task_and_are_not_scored(bot: Bot, ledger: Ledger):
+    bot.always_skills = ["plan", "brief"]
+    scorer = MockScorer(fit_by_name({"brief": 0.99, "plan": 0.99, "update": 0.6, "recipe": 0.05}))
+    res = await CatalogRouter(scorer, Catalog(), ledger).route(bot, "weekly update")
+    assert set(scorer.requests[0].questions) == {"skill:update", "skill:recipe"}  # the band is the rest's alone
+    assert [s.slug for s in res.skills] == ["brief", "update", "plan"]  # the bot's order
+    assert res.always == ["brief", "plan"] and res.to_dict()["always"] == ["brief", "plan"]
+    assert "pinned" not in res.to_dict()  # that key marks a routine's route (loop.allowed_tool_groups)
+    assert res.outcome == Outcome.act
+
+
+async def test_always_skills_load_when_nothing_else_wins_or_is_scored(bot: Bot, ledger: Ledger):
+    bot.always_skills = ["brief"]
+    low = await CatalogRouter(MockScorer(fit_by_name({})), Catalog(), ledger).route(bot, "unrelated")
+    assert [s.slug for s in low.skills] == ["brief"] and low.outcome == Outcome.act
+    bot.always_skills = ["brief", "update", "plan", "recipe"]
+    scorer = MockScorer(fit_by_name({}))
+    every = await CatalogRouter(scorer, Catalog(), ledger).route(bot, "t")
+    assert [s.slug for s in every.skills] == ["brief", "update", "plan", "recipe"] and not scorer.requests
+
+
+async def test_an_always_skill_the_bot_lacks_is_ignored(bot: Bot, ledger: Ledger):
+    bot.always_skills = ["gone", "brief"]
+    scorer = MockScorer(fit_by_name({"update": 0.9}))
+    res = await CatalogRouter(scorer, Catalog(), ledger).route(bot, "t")
+    assert [s.slug for s in res.skills] == ["brief", "update"] and res.always == ["brief"]
+
+
+async def test_changing_the_always_skills_routes_again(bot: Bot, ledger: Ledger):
+    scorer = MockScorer(fit_by_name({"update": 0.9}))
+    r = CatalogRouter(scorer, Catalog(), ledger)
+    await r.route(bot, "t")
+    bot.always_skills = ["recipe"]
+    res = await r.route(bot, "t")
+    assert not res.cached and [s.slug for s in res.skills] == ["update", "recipe"]
+
+
 async def test_score_reused_until_task_catalog_or_scope_changes(bot: Bot, ledger: Ledger):
     scorer = MockScorer(fit_by_name({"brief": 0.9}))
     r = CatalogRouter(scorer, Catalog(), ledger)

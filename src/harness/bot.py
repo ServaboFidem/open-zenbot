@@ -47,6 +47,12 @@ class Bot:
     closed: bool = False  # the bot file's `closed`: only the tools of `mcps`, whatever the router or a skill adds
     narrates: bool = False  # the bot file's `narrates`: the Narrator, asked directly to rewrite replies for speech; takes no task
     tunes_skills: bool = False  # the bot file's `tunes_skills`: SkillTuner, asked directly while ZenBot dreams; takes no task
+    always_skills: list[str] = field(default_factory=list)  # the bot file's `always_skills`: slugs loaded on every task, not routed
+
+    @property
+    def always_loaded(self) -> list[Skill]:
+        """The attached skills `always_skills` names, in the bot's order; a slug the bot lacks is ignored."""
+        return [s for s in self.skills if s.slug in self.always_skills]
 
     @property
     def asked_directly(self) -> bool:
@@ -114,4 +120,5 @@ class Bot:
             "closed": self.closed,
             "narrates": self.narrates,
             "tunes_skills": self.tunes_skills,
+            "always_skills": list(self.always_skills),
         }
