@@ -283,3 +283,41 @@ def test_keep_before_replaces_a_stale_link_without_writing_through_it(tmp_path):
     (d / ".versions" / "before-2.index.html").symlink_to(target)
     kept = keep_before(tmp_path, live, 2, b"<p>now</p>")
     assert not kept.is_symlink() and kept.read_bytes() == b"<p>now</p>" and target.read_bytes() == b"outside"
+
+
+def _fonts(tmp_path):
+    import json
+    root = tmp_path / "fonts"
+    (root / "good").mkdir(parents=True)
+    (root / "good" / "a.woff2").write_bytes(b"wOF2" + b"x" * 20)
+    (root / "catalog.json").write_text(json.dumps({"families": [{"family": "good", "name": "Good", "category": "sans", "character": "c", "files": [{"file": "a.woff2"}]}]}))
+    return root
+
+
+def test_embed_notes_name_fonts_left_out(tmp_path):
+    d, live = _site(tmp_path)
+    (d / "styles.css").write_text('@font-face{src:url("zen-font:good/a.woff2")}@font-face{src:url("zen-font:nope/a.woff2")}', encoding="utf-8")
+    notes = embed_notes(tmp_path, live, fonts=_fonts(tmp_path))
+    assert "zen-font:nope/a.woff2: not in the font library" in notes and not any("good/" in n for n in notes)
+    assert embed_notes(tmp_path, live) == []
+
+
+def test_embed_notes_read_the_pages_own_style_without_a_styles_file(tmp_path):
+    d, live = _site(tmp_path, html='<style>@font-face{src:url(zen-font:nope/b.woff2)}</style>')
+    assert embed_notes(tmp_path, live, fonts=_fonts(tmp_path)) == ["zen-font:nope/b.woff2: not in the font library"]
+
+
+def test_embed_notes_budget_counts_the_sheet_inlined(tmp_path):
+    fonts = _fonts(tmp_path)
+    d, live = _site(tmp_path, html='<link rel="stylesheet" href="styles.css"><p>hi</p>')
+    ref = 'url("zen-font:good/a.woff2")'
+    pad = "/*" + "x" * 100 + "*/"
+    d.joinpath("styles.css").write_text(f"@font-face{{src:{ref}}}{pad}", encoding="utf-8")
+    b64 = len(__import__("base64").b64encode(b"wOF2" + b"x" * 20))
+    sheet_len = len(d.joinpath("styles.css").read_bytes())
+    page_len = len(live.read_bytes())
+    # room for the font beside the page alone, but not beside the page with the sheet inlined
+    filler = BRIDGE_MAX_BYTES - page_len - b64 - 10
+    live.write_text(live.read_text() + "<!--" + "y" * (filler - 7) + "-->", encoding="utf-8")
+    assert len(live.read_bytes()) + b64 <= BRIDGE_MAX_BYTES < len(live.read_bytes()) + sheet_len + b64
+    assert "zen-font:good/a.woff2: the design would be too large" in embed_notes(tmp_path, live, fonts=fonts)

@@ -1,6 +1,7 @@
 """bot-prompts/: a bot's identity as one markdown file.
 
-Frontmatter carries `name`, `role`, an optional `skills` list of refs, and an
+Frontmatter carries `name`, `role`, an optional `skills` list of refs, an optional
+`always_skills` list of those slugs loaded on every task rather than routed, and an
 optional `mcps` list of MCP servers the bot always gets (the rest are routed),
 and an optional `studio: true` that marks a design bot;
 the body is the instructions. The file stem is the bot id, so ids are
@@ -38,6 +39,8 @@ class BotPrompt:
     closed: bool = False  # the bot gets only the tools of its own `mcps` (no built-ins, no routed servers); set only in the file
     narrates: bool = False  # the Narrator: asked directly to rewrite a reply for reading aloud, never given a task; set only in the file
     tunes_skills: bool = False  # SkillTuner: asked directly while ZenBot dreams, never given a task; set only in the file
+    always_skills: list[str] = field(default_factory=list)  # skill slugs loaded on every task, not routed; one the bot
+    # does not list is kept and ignored, so removing a skill in the app never stops the bot loading
 
 
 def slugify(name: str) -> str:
@@ -58,6 +61,9 @@ def parse(text: str, bot_id: str) -> BotPrompt:
     mcps = meta.get("mcps")
     if mcps is not None and (not isinstance(mcps, list) or not all(isinstance(s, str) for s in mcps)):
         raise ValueError("mcps must be a list of MCP server names")
+    always_skills = meta.get("always_skills", [])
+    if not isinstance(always_skills, list) or not all(isinstance(s, str) for s in always_skills):
+        raise ValueError("always_skills must be a list of skill slugs")
     studio = meta.get("studio", False)
     if not isinstance(studio, bool):
         raise ValueError("studio must be true or false")
@@ -79,7 +85,7 @@ def parse(text: str, bot_id: str) -> BotPrompt:
     if narrates:
         if studio or places or closed:
             raise ValueError("a narrating bot cannot be a studio bot, have places or be closed")
-        if skills or mcps:
+        if skills or mcps or always_skills:
             raise ValueError("a narrating bot has no skills and no mcps")
         skills = []
     tunes_skills = meta.get("tunes_skills", False)
@@ -88,17 +94,20 @@ def parse(text: str, bot_id: str) -> BotPrompt:
     if tunes_skills:
         if studio or places or closed or narrates:
             raise ValueError("a skill-tuning bot cannot be a studio bot, have places, be closed or narrate")
-        if skills or mcps:
+        if skills or mcps or always_skills:
             raise ValueError("a skill-tuning bot has no skills and no mcps")
         skills = []
     return BotPrompt(id=bot_id, name=name.strip(), role=role.strip(), instructions=body.strip(), skills=skills, mcps=mcps,
-                     studio=studio, places=list(places), closed=closed, narrates=narrates, tunes_skills=tunes_skills)
+                     studio=studio, places=list(places), closed=closed, narrates=narrates, tunes_skills=tunes_skills,
+                     always_skills=list(always_skills))
 
 
 def render(p: BotPrompt) -> str:
     meta: dict = {"name": p.name, "role": p.role}
     if p.skills is not None:
         meta["skills"] = list(p.skills)
+    if p.always_skills:
+        meta["always_skills"] = list(p.always_skills)
     if p.mcps:
         meta["mcps"] = list(p.mcps)
     if p.studio:

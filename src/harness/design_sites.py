@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import design_html, design_images, design_studio, design_tweaks
+from . import design_fonts, design_html, design_images, design_studio, design_tweaks
 from .design_studio import BRIDGE_MAX_BYTES, SnapshotRefused
 
 PAGE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\.html")
@@ -498,28 +498,54 @@ def is_current(vault_root: Path, slug: str, v: SiteVersion, skip: str = "") -> b
 # ---- the served page and the site's tweaks --------------------------------------------------------------
 
 
-def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool) -> bytes:
+def inline_sheet(html: str, css: str) -> str:
+    """`html` with each `<link rel="stylesheet" href="styles.css">` start tag (the href exactly that) replaced by
+    `<style data-zen-site>` + `css` + `</style>`."""
+    sheet = "<style data-zen-site>" + css + "</style>"
+    for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
+        rel = el.attrs.get("rel", "").lower().split()
+        if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == STYLES:
+            html = html[:el.start[0]] + sheet + html[el.start[1]:]
+    return html
+
+
+def page_html(vault_root: Path, slug: str, v: SiteVersion, page: str, *, bridge: bool, fonts: Path | None = None) -> bytes:
     """The page copy as it is served: a `<link rel="stylesheet" href="styles.css">` start tag (the href exactly
     that) becomes `<style data-zen-site>` + the version's styles copy + `</style>`; pictures stay as the copy has
-    them; with `bridge`, the bridge goes in only when the result is within BRIDGE_MAX_BYTES. KeyError for a page
+    them; with `bridge`, the bridge goes in only when the result is within BRIDGE_MAX_BYTES. With `fonts` (the
+    library folder), each `zen-font:` reference in the styles copy (or, with no styles copy, in the page's own
+    `<style>` elements) becomes a data URL, within what BRIDGE_MAX_BYTES leaves after the page. KeyError for a page
     the version does not hold; SiteRefused when a copy cannot be read."""
     copy = v.pages[page]
     vdir = design_studio.versions_dir(_folder(vault_root, slug))
     data = read_plain(vdir / copy)
     if data is None:
         raise SiteRefused("a page copy cannot be read")
+    css_text: str | None = None
     if v.styles is not None:
         css = read_plain(vdir / v.styles)
         if css is None:
             raise SiteRefused("the styles copy cannot be read")
         if b"</style" in css.lower():  # the copy sits where a bot can write: it must not close the style element
             raise SiteRefused("the styles copy holds a closing style tag")
+        css_text = css.decode("utf-8", "replace")
+
+    def inline(sheet_css: str) -> bytes:
+        return inline_sheet(data.decode("utf-8", "replace"), sheet_css).encode("utf-8")
+
+    if css_text is not None:
+        plain = inline(css_text)
+        if fonts is not None and "zen-font:" in css_text:
+            outs, _ = design_fonts.embed_all([css_text], fonts, max(0, BRIDGE_MAX_BYTES - len(plain)))
+            data = inline(outs[0])
+        else:
+            data = plain
+    elif fonts is not None and b"zen-font:" in data:
         html = data.decode("utf-8", "replace")
-        sheet = "<style data-zen-site>" + css.decode("utf-8", "replace") + "</style>"
-        for el in sorted(design_html.scan(html), key=lambda e: e.start[0], reverse=True):
-            rel = el.attrs.get("rel", "").lower().split()
-            if el.tag == "link" and "stylesheet" in rel and el.attrs.get("href") == STYLES:
-                html = html[:el.start[0]] + sheet + html[el.start[1]:]
+        spans = sorted((el.inner for el in design_html.scan(html) if el.tag == "style" and el.inner is not None))
+        outs, _ = design_fonts.embed_all([html[i:j] for i, j in spans], fonts, max(0, BRIDGE_MAX_BYTES - len(data)))
+        for (i, j), out in reversed(list(zip(spans, outs))):
+            html = html[:i] + out + html[j:]
         data = html.encode("utf-8")
     if bridge and len(data) <= BRIDGE_MAX_BYTES:
         data = design_studio.with_bridge(data)

@@ -2,6 +2,8 @@
 
 The MIT licence in `LICENSE` covers the skill files in this repository.
 
+This copy was changed for open-zenbot; see `VENDORED.md` for the list of changes.
+
 The skill files contain **extracted principles, decision procedures, and
 citations**. They contain no substantial reproduction of the source books' text.
 Short quoted phrases appear only where a claim is attributed to its author, in the

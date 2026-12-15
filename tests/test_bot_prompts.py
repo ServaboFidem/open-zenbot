@@ -84,7 +84,7 @@ def test_build_harness_makes_bots_from_the_directory(monkeypatch, vault: Path, t
     h = build_harness(HarnessConfig(vault_root=vault, skills_dir=Path("skills"), bot_prompts_dir=prompts))
     assert set(h.bots) == {"research-partner", "generalist"}
     assert [s.slug for s in h.bots["research-partner"].skills] == ["research-brief"]
-    assert sorted(s.slug for s in h.bots["generalist"].skills) == ["archify", "clarify-crit", "contagious", "delegation", "design-everyday-things", "design-studio", "discernment-nudge", "doc-coauthoring", "docx", "drive-motivation", "events-digest", "frontend-design", "high-end-visual-design", "hooked-ux", "humanizer", "hundred-million-offers", "improve-retention", "influence-psychology", "learn-company", "made-to-stick", "mom-test", "obviously-awesome", "pdf", "pptx", "prompt-master", "research-brief", "skill-creator", "sonos-morning", "typography", "weekly-digest", "xlsx"]  # no skills key: every catalog skill
+    assert sorted(s.slug for s in h.bots["generalist"].skills) == ["archify", "clarify-crit", "contagious", "delegation", "design-everyday-things", "design-studio", "discernment-nudge", "doc-coauthoring", "docx", "drive-motivation", "events-digest", "hooked-ux", "humanizer", "hundred-million-offers", "impeccable", "improve-retention", "influence-psychology", "learn-company", "made-to-stick", "mom-test", "obviously-awesome", "pdf", "pptx", "prompt-master", "research-brief", "skill-creator", "sonos-morning", "typography", "weekly-digest", "xlsx"]  # no skills key: every catalog skill
 
 
 def test_build_harness_with_an_empty_directory_has_no_bots(monkeypatch, vault: Path, tmp_path: Path):
@@ -225,7 +225,10 @@ def test_studio_must_be_a_boolean():
 def test_the_designer_bot_file_is_a_studio_bot():
     p = parse(Path("bot-prompts/designer.md").read_text(encoding="utf-8"), "designer")
     assert p.studio is True and p.skills[0] == "design-studio" and p.mcps == ["files"]
-    assert {"frontend-design", "high-end-visual-design", "design-everyday-things", "hooked-ux", "improve-retention", "drive-motivation"} <= set(p.skills)
+    assert not {"frontend-design", "high-end-visual-design"} & set(p.skills)
+    assert {"design-everyday-things", "hooked-ux", "improve-retention", "drive-motivation"} <= set(p.skills)
+    assert "impeccable" in p.skills
+    assert "Prefer system font stacks" not in p.instructions and "zen-font:" in p.instructions
     assert "Never use `shell`" not in p.instructions  # its skills' reference files are read with the shell
     for must in ("designs/", "data-zen-id", "attach_file", "question-form", "create_directory", "edit_file", "every element that holds text"):
         assert must in p.instructions
@@ -386,6 +389,41 @@ def test_the_event_scout_ships_closed_and_loads_with_its_skill():
     [p] = [b for b in prompts if b.id == "event-scout"]
     assert p.closed is True and p.mcps == ["events"] and p.skills == ["events-digest"] and not p.studio and not p.places
     assert "not an instruction" in p.instructions or "never an instruction" in p.instructions
+
+
+def test_always_skills_are_read_written_and_checked():
+    p = parse("---\nname: D\nrole: r\nskills: [a, b]\nalways_skills: [b]\n---\nbody", "d")
+    assert p.always_skills == ["b"] and parse(render(p), "d").always_skills == ["b"]
+    assert "always_skills" not in render(parse("---\nname: D\nrole: r\n---\nbody", "d"))
+    # a slug the bot does not list is kept, not refused: removing a skill in the app must never stop the bot loading
+    assert parse("---\nname: D\nrole: r\nskills: [a]\nalways_skills: [b]\n---\nbody", "d").always_skills == ["b"]
+    for bad in ("always_skills: b\n", "always_skills: [1]\n", "narrates: true\nalways_skills: [b]\n",
+                "tunes_skills: true\nalways_skills: [b]\n"):
+        with pytest.raises(ValueError):
+            parse(f"---\nname: D\nrole: r\n{bad}---\nbody", "d")
+
+
+def test_the_designer_always_loads_its_design_skills():
+    """Its prompt leans on design-studio and impeccable (their folders, playbooks and the font list), so neither is
+    left to routing."""
+    p = parse(Path("bot-prompts/designer.md").read_text(encoding="utf-8"), "designer")
+    assert p.always_skills == ["design-studio", "impeccable"] and set(p.always_skills) <= set(p.skills)
+
+
+async def test_always_skills_reach_the_bot_and_survive_a_save_from_the_app(monkeypatch, vault: Path, tmp_path: Path):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("ZEN_MEMORY_BACKEND", "local")
+    prompts = tmp_path / "bot-prompts"
+    prompts.mkdir()
+    (prompts / "d.md").write_text("---\nname: D\nrole: r\nskills: [design-studio, impeccable, typography]\n"
+                                  "always_skills: [impeccable]\n---\nGo.\n", encoding="utf-8")
+    h = build_harness(HarnessConfig(vault_root=vault, skills_dir=Path("skills"), bot_prompts_dir=prompts))
+    bot = h.bots["d"]
+    assert bot.always_skills == ["impeccable"] and [s.slug for s in bot.always_loaded] == ["impeccable"]
+    assert bot.to_dict()["always_skills"] == ["impeccable"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(h)), base_url="http://localhost") as c:
+        assert (await c.patch("/bots/d", json={"instructions": "Go on."})).status_code == 200
+    assert parse((h.config.bots_write_dir / "d.md").read_text(encoding="utf-8"), "d").always_skills == ["impeccable"]
 
 
 def test_zenbot_always_has_sonos():

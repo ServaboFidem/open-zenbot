@@ -97,7 +97,7 @@ own; the routing is this pack's.
 
 ## OpenType, web typography & variable fonts  (67–88)
 
-*Routes to: `variable-fonts · font-loading-and-performance · ui-component-typography`*
+*Routes to: `variable-fonts · ui-component-typography`*
 
 67. Know which font format to use
 68. Harness the power of OpenType

@@ -388,6 +388,20 @@ async def test_pinned_skills_bypass_selector(bot: Bot, ledger: Ledger, tmp_path:
     assert "## Skill: Research brief" in provider.calls[0][-2].content
 
 
+async def test_a_routine_also_gets_the_bots_always_skills(ledger: Ledger, tmp_path: Path):
+    from src.harness.loop import Session
+
+    b = Bot(name="D", role="designs", id="d", always_skills=["house-style", "digest"])
+    for name in ("Digest", "House style", "Extra"):
+        b.attach_skill(parse_skill(f"---\nname: {name}\nuse: {name.lower()}\n---\nbody of {name}\n"))
+    provider = ScriptedProvider([completion("ok")])
+    loop = make_loop(provider, ledger, tmp_path)
+    loop.selector = _NoSelect()
+    s = await loop.run(b, "t", Session(bot_id=b.id, task="t", pinned_skills=["digest"]))
+    assert s.state == SessionState.done and s.injected == ["digest", "house-style"]  # the routine's first, no repeat
+    assert s.route["pinned"] is True and "## Skill: Extra" not in provider.calls[0][-2].content
+
+
 async def test_a_type_error_inside_a_tool_is_not_called_bad_arguments(tmp_path: Path):
     def broken(n: int = 8):
         import re

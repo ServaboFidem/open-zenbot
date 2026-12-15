@@ -97,7 +97,6 @@ application, and never lets a trend override an accessibility floor.
 | variable fonts, weight/width/optical-size axes, `font-variation-settings` | `variable-fonts` |
 | animated or kinetic type, text transitions, scroll effects, streaming text | `motion-typography` |
 | colour fonts, layer fonts, `font-palette`, icon fonts vs SVG, emoji | `color-and-icon-fonts` |
-| webfont performance, FOUT/FOIT, CLS, subsetting, `font-display` | `font-loading-and-performance` |
 | contrast, zoom, Dynamic Type, dyslexia, screen readers, WCAG | `typography-accessibility` |
 | Arabic, Hebrew, CJK, Indic, bidi, vertical text, localization | `international-typography` |
 | exporting type as design tokens, Style Dictionary, theme config | `design-token-generation` |
@@ -116,7 +115,6 @@ application, and never lets a trend override an accessibility floor.
 ### Always co-load
 
 - Anything rendering **body text** → also `typography-accessibility`.
-- Anything shipping **webfonts** → also `font-loading-and-performance`.
 - Anything for a **non-English or multi-script** product → also
   `international-typography`.
 
@@ -178,8 +176,7 @@ Unverified: <what was not checked in a rendered context>
 
 > Greenfield and broad, so route in sequence rather than loading everything at once:
 > `typeface-selection` → `hierarchy-and-scale` → `responsive-typography`, co-loading
-> `typography-accessibility` (body text) and `font-loading-and-performance`
-> (webfonts). Answer each stage before moving on; don't try to produce a whole
+> `typography-accessibility` (body text). Answer each stage before moving on; don't try to produce a whole
 > system in one pass.
 
 ## 9. Counterexamples

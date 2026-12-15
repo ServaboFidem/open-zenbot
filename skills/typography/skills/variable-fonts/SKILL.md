@@ -116,9 +116,10 @@ it: animating `wght` reflows text if the width changes, and any motion must resp
 }
 ```
 
-**Fallbacks.** Variable font support is universal in current browsers, but the file
-still has to load. The metric-matched-fallback technique in
-`font-loading-and-performance` applies unchanged.
+**Fallbacks.** Variable font support is universal in current browsers. In a studio
+design the files are the font library's (the impeccable skill's `fonts.md`), already
+variable where the library ships them with a range such as `100 900`; end the
+`font-family` with a system fallback and do not load anything from the network.
 
 ## 5. Failure patterns
 
@@ -168,7 +169,7 @@ Reduced-motion respected: <yes/n-a>
 
 ## 8. Examples
 
-**Design system shipping Inter at 400/500/600/700 as four static files.**
+**Design system shipping Hanken Grotesk at 400/500/600/700 as four static files.**
 
 > Four instances is past the break-even, and the variable file measures smaller
 > than the four statics after subsetting, so switch. Declare
@@ -206,7 +207,6 @@ Reduced-motion respected: <yes/n-a>
   [variable fonts guide](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_fonts/Variable_fonts_guide),
   [`font-variation-settings`](https://developer.mozilla.org/en-US/docs/Web/CSS/font-variation-settings),
   [`font-optical-sizing`](https://developer.mozilla.org/en-US/docs/Web/CSS/font-optical-sizing).
-  [web.dev — optimize web fonts](https://web.dev/learn/performance/optimize-web-fonts).
 - Stocks, *Universal Principles of Typography* (2024) — the most current book in the
   corpus on variable fonts. §29 multiple widths; §30 masters and interpolation
   (weight and width masters combined by vector addition); §31 multiplexed typefaces;

@@ -98,7 +98,6 @@ your context.
 | `variable-fonts` | Axes, `font-variation-settings` vs standard properties, optical sizing |
 | `motion-typography` | Kinetic type, transitions, reduced-motion, streaming text |
 | `color-and-icon-fonts` | Colour/layer fonts, COLRv1, `font-palette`, icon fonts vs SVG, emoji |
-| `font-loading-and-performance` | `font-display`, subsetting, metric-matched fallbacks, CLS |
 | `typography-accessibility` | WCAG 1.4.3 / 1.4.4 / 1.4.5 / 1.4.12 |
 | `international-typography` | Arabic, CJK, Indic, bidi, logical properties |
 | `design-token-generation` | Primitive → semantic → component tiers, cross-platform export |

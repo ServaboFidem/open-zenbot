@@ -94,7 +94,7 @@ size." So:
 
 1. Verify the feature exists in the file you are actually serving.
 2. If you subset, confirm the subset kept the feature.
-3. Budget for it — see `font-loading-and-performance`.
+3. Budget for it: the feature's file size.
 
 ## Sources
 

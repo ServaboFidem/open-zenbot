@@ -381,3 +381,18 @@ async def test_a_design_copy_in_no_site_version_shows_with_no_version(client, ha
     (att,) = body["exchanges"][-1]["attachments"]
     assert (att["id"], att["design"], att["page"]) == ("h9", "site", "index.html") and "version" not in att
     assert body["exchanges"][-2]["attachments"][0]["version"] == 1
+
+
+async def test_the_page_route_embeds_the_designs_fonts(client, harness, tmp_path):
+    lib = tmp_path / "design-fonts"
+    (lib / "alpha").mkdir(parents=True)
+    (lib / "alpha" / "regular.woff2").write_bytes(b"wOF2" + b"a" * 40)
+    (lib / "catalog.json").write_text(json.dumps({"families": [{
+        "family": "alpha", "name": "Alpha", "category": "sans", "character": "plain",
+        "files": [{"file": "regular.woff2", "weight": "400", "style": "normal"}]}]}))
+    harness.config.design_fonts_dir = lib
+    _make(harness, "site", {"index.html": _page("A")}, css='@font-face{src:url("zen-font:alpha/regular.woff2")}')
+    cid = _conv(harness, [_att("a1", "site", 1, "index.html")])
+    r = await client.get(f"/conversations/{cid}/design/site/v/1/index.html")
+    assert r.status_code == 200 and "data:font/woff2;base64," in r.text and "zen-font:" not in r.text
+    assert r.headers["content-security-policy"] == PREVIEW_CSP
