@@ -66,6 +66,7 @@ def merge_prompt(shipped: BotPrompt, base: BotPrompt, owner: BotPrompt) -> tuple
     merged = replace(shipped, id=owner.id, name=owner.name if owner.name != base.name else shipped.name,
                      role=role, instructions=text, places=list(shipped.places),
                      skills=merge_list(base.skills, owner.skills, shipped.skills),
+                     always_skills=merge_list(base.always_skills, owner.always_skills, shipped.always_skills) or [],
                      # no tool groups is written with no `mcps` line: unlisted and empty are one thing here
                      mcps=merge_list(base.mcps or [], owner.mcps or [], shipped.mcps or []) or None)
     return merged, role_clash or text_clash

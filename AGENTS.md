@@ -739,7 +739,7 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   file. Otherwise the three are merged (`src/harness/bot_merge.py` `merge_prompt`): `role` and `instructions` line by
   line (a diff3 on `difflib`: what one side changed comes from that side; where both changed the same lines the
   owner's lines are kept and the bot is `clashed`, reported once, the base then moving to the release like any merge;
-  no conflict marker is ever written); `skills` and `mcps` as sets (what the release added is added, what it dropped
+  no conflict marker is ever written); `skills`, `always_skills` and `mcps` as sets (what the release added is added, what it dropped
   is dropped, the owner's own additions and removals stand; shipped order, then the owner's additions; when any side's
   `skills` is unlisted, `None`, the owner's value if they changed it; unlisted `mcps` count as none); `name` the owner's if they changed it; `studio`,
   `places`, `closed`, `narrates`, `tunes_skills` always the shipped file's. A merge that would not load (`parse`
@@ -768,7 +768,9 @@ owner's copies without losing their edits or the skills SkillTuner attached. Des
   next start with the same result, and a copy left with no base that equals the shipped file is adopted, not skipped.
   Lines are matched with `difflib.SequenceMatcher`, not a longest common subsequence: in repetitive text where both
   sides changed, a clash can keep a duplicated line. A `skipped`, `invalid` or `failed` bot is reported again at every
-  start. `mcps` unlisted and `mcps: []` merge as the same thing.
+  start. `mcps` unlisted and `mcps: []` merge as the same thing. A release that pins a skill (`always_skills`, as the
+  Designer's `design-studio` and `impeccable`) reaches a copy with a base; a copy whose first sync had no base reads
+  the pin it lacks as the owner's removal, as for `skills`.
 
 Rules for contributors: nothing at run time writes the shipped `bot-prompts/`; bots are loaded only from
 `<vault>-bots/`, after `sync`. Never write a conflict marker into a prompt. No prompt text in a `bots` ledger entry.

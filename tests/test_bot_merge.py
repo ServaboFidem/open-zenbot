@@ -90,3 +90,13 @@ def test_tool_groups_unlisted_mean_none_so_a_release_still_adds_them():
     assert merged.mcps == ["hound", "files"]
     merged, _ = merge_prompt(_p(mcps=["hound"]), _p(mcps=["files"]), _p(mcps=None))
     assert merged.mcps == ["hound"]
+
+
+def test_always_skills_merge_as_a_set():
+    """A release that pins a skill reaches the owner's copy; the owner's own pins and unpins stand."""
+    merged, _ = merge_prompt(_p(always_skills=["design-studio", "impeccable"]), _p(), _p())
+    assert merged.always_skills == ["design-studio", "impeccable"]
+    merged, _ = merge_prompt(_p(always_skills=["a", "b"]), _p(always_skills=["a"]), _p(always_skills=["c"]))
+    assert merged.always_skills == ["b", "c"]  # the owner unpinned a and pinned c; the release added b
+    merged, _ = merge_prompt(_p(), _p(always_skills=["a"]), _p(always_skills=["a", "c"]))
+    assert merged.always_skills == ["c"]  # the release dropped a
