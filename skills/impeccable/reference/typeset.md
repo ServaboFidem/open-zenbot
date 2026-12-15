@@ -37,7 +37,8 @@ files:
 - **Stress:** What happens with long headings, longer translations, zoom, narrow containers, missing weights and the
   fallback face?
 - **Delivery:** Does each `@font-face` name a file the library has, at the weights the page uses? Are there more
-  than 3 families or 6 font files on a page (the library's limit)? Does every `font-family` end in a fallback stack?
+  than 3 families or 6 font files in `styles.css`, which every page shares (the library's limit)? Does each
+  `@font-face` give the weight and style `fonts.md` lists for its file? Does every `font-family` end in a fallback stack?
 
 ## Set the system
 

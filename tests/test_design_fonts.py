@@ -157,8 +157,11 @@ def test_the_catalogue_renders_as_markdown(tmp_path):
     root = _lib(tmp_path, families=("alpha", "beta"), files=("regular.woff2", "bold.woff2"))
     assert df.catalog_markdown(root) == (
         "# Font library\n\n"
-        'Reference a face as `src: url("zen-font:<family>/<file>") format("woff2")`. '
-        "Use at most 3 families and 6 font files a page.\n\n"
+        'Declare each file you use in `styles.css` as `@font-face { font-family: "<Name>"; '
+        'src: url("zen-font:<family>/<file>") format("woff2"); font-weight: <weight>; font-style: <style>; }`, '
+        "with the weight and style the table gives for that file.\n\n"
+        "The limits count the whole `styles.css`, which every page shares: at most 3 families and 6 font files in "
+        "it, whatever each page uses. A face past them is not embedded.\n\n"
         "## Sans\n\n"
         "| Name | Family | Files | Character |\n| --- | --- | --- | --- |\n"
         "| Alpha | alpha | regular.woff2 (400, normal), bold.woff2 (700, normal) | the alpha face |\n\n"
@@ -193,3 +196,38 @@ def test_the_budget_counts_the_real_growth_of_an_embed(tmp_path):
     assert "zen-font" not in out and notes == []
     out, notes = df.embed(css, root, grown - 1)
     assert "zen-font" in out and notes == [("alpha/regular.woff2", "the design would be too large")]
+
+
+def _closed(fd: int) -> bool:
+    try:
+        os.fstat(fd)
+    except OSError:
+        return True
+    return False
+
+
+def test_a_descriptor_that_cannot_be_wrapped_is_closed(tmp_path, monkeypatch):
+    """os.fdopen leaves a descriptor it refuses open (on Linux it refuses a folder), so the read must close it."""
+    p = tmp_path / "f.woff2"
+    p.write_bytes(b"wOF2" + b"x" * 10)
+    opened: list[int] = []
+    real_open = os.open
+
+    def spy_open(*a, **k):
+        opened.append(real_open(*a, **k))
+        return opened[-1]
+
+    def refuse(*a, **k):
+        raise IsADirectoryError("Is a directory")
+
+    monkeypatch.setattr(df.os, "open", spy_open)
+    monkeypatch.setattr(df.os, "fdopen", refuse)
+    assert df._read_regular(p, 100) is None
+    monkeypatch.undo()
+    assert len(opened) == 1 and _closed(opened[0])
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="os.open refuses a folder on Windows")
+def test_a_folder_at_a_font_path_is_refused(tmp_path):
+    (tmp_path / "f.woff2").mkdir()
+    assert df._read_regular(tmp_path / "f.woff2", 100) is None

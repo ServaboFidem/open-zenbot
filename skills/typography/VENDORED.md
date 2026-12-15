@@ -43,7 +43,8 @@ authors' voice is kept. A re-vendor must apply these again.
   - `SKILL.md`: the `use:` line no longer promises "webfont loading"; the router body no
     longer routes to `font-loading-and-performance` (its table row, the co-load rule and the
     marketing-site example) and the provenance comment says so; a step says faces come from
-    the font library and webfont loading advice is skipped. The folder
+    the font library and webfont loading advice is skipped in a studio design, and that
+    `zen-font:` addresses are never used outside the studio, where they do not load. The folder
     `skills/font-loading-and-performance/` stays on disk, unrouted.
   - `type/SKILL.md` (upstream's router, and the same body in `SKILL.md`): the same trim in
     both, so the skill is unreachable from either. The `typeface-selection`,
@@ -52,7 +53,8 @@ authors' voice is kept. A re-vendor must apply these again.
     check each carried (the fallback-metrics check, the payload budget, the feature's file
     size); the README's table row for it is dropped.
   - `typeface-selection`: the worked example no longer recommends Inter; it points at the font
-    library and names Onest, with a check of its file.
+    library, whose Latin-1 files lack the Polish letters, so it sets EN and DE in Onest and gives
+    the Polish pages a system stack.
   - `variable-fonts`: the Inter example is now Hanken Grotesk; the fallbacks paragraph no longer
     points at `font-loading-and-performance` or loading, and the web.dev font-loading link is
     gone.

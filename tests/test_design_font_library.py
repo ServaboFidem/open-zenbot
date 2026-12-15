@@ -98,7 +98,6 @@ PINNED = [
     ("zilla-slab", "zilla-slab-bold.woff2"),
     ("bitter", "bitter.woff2"),
     ("aleo", "aleo.woff2"),
-    ("josefin-slab", "josefin-slab.woff2"),
     ("jetbrains-mono", "jetbrains-mono.woff2"),
     ("jetbrains-mono", "jetbrains-mono-italic.woff2"),
     ("martian-mono", "martian-mono.woff2"),

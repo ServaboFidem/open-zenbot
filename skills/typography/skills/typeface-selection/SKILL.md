@@ -173,14 +173,18 @@ Unverified: <what wasn't rendered>
 > Hard constraints eliminate most candidates immediately: Polish requires
 > `ą ć ę ł ń ó ś ź ż`, tables require tabular figures, and dark mode means the
 > lightest weight must survive reversal. That leaves a Neo-Humanist or Grotesque
-> sans with a full Latin Extended set. Choose from the font library
-> (the impeccable skill's `fonts.md`; nothing loads from the network, and the
-> overused faces listed there are out), say Onest, after checking its file for the
-> Polish letters and tabular figures: open apertures keep
-> `c/e/s` distinct at 13px, `1 l I` and `0 O` are disambiguated, tabular figures
-> ship, and one variable file covers all four weights (Onest's runs 100 to 900). Verified with the longest
-> German compound in the narrowest column and with the 300 weight reversed on the
-> dark surface — 300 washed out, so the minimum shipping weight is 400.
+> sans with a full Latin Extended set. In a studio design the faces come from the
+> font library (the impeccable skill's `fonts.md`; nothing loads from the network,
+> and the overused faces listed there are out), so check its files for the Polish
+> letters first: every library file is subset to Latin and Latin-1, so none has
+> `ą ć ę ł ń ś ź ż`, and the library alone cannot carry this brief. Set the EN and DE text in a
+> library face, say Onest (open apertures keep `c/e/s` distinct at 13px, `1 l I`
+> and `0 O` are disambiguated, tabular figures ship, and one variable file covers
+> all four weights: Onest's runs 100 to 900), and give the Polish pages a system
+> stack with Latin Extended, or tell the user the library cannot cover Polish.
+> Never let the missing letters fall back one by one inside a word. Verified with
+> the longest German compound in the narrowest column and with the 300 weight
+> reversed on the dark surface — 300 washed out, so the minimum shipping weight is 400.
 
 ## 9. Counterexamples
 

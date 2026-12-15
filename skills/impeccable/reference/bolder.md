@@ -1,7 +1,7 @@
 <!-- Adapted from pbakaus/impeccable v4.13.1, plugin/skills/impeccable/reference/bolder.md (Apache-2.0). Changed for the studio: the target is the elements the comment block names, and a question goes in the question form. See ../VENDORED.md. -->
 # Bolder
 
-The target is the elements the comment block names, by `data-zen-id`. With no picked elements, the target is the page the user is looking at (the context names it), and the move applies to its most prominent region that the request fits; ask only when two regions fit equally and the choice changes the result.
+The target is the elements the comment block names, by `data-zen-id`. With no picked elements, the target is the page the user is looking at (the context names it), and the move applies to its most prominent region that the request fits, or to the whole page when the user asks for the whole page; ask only when two regions fit equally and the choice changes the result. Name the page in that question, and apply the answer to that page, even if the context now names another.
 
 "Bolder" is an amplification request, and almost always it is scoped to something that already exists. The
 surrounding page, its system, and its conventions are the given. Your job is to raise one part to the conviction

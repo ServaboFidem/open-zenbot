@@ -59,7 +59,7 @@ question form, the pictures) is in the design-studio skill and your prompt. Thos
 | finish, tidy, final pass, clean up, details, ready to ship | `reference/polish.md` |
 
 Comments name elements by `data-zen-id` (or a CSS selector). Those elements are the playbook's target; everything
-else stays exactly as it is. A request with no picked elements costs no question round: with no picked elements, the target is the page the user is looking at (the context names it), and the move applies to its most prominent region that the request fits; ask only when two regions fit equally and the choice changes the result. When a comment does not fit a row, treat it as general design work: read
+else stays exactly as it is. A request with no picked elements costs no question round: with no picked elements, the target is the page the user is looking at (the context names it), and the move applies to its most prominent region that the request fits, or to the whole page when the user asks for the whole page; ask only when two regions fit equally and the choice changes the result, name the page in that question, and apply the answer to that page even if the context now names another. Every page shares `styles.css`: change its shared rules, tokens or tweaks only for a request that covers the whole site, and scope a change for one page or a few elements to them. When a comment does not fit a row, treat it as general design work: read
 `reference/craft-floor.md` and do what the comment asks.
 
 ## How to design

@@ -84,11 +84,21 @@ def _read_regular(p: Path, limit: int) -> bytes | None:
         fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
+    try:  # every check is on the file that was opened, before it is wrapped: os.fdopen leaves a descriptor it
+        st = os.fstat(fd)  # refuses open (on Linux it refuses a folder), so each refusal closes it here
+        plain = stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= limit
+    except OSError:
+        plain = False
+    if not plain:
+        os.close(fd)
+        return None
     try:
-        with os.fdopen(fd, "rb") as f:  # every check is on the file that was opened
-            st = os.fstat(f.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit:
-                return None
+        f = os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
+        return None
+    try:
+        with f:
             data = f.read(limit + 1)
     except OSError:
         return None
@@ -177,8 +187,11 @@ def catalog_markdown(root: Path) -> str:
     faces = load_catalog(root).values()
     out = [
         "# Font library\n",
-        'Reference a face as `src: url("zen-font:<family>/<file>") format("woff2")`. '
-        "Use at most 3 families and 6 font files a page.\n",
+        'Declare each file you use in `styles.css` as `@font-face { font-family: "<Name>"; '
+        'src: url("zen-font:<family>/<file>") format("woff2"); font-weight: <weight>; font-style: <style>; }`, '
+        "with the weight and style the table gives for that file.\n",
+        "The limits count the whole `styles.css`, which every page shares: at most 3 families and 6 font files in "
+        "it, whatever each page uses. A face past them is not embedded.\n",
     ]
     for cat in CATEGORIES:
         rows = [f for f in faces if f.category == cat]

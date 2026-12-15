@@ -381,21 +381,6 @@
       ]
     },
     {
-      "family": "josefin-slab",
-      "name": "Josefin Slab",
-      "category": "slab",
-      "character": "thin geometric slab with vintage 1930s proportions; light and airy, for headings and captions",
-      "licence": "OFL-1.1",
-      "source": "google/fonts@1179807583d5:ofl/josefinslab",
-      "files": [
-        {
-          "file": "josefin-slab.woff2",
-          "weight": "100 700",
-          "style": "normal"
-        }
-      ]
-    },
-    {
       "family": "jetbrains-mono",
       "name": "JetBrains Mono",
       "category": "mono",

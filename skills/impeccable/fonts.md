@@ -1,6 +1,8 @@
 # Font library
 
-Reference a face as `src: url("zen-font:<family>/<file>") format("woff2")`. Use at most 3 families and 6 font files a page.
+Declare each file you use in `styles.css` as `@font-face { font-family: "<Name>"; src: url("zen-font:<family>/<file>") format("woff2"); font-weight: <weight>; font-style: <style>; }`, with the weight and style the table gives for that file.
+
+The limits count the whole `styles.css`, which every page shares: at most 3 families and 6 font files in it, whatever each page uses. A face past them is not embedded.
 
 ## Sans
 
@@ -32,7 +34,6 @@ Reference a face as `src: url("zen-font:<family>/<file>") format("woff2")`. Use 
 | Zilla Slab | zilla-slab | zilla-slab-regular.woff2 (400, normal), zilla-slab-italic.woff2 (400, italic), zilla-slab-bold.woff2 (700, normal) | contemporary slab with a lot of personality in its bold; journalistic, for headings and short text |
 | Bitter | bitter | bitter.woff2 (100 900, normal) | sturdy screen slab with low contrast; dependable body text with a typewriter-ish firmness |
 | Aleo | aleo | aleo.woff2 (100 900, normal) | soft, rounded slab with a gentle slope; approachable and warm without going cute |
-| Josefin Slab | josefin-slab | josefin-slab.woff2 (100 700, normal) | thin geometric slab with vintage 1930s proportions; light and airy, for headings and captions |
 
 ## Display
 

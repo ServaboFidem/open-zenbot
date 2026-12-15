@@ -114,9 +114,6 @@ FAMILIES = [
     ("aleo", "Aleo", "slab",
      "soft, rounded slab with a gentle slope; approachable and warm without going cute",
      "aleo", [("Aleo[wght].ttf", "aleo.woff2", N)]),
-    ("josefin-slab", "Josefin Slab", "slab",
-     "thin geometric slab with vintage 1930s proportions; light and airy, for headings and captions",
-     "josefinslab", [("JosefinSlab[wght].ttf", "josefin-slab.woff2", N)]),
     # mono
     ("jetbrains-mono", "JetBrains Mono", "mono",
      "code mono with a tall x-height and clear 0/O, 1/l; for code blocks and terminals",

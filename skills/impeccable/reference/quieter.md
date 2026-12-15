@@ -5,7 +5,9 @@ Quiet design is harder than bold design. Subtlety needs precision. Reduce visual
 loud, aggressive, or overstimulating without losing personality or making the result generic.
 
 The target is the elements the comment block names, by `data-zen-id`. When the comment is about the whole page
-("it's all too much"), the target is the page, and the shared `styles.css` is where most of the change lands.
+("it's all too much"), the target is the page. Every page shares `styles.css`, so a change to its shared rules,
+tokens or tweaks lands on every page: make one only when the request covers the whole site. For one page or a few
+elements, add rules scoped to them (by their `data-zen-id`, or a class on that page's `<body>`).
 
 ---
 
@@ -68,7 +70,9 @@ Reduce intensity across these dimensions, in `styles.css` and the target's marku
 - **Never gray on colour**: if you have gray text on a coloured background, use a darker shade of that colour
   instead; transparency ties contrast to whatever sits behind the text
 
-When the accent is a tweak, change its value in the tweak block rather than adding a second accent.
+When the accent is a tweak and the request covers the whole site, change its value in the tweak block rather than
+adding a second accent. For one page or a few elements, leave the tweak alone and quiet the accent in a rule scoped
+to them.
 
 ### Visual weight reduction
 - **Typography**: reduce font weights (900 → 600, 700 → 500), decrease sizes where appropriate

@@ -6,7 +6,9 @@ replace a visual world under the guise of colorizing it.
 
 The target is the elements the comment block names, by `data-zen-id`, or the page's palette when the comment is
 about the whole of it. Know the brand's colours first: from the brief, the design system, or the tokens already in
-`styles.css`.
+`styles.css`. Every page shares `styles.css`, so a change to its `:root` tokens or a tweak recolours the whole
+site: make one only when the request covers the whole site. For one page or a few elements, add rules scoped to them
+(by their `data-zen-id`, or a class on that page's `<body>`) and leave the shared tokens as they are.
 
 ---
 
@@ -61,8 +63,8 @@ the sheet.
 - Keep semantic meanings consistent, but respect domain conventions instead of assuming fixed hues.
 - For data, use distinct lightness, chroma, shape, label or pattern so colour is not the only code.
 - In dark mode, design surface elevation and contrast explicitly; do not invert the light theme mechanically.
-- Define primitive values and semantic tokens on `:root`, and use the tokens everywhere. A theme change should
-  remap semantic roles, not chase hex values through the sheet.
+- Define primitive values and semantic tokens on `:root`, and use the tokens everywhere. A site-wide theme change
+  should remap semantic roles, not chase hex values through the sheet; a change for one page stays scoped to it.
 
 Decoration without a relationship to hierarchy, state, content or the visual world is not a colour strategy.
 
