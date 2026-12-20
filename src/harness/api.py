@@ -195,6 +195,8 @@ if TYPE_CHECKING:  # built only on a store that can attach
     from src.memory.extract_queue import ExtractQueue
     from src.memory.profile import ProfileMemory
 
+    from .model_retire import ModelRetirer
+
 OWNER_FACT = re.compile(r"The user's name is (.+)\.")  # the old interview's name fact (source "onboarding:name")
 
 
@@ -266,6 +268,7 @@ class Harness:
     probes: ProbeJobs = field(default_factory=ProbeJobs)  # one model capability test at a time (id-only providers)
     openrouter_ref: str | None = None  # the key ref for what only OpenRouter serves (Hindsight's LLM); None: config.key_ref
     bot_models: dict[str, Choice] | None = None  # bot id -> its own model (Edit bot), from vault-settings/bot-models.json
+    retirer: "ModelRetirer | None" = None  # moves saved choices off retired models; made by build_harness
     _bot_providers: dict[str, tuple[tuple, Provider]] = field(default_factory=dict, init=False, repr=False)  # provider id -> (its settings, a client)
     _dream_gen: tuple[tuple, Generator] | None = field(default=None, init=False, repr=False)  # (the dream choice's settings, its generator)
     _tuner_gen: tuple[tuple, Provider] | None = field(default=None, init=False, repr=False)  # (the dream choice's settings, SkillTuner's client)

@@ -111,6 +111,8 @@ extraResources:
     to: harness/design-fonts
   - from: mcp.json
     to: harness/mcp.json
+  - from: retired-models.json
+    to: harness/retired-models.json
   - from: packaging/harness/pyproject.toml
     to: harness/pyproject.toml
   - from: packaging/harness/uv.lock

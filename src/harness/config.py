@@ -18,6 +18,7 @@ class HarnessConfig:
     design_systems_dir: Path = field(default_factory=lambda: Path(os.environ.get("ZEN_DESIGN_SYSTEMS", "design-systems")))  # the shipped starters; the user's live in <vault>/design-systems
     design_fonts_dir: Path = field(default_factory=lambda: Path(os.environ.get("ZEN_DESIGN_FONTS", "design-fonts")))  # the shipped font library the studio embeds offline
     mcp_config: Path = field(default_factory=lambda: Path(os.environ.get("ZEN_MCP_CONFIG", "mcp.json")))  # servers to connect at start
+    retired_models: Path = field(default_factory=lambda: Path(os.environ.get("ZEN_RETIRED_MODELS", "retired-models.json")))  # the release's retired models (OpenRouter)
     provider_kind: str = field(default_factory=lambda: os.environ.get("ZEN_PROVIDER", "openrouter"))
     model: str | None = field(default_factory=lambda: os.environ.get("OPENROUTER_MODEL") or None)
     summary_model: str = field(default_factory=lambda: os.environ.get("ZEN_SUMMARY_MODEL") or "scaledown/summarize")  # every summary: compaction, folds, vault docs

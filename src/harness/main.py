@@ -26,6 +26,7 @@ from .api import Harness, create_app
 from .bot import Bot
 from .bot_prompts import load_dir as load_bot_prompts
 from .config import HarnessConfig
+from .model_retire import ModelRetirer
 from .model_roles import ModelRoles
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # the repo's .env, wherever the harness is started from
@@ -101,6 +102,12 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
         for s in wanted:
             bot.attach_skill(s, config.max_skills_per_bot)
         h.add_bot(bot)
+    # saved choices leave the models this release lists as retired, once the bots exist and before any task runs
+    try:
+        h.retirer = ModelRetirer(h)
+        h.retirer.apply_shipped()
+    except Exception as e:  # never stop a start over it: the live check tries again
+        print(f"models: the retirement pass failed ({type(e).__name__})", file=sys.stderr)
     return h
 
 
