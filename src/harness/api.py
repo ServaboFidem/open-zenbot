@@ -103,6 +103,7 @@ from .onboarding import ASSISTANT_ID, NEW_TOPICS, TOPICS, Interviewer
 from .config import HarnessConfig
 from .conversations import Conversation, ConversationStore, Conversations
 from .dream_routes import dream_router
+from .model_retire import retire_router
 from .upload_routes import upload_router
 from . import chat_files, chat_turn, thumbnails
 from .phone_speech_routes import phone_speech_router
@@ -2324,7 +2325,7 @@ def create_app(h: Harness) -> FastAPI:
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
                    briefing_router(h.briefing), upload_router(h), skilltuner_router(h), phones_router(h),
-                   tailscale_router(h.tailscale)]
+                   tailscale_router(h.tailscale), retire_router(h)]
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

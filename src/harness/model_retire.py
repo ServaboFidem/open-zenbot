@@ -19,6 +19,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from fastapi import APIRouter
+
+from src.events.routes import NothingIn
 from src.generation import images, speech
 from src.generation.images import ImageConfig
 from src.generation.speech import SpeechConfig
@@ -415,3 +418,19 @@ class ModelRetirer:
         if n:
             save_state(self.h.config.vault_root, self.state)
         return n
+
+
+def retire_router(h: Harness) -> APIRouter:
+    """`GET /settings/models/retired` lists the moves the owner has not dismissed; `POST .../ack` dismisses them.
+    Model ids, labels and dates only, never a path. `h` is the Harness, read only inside the routes."""
+    r = APIRouter(prefix="/settings/models/retired")
+
+    @r.get("")
+    async def retired() -> dict[str, Any]:
+        return {"moves": h.retirer.pending() if h.retirer is not None else []}
+
+    @r.post("/ack")
+    async def acknowledge(_: NothingIn) -> dict[str, int]:
+        return {"acknowledged": h.retirer.acknowledge() if h.retirer is not None else 0}
+
+    return r

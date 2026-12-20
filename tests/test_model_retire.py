@@ -505,3 +505,32 @@ async def test_the_lifespan_runs_the_retirer_until_shutdown(vault: Path, tmp_pat
     async with app.router.lifespan_context(app):
         await _until(lambda: seen == ["started"])
     assert seen == ["started", "stopped"]
+
+
+async def test_routes_list_and_acknowledge(vault: Path, tmp_path: Path, monkeypatch):
+    from src.harness.api import create_app
+
+    h = _start(vault, tmp_path, monkeypatch, bot_models=_all_bots_on(OLD))
+    transport = httpx.ASGITransport(app=create_app(h))
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+        got = (await c.get("/settings/models/retired")).json()
+        [move] = got["moves"]
+        assert move["model"] == OLD and move["successor"] == NEW and move["reason"] == "shipped"
+        assert [m["label"] for m in move["moved"]] == [f"bot {n}" for n in BOTS.values()]
+        assert all(m["to"] == NEW and m["how"] == "successor" for m in move["moved"])
+        assert (await c.post("/settings/models/retired/ack")).status_code == 422  # a POST takes a JSON body
+        assert (await c.post("/settings/models/retired/ack", json={})).json() == {"acknowledged": 1}
+        assert (await c.get("/settings/models/retired")).json() == {"moves": []}
+        assert (await c.post("/settings/models/retired/ack", json={})).json() == {"acknowledged": 0}
+    assert _read(vault, "retired_models.json")["retired"][0]["acknowledged"] is True
+
+
+async def test_routes_without_a_retirer(vault: Path, tmp_path: Path, monkeypatch):
+    from src.harness.api import create_app
+
+    h = _start(vault, tmp_path, monkeypatch)
+    h.retirer = None
+    transport = httpx.ASGITransport(app=create_app(h))
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+        assert (await c.get("/settings/models/retired")).json() == {"moves": []}
+        assert (await c.post("/settings/models/retired/ack", json={})).json() == {"acknowledged": 0}
