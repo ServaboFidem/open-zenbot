@@ -174,6 +174,8 @@ def plan(
             chat_seen, chat_model = True, s.model
         if s.model not in gone:
             continue
+        if s.key == "role:chat":
+            chat_model = None  # until its own move says otherwise
         succ = successor(s)
         if succ:
             change = Change(s, succ, "successor", reason)
@@ -182,10 +184,9 @@ def plan(
         elif s.key == "role:dream":
             change = Change(s, None, "cleared", reason)
         elif s.key == "role:summary":
-            if chat_seen and chat_model:
-                change = Change(s, chat_model, "chat", reason)
-            else:
-                change = Change(s, None, "cleared", reason)
+            if not (chat_seen and chat_model):
+                continue  # no chat model to follow: stays as it is
+            change = Change(s, chat_model, "chat", reason)
         else:
             default = defaults.get(s.key)
             if usable(default, s.model):
@@ -193,7 +194,7 @@ def plan(
             elif s.key.startswith("tool:"):
                 change = Change(s, None, "off", reason)
             else:
-                change = Change(s, None, "cleared", reason)
+                continue  # a required role is never cleared; the next pass tries again
         if s.key == "role:chat":
             chat_model = change.to
         out.append(change)

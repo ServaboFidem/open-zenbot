@@ -183,6 +183,19 @@ def test_dream_never_takes_another_role():
     assert (out[0].how, out[0].to) == ("cleared", None)
 
 
+@pytest.mark.parametrize("key,kind", [("role:chat", "text"), ("role:decision", "decision")])
+def test_a_required_role_with_nothing_to_move_to_is_left_alone(key, kind):
+    gone = {OLD: NOSUCC, DEF[key]: None}
+    assert plan([slot(key, OLD, kind)], gone, None, DEF, "list") == []
+
+
+def test_summary_is_left_alone_when_chat_did_not_move():
+    gone = {OLD: NOSUCC, DEF["role:chat"]: None}
+    s = [slot("role:chat", OLD), slot("role:summary", OLD)]
+    assert plan(s, gone, None, DEF, "list") == []
+    assert plan([slot("role:summary", OLD)], {OLD: NOSUCC}, None, DEF, "list") == []
+
+
 def test_slots_not_gone_are_untouched():
     assert plan([slot("role:chat", "vendor/ok")], {OLD: NOSUCC}, None, DEF, "list") == []
 
