@@ -192,6 +192,11 @@ class ModelRetirer:
         except Exception as e:
             self._failed("plan", e)
             return []
+        stale = [p for p in self.state.sightings if p not in providers]
+        for p in stale:  # no saved choice names that provider any more: its sightings would never close
+            del self.state.sightings[p]
+        if stale:
+            self._save()
         out: list[Change] = []
         for pid in providers:
             e = store.entries.get(pid)

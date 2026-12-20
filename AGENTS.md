@@ -3642,8 +3642,8 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   (`last_good`). A model is seen missing only when the list carries at least one model of the choice's kind (a kind the
   list does not carry is never judged gone), and **gone** only when two such lists at least `CONFIRM_GAP_S` (600 s)
   apart both lacked it, with no list between that held it. The first sighting is kept in the state file, so a restart
-  between the two does not reset it; a list that holds the model clears it, and so does no saved choice naming it any
-  more. A `ProviderError` (a timeout, a refused connection, a 429, a 5xx, an answer not in the expected shape) decides
+  between the two does not reset it; a list that holds the model clears it, and so does no saved choice naming it, or
+  its provider, any more. A `ProviderError` (a timeout, a refused connection, a 429, a 5xx, an answer not in the expected shape) decides
   nothing, changes nothing and is neither logged nor recorded; any other exception from the list is a
   `model_retire_failed` entry. One provider's failure never stops the next one's check. Only the models a saved choice
   names are compared. A model the live list judges gone uses its shipped successor when the shipped list names one.

@@ -487,6 +487,30 @@ async def test_shutdown_does_not_wait_for_a_check_in_flight(vault: Path, tmp_pat
 
     await asyncio.wait_for(start_and_stop(), 20)
 
+@pytest.mark.real_model_retire
+async def test_sightings_on_a_provider_no_choice_names_are_dropped(vault: Path, tmp_path: Path, monkeypatch):
+    from src.providers.retire import CHECK_EVERY_S
+
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing(extra=(GONE,))), now)
+    r.state.sightings["openrouter-old"] = {"vendor/left": 0.0}  # a provider no saved choice names any more
+    stop = asyncio.Event()
+    waits: list = []
+    real_wait = asyncio.wait
+
+    async def wait(fs, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+        if timeout is not None:
+            waits.append(timeout)
+            stop.set()
+        return await real_wait(fs, timeout=timeout, return_when=return_when)
+
+    monkeypatch.setattr(asyncio, "wait", wait)
+    await asyncio.wait_for(r.run(stop), 10)
+    assert "openrouter-old" not in r.state.sightings
+    assert "openrouter-old" not in _read(vault, "retired_models.json")["sightings"]
+    assert waits == [CHECK_EVERY_S]
+
 async def test_a_failed_plan_is_ledgered(vault: Path, tmp_path: Path, monkeypatch):
     h = _live(vault, tmp_path, monkeypatch)
     now = [0.0]
