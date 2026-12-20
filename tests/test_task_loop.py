@@ -550,3 +550,51 @@ async def test_images_dropped_clears_images_for_later_steps(ledger: Ledger, tmp_
     assert user.content.endswith("(The picture could not be shown to this model; use your tools on the file.)")
     ev = ledger.tail(kind="upload", session_id=s.id)
     assert ev and ev[0].data["event"] == "images_refused"
+
+
+async def test_provider_error_is_reported(ledger: Ledger, tmp_path: Path):
+    from src.harness.loop import Session
+    from src.harness.pause import PauseController
+    from src.providers.interface import ProviderError
+
+    err = ProviderError("HTTP 404: No endpoints found", status=404)
+    provider = ScriptedProvider([err, completion("back")])
+    seen: list = []
+    pause = PauseController(ledger, provider)
+    loop = TaskLoop(provider, ledger, ApprovalStore(), ToolRunner(tmp_path), pause, max_steps=5,
+                    on_provider_error=lambda b, e: seen.append((b, e)))
+    bot = Bot(name="b", role="r")
+    session = Session(bot_id=bot.id, task="go")
+    task = asyncio.create_task(loop.run(bot, "go", session))
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if pause.is_paused(session.id):
+            break
+    assert seen == [(bot, err)]
+    assert pause.resume(session.id)
+    s = await task
+    assert s.state == SessionState.done and s.result == "back"
+
+
+async def test_a_failing_provider_error_hook_changes_nothing(ledger: Ledger, tmp_path: Path):
+    from src.harness.loop import Session
+    from src.harness.pause import PauseController
+    from src.providers.interface import ProviderError
+
+    provider = ScriptedProvider([ProviderError("HTTP 404: No endpoints found", status=404), completion("back")])
+    pause = PauseController(ledger, provider)
+
+    def broken(b, e):
+        raise RuntimeError("hook")
+
+    loop = TaskLoop(provider, ledger, ApprovalStore(), ToolRunner(tmp_path), pause, max_steps=5, on_provider_error=broken)
+    bot = Bot(name="b", role="r")
+    session = Session(bot_id=bot.id, task="go")
+    task = asyncio.create_task(loop.run(bot, "go", session))
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if pause.is_paused(session.id):
+            break
+    assert pause.resume(session.id)
+    s = await task
+    assert s.state == SessionState.done

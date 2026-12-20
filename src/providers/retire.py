@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .interface import ProviderError
 from .models import ModelInfo
 
 MIN_LISTED = 100  # a list with fewer models decides nothing
@@ -109,6 +110,15 @@ class RetireState:
         ret = d.get("retired")
         ret = [r for r in ret if isinstance(r, dict)] if isinstance(ret, list) else []
         return cls(done, seen, good, ret)
+
+
+def may_be_missing(err: ProviderError) -> bool:
+    """Whether a failed request may mean "no such model": an HTTP 400 or 404 that speaks of a model or an endpoint.
+    Only a hint to read the list soon; it never retires anything by itself."""
+    if getattr(err, "status", None) not in (400, 404):
+        return False
+    text = str(err).lower()
+    return "model" in text or "endpoint" in text
 
 
 def list_ok(models: list[ModelInfo], last_count: int | None) -> bool:

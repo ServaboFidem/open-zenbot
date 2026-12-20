@@ -143,6 +143,7 @@ from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
 from src.phonon.files import PhononFiles
 from src.providers.models import ModelInfo, ModelLister, guess_kinds
+from src.providers.retire import may_be_missing
 from src.providers.probe import CONTEXT_TIMEOUT, ProbeFailed, ProbeJobs, measure_context
 from src.providers.openrouter import OpenRouterHttp
 from src.providers.secrets import Secret
@@ -378,7 +379,7 @@ class Harness:
             self.provider, self.ledger, self.approvals, self.tools, self.pause, selector=selector, max_steps=c.max_steps,
             compactor=self.compactor, supervisor=self.supervisor, recall=self.recall, model_for=self._model_for,
             write_check=ShellWriteCheck(lambda: self.scorer, self.reach, self.tools.cwd, self.ledger, c.shell_write_pass),
-            delegate_check=self.delegator.needs_approval,
+            delegate_check=self.delegator.needs_approval, on_provider_error=self._provider_error,
         )
         self.interviews = self.interviews or Interviewer(self.provider, self.memory, self.ledger, model=c.model,
                                                        profile=self.profile, extract_queue=self.extract_queue)
@@ -647,6 +648,17 @@ class Harness:
             hit = (sig, make_provider(self.provider_store, e, choice.model))
             self._bot_providers[e.id] = hit
         return hit[1], choice.model
+
+    def _provider_error(self, bot: Bot, err: ProviderError) -> None:
+        """A task's request failed: when it may mean "no such model", ask the retirer to read the lists soon, for the
+        bot's own choice, else the chat model."""
+        if self.retirer is None or not may_be_missing(err):
+            return
+        choice = self.bot_models.get(bot.id) if self.bot_models else None
+        if choice is None:
+            choice = self.model_roles().chat
+        if choice is not None:
+            self.retirer.hint(choice.provider, choice.model)
 
     def _dream_generator(self) -> Generator | None:
         """The dreaming model, or None with no Dreaming model chosen (never filled from another role); raises
@@ -2355,6 +2367,8 @@ def create_app(h: Harness) -> FastAPI:
         stop = asyncio.Event()
         extracting = asyncio.create_task(h.extract_queue.run(stop)) if h.extract_queue else None
         dreaming = asyncio.create_task(h.dreamer.run(stop))  # a pass when the machine is idle and nothing is under way
+        # OpenRouter's lists now, then every 6 hours (10 minutes while a model is seen missing, or soon after a hint)
+        retiring = asyncio.create_task(h.retirer.run(stop)) if h.retirer is not None else None
         watching = asyncio.create_task(h.skill_watcher.run(stop))  # discovered/ -> catalog; sweeps stale .tmp- folders first
         morning_mail = asyncio.create_task(morning.delivery.run())
         texting = asyncio.create_task(h.telnyx.run())  # reminders and the evening rundown, once a minute
@@ -2416,6 +2430,8 @@ def create_app(h: Harness) -> FastAPI:
             await h.dreamer.close()
             await dreaming
             await watching  # ends with `stop`
+            if retiring is not None:  # ends with `stop`, its wait included
+                await retiring
             if extracting is not None:  # the store in flight finishes; the rest of its job runs again at the next start
                 await h.extract_queue.shutdown(extracting)
             await h.mcps.close()

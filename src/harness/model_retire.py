@@ -2,12 +2,16 @@
 
 The pure decisions are `src/providers/retire.py`; this applies them through the harness's own save code and keeps
 `vault-settings/retired_models.json` (the shipped entries applied, the sightings, the moves made for the notice).
-At start `build_harness` runs the release's shipped list (`apply_shipped`) once the bots are built.
+At start `build_harness` runs the release's shipped list (`apply_shipped`) once the bots are built; then `run`, started
+in the lifespan, reads each OpenRouter provider's live list (`check`) and moves a choice off a model two good lists, at
+least `CONFIRM_GAP_S` apart, both lacked.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import sys
 import time
 from collections.abc import Callable
@@ -20,7 +24,19 @@ from src.generation.images import ImageConfig
 from src.generation.speech import SpeechConfig
 from src.memory.ledger import Kind
 from src.providers.models import ModelInfo, ModelLister
-from src.providers.retire import Change, Retired, RetireState, Slot, load_shipped, plan
+from src.providers.interface import ProviderError
+from src.providers.retire import (
+    CHECK_EVERY_S,
+    CONFIRM_GAP_S,
+    Change,
+    Retired,
+    RetireState,
+    Slot,
+    list_ok,
+    load_shipped,
+    plan,
+    sight,
+)
 from src.providers.store import ProviderStoreError
 from src.vault_settings import settings_dir
 
@@ -126,6 +142,8 @@ class ModelRetirer:
         self.lister = lister if lister is not None else h.model_lister
         self.clock = clock
         self.state = load_state(h.config.vault_root)
+        self._wake = asyncio.Event()  # a hint: read the lists soon
+        self._hinted_at: float | None = None
 
     # -- the release's list ---------------------------------------------------
 
@@ -138,11 +156,115 @@ class ModelRetirer:
             return []
         gone: dict[tuple[str, str], Retired | None] = {
             (pid, m): r for pid in sorted(_openrouter_ids(self.h)) for m, r in todo.items()}
-        changes = plan(slots_of(self.h), gone, None, DEFAULTS, "shipped")
+        try:
+            changes = plan(slots_of(self.h), gone, None, DEFAULTS, "shipped")
+        except Exception as e:  # nothing applied and nothing marked done: the next start tries again
+            self._failed("plan", e)
+            return []
         self.apply(changes, gone, None)
         self.state.shipped_done += [f"openrouter:{m}" for m in todo]
-        save_state(self.h.config.vault_root, self.state)
+        self._save()
         return changes
+
+    # -- the live list --------------------------------------------------------
+
+    async def check(self) -> list[Change]:
+        """Read each OpenRouter provider a saved choice names and move the choices off a model two good lists, at
+        least CONFIRM_GAP_S apart, both lacked. A list that failed or is not plausibly whole decides nothing; one
+        provider's failure never stops the next one's check."""
+        h = self.h
+        store = h.provider_store
+        if store is None:
+            return []
+        try:
+            providers = sorted({s.provider for s in slots_of(h)})
+        except Exception as e:
+            self._failed("plan", e)
+            return []
+        out: list[Change] = []
+        for pid in providers:
+            e = store.entries.get(pid)
+            if e is None or e.kind != "openrouter":
+                continue
+            try:
+                models = await self.lister.list(e.id, e.kind, e.base_url, store.secret(e.id), refresh=True)
+            except ProviderError:
+                continue  # a timeout, a refusal, a 429 or 5xx, a wrongly shaped answer: decides nothing
+            except Exception as ex:
+                self._failed("list", ex)
+                continue
+            if not list_ok(models, self.state.last_good.get(pid)):
+                continue
+            try:
+                slots = slots_of(h)
+                ids = sight(self.state, pid, models, slots, self.clock())
+                shipped = load_shipped(h.config.retired_models) if ids else {}
+                gone: dict[tuple[str, str], Retired | None] = {(pid, m): shipped.get(m) for m in sorted(ids)}
+                listed = {m.id: m for m in models}
+                changes = plan(slots, gone, listed, DEFAULTS, "list") if gone else []
+            except Exception as ex:
+                self._failed("plan", ex)
+                continue
+            if gone:
+                try:
+                    self.apply(changes, gone, listed)
+                except Exception as ex:
+                    self._failed("apply", ex)
+                out += changes
+            self._forget_unnamed(pid)  # a choice moved here or changed by the owner leaves no stale sighting
+            self._save()
+        return out
+
+    def _forget_unnamed(self, provider_id: str) -> None:
+        """Drop the sightings of models no saved choice names any more, so a later pick of one starts afresh."""
+        try:
+            named = {s.model for s in slots_of(self.h) if s.provider == provider_id}
+        except Exception as e:
+            self._failed("plan", e)
+            return
+        seen = self.state.sightings.get(provider_id, {})
+        for model in [m for m in seen if m not in named]:
+            seen.pop(model)
+
+    def _save(self) -> None:
+        try:
+            save_state(self.h.config.vault_root, self.state)
+        except Exception as e:
+            self._failed("state", e)
+
+    def hint(self, provider_id: str, model_id: str) -> None:
+        """A request failed in a way that may mean "no such model": read the lists soon, at most once every
+        CONFIRM_GAP_S. Never retires anything by itself."""
+        if provider_id not in _openrouter_ids(self.h):
+            return
+        now = self.clock()
+        if self._hinted_at is not None and now - self._hinted_at < CONFIRM_GAP_S:
+            return
+        self._hinted_at = now
+        self._wake.set()
+
+    def woken(self) -> bool:
+        return self._wake.is_set()
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """Check at start, then CONFIRM_GAP_S after a sighting, else every CHECK_EVERY_S, or soon after a hint; ends
+        when `stop` is set. Outlives any exception (logged by class name)."""
+        while not stop.is_set():
+            self._wake.clear()  # a hint during the check wakes the next wait at once
+            try:
+                await self.check()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logging.getLogger(__name__).warning("model retire check failed: %s", type(e).__name__)
+            delay = CONFIRM_GAP_S if any(self.state.sightings.values()) else CHECK_EVERY_S
+            waits = [asyncio.create_task(stop.wait()), asyncio.create_task(self._wake.wait())]
+            try:
+                await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in waits:
+                    t.cancel()
+                await asyncio.gather(*waits, return_exceptions=True)
 
     # -- applying -------------------------------------------------------------
 

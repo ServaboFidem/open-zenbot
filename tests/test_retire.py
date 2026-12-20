@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from src.providers.interface import ProviderError, ProviderUnavailable
 from src.providers.models import ModelInfo
 from src.providers.retire import (
     CONFIRM_GAP_S,
@@ -14,6 +15,7 @@ from src.providers.retire import (
     Slot,
     list_ok,
     load_shipped,
+    may_be_missing,
     plan,
     sight,
 )
@@ -234,3 +236,11 @@ def test_a_successor_that_is_itself_gone_is_skipped():
     gone = {(P, OLD): ENTRY, (P, SUCC): None}
     out = plan([slot("role:chat", OLD)], gone, None, DEF, "list")
     assert (out[0].how, out[0].to) == ("default", "deepseek/chat-default")
+
+
+def test_may_be_missing():
+    assert may_be_missing(ProviderError("HTTP 404: No endpoints found for x", status=404))
+    assert may_be_missing(ProviderError("HTTP 400: x is not a valid model ID", status=400))
+    assert not may_be_missing(ProviderUnavailable("HTTP 429", cause="rate_limit", status=429))
+    assert not may_be_missing(ProviderError("HTTP 400: bad tool schema", status=400))
+    assert not may_be_missing(ProviderError("no such model"))  # no status: nothing to go on

@@ -129,6 +129,7 @@ class TaskLoop:
         model_for: "Callable[[Bot], tuple[Provider, str | None]] | None" = None,
         write_check: "ShellWriteCheck | None" = None,
         delegate_check: "Callable[[dict, bool, str], tuple[str, str, str] | None] | None" = None,
+        on_provider_error: "Callable[[Bot, ProviderError], None] | None" = None,
     ) -> None:
         self.provider = provider
         self.model_for = model_for  # a bot's own provider and model (Edit bot); None or (provider, None): the chat model
@@ -146,6 +147,7 @@ class TaskLoop:
         # true when a skill rule already asks, so the approval still shows the hand-off; its third is the session, so
         # a routine (nobody to approve) gets no approval at all and the tool refuses it
         self.delegate_check = delegate_check
+        self.on_provider_error = on_provider_error  # told of each failed request (a model OpenRouter dropped may show here)
 
     async def run(
         self,
@@ -263,6 +265,11 @@ class TaskLoop:
                     s.set_data("completion_tokens", completion.usage.completion_tokens)
                     s.set_data("cached_tokens", completion.usage.cached_tokens)
             except ProviderError as e:
+                if self.on_provider_error is not None:
+                    try:
+                        self.on_provider_error(bot, e)
+                    except Exception:
+                        pass  # a hint only: never changes how the step is held and retried
                 if not await self.pause.hold(session, e):
                     session.state = SessionState.stopped
                     return

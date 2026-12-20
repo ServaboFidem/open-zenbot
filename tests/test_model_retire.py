@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from src.generation import images
 from src.harness.config import HarnessConfig
 from src.harness.main import build_harness
+from src.harness.model_retire import ModelRetirer
 from src.harness.model_roles import ModelRoles
-from src.providers.models import ModelInfo
+from src.providers.interface import ProviderError
+from src.providers.models import ModelInfo, ModelLister
 from src.providers.store import ProviderStore
 from src.vault_settings import settings_dir
 
@@ -220,3 +224,284 @@ def test_the_shipped_file_says_when_it_cannot_be_read(vault: Path, tmp_path: Pat
     capsys.readouterr()
     _start(vault, tmp_path, monkeypatch, first=False)
     assert "models: the list of retired models could not be read" in capsys.readouterr().err
+
+
+# -- noticing by itself: the live list ------------------------------------------------------------------------------
+
+GONE = "vanished/model-1"
+
+
+def _listing(n: int = 150, extra: tuple[str, ...] = ()) -> dict:
+    ids = [f"vendor/m{i}" for i in range(n)] + list(extra)
+    return {"data": [{"id": m, "name": m, "architecture": {"output_modalities": ["text"]}} for m in ids]}
+
+
+class _Answers:
+    """An OpenRouter model list that answers from a script: a dict is a 200 body, an int an error status."""
+
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/models")
+        self.calls += 1
+        a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        return httpx.Response(a, json={"error": "no"}) if isinstance(a, int) else httpx.Response(200, json=a)
+
+
+def _retirer(h, answers: _Answers, now: list[float]) -> ModelRetirer:
+    return ModelRetirer(h, lister=ModelLister(transport=httpx.MockTransport(answers)), clock=lambda: now[0])
+
+
+def _live(vault: Path, tmp_path: Path, monkeypatch, **kw):
+    """A start whose shipped list names nothing saved, with the designer on a model OpenRouter is about to drop."""
+    return _start(vault, tmp_path, monkeypatch, shipped={"openrouter": {}},
+                  bot_models={"designer": {"provider": "openrouter", "model": GONE}},
+                  enabled=[ModelInfo(GONE, GONE, ["text"]), ModelInfo(SUMMARY, SUMMARY, ["text"])], **kw)
+
+
+def _sightings(vault: Path) -> dict:
+    return _read(vault, "retired_models.json").get("sightings", {}).get("openrouter", {})
+
+
+async def test_two_lists_without_the_model_move_it(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing()), now)
+    assert await r.check() == []
+    assert h.bots["designer"].model["model"] == GONE and GONE in _sightings(vault)
+    now[0] = 600.0
+    [change] = await r.check()
+    assert change.slot.key == "bot:designer" and change.how == "removed" and change.reason == "list"
+    assert "designer" not in _read(vault, "bot-models.json") and h.bots["designer"].model is None
+    assert GONE not in _enabled(vault)
+    [entry] = _events(h, "model_retired")
+    assert entry.data["reason"] == "list" and entry.data["model"] == GONE and entry.data["successor"] is None
+    [record] = r.pending()
+    assert record["reason"] == "list" and record["moved"] == [{"label": "bot Designer", "to": None, "how": "removed"}]
+    assert _sightings(vault) == {}  # nothing names it now: a later pick of it starts afresh
+
+
+async def test_a_list_move_uses_the_shipped_successor(vault: Path, tmp_path: Path, monkeypatch):
+    shipped = {"openrouter": {GONE: {"successor": NEW, "kinds": ["text"], "retired": "2026-12-19"}}}
+    h = _start(vault, tmp_path, monkeypatch, shipped={"openrouter": {}},
+               bot_models={"designer": {"provider": "openrouter", "model": GONE}},
+               enabled=[ModelInfo(GONE, GONE, ["text"]), ModelInfo(SUMMARY, SUMMARY, ["text"])])
+    # the next release lists it while this run goes on: the live check reads the successor from it
+    (tmp_path / "retired-models.json").write_text(json.dumps(shipped), encoding="utf-8")
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing(extra=(NEW,))), now)
+    await r.check()
+    now[0] = 600.0
+    [change] = await r.check()
+    assert change.to == NEW and change.how == "successor"
+    assert _read(vault, "bot-models.json")["designer"]["model"] == NEW
+
+
+async def test_failed_list_keeps_sighting_and_moves_nothing(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    answers = _Answers(_listing(), 429, 500, _listing())
+    r = _retirer(h, answers, now)
+    await r.check()
+    for t in (600.0, 650.0):
+        now[0] = t
+        assert await r.check() == []
+        assert h.bots["designer"].model["model"] == GONE
+        assert _sightings(vault) == {GONE: 0.0}
+    now[0] = 700.0
+    [change] = await r.check()
+    assert change.how == "removed" and answers.calls == 4
+    assert _events(h, "model_retire_failed") == []
+
+
+async def test_sighting_survives_restart(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    await _retirer(h, _Answers(_listing()), now).check()
+    h = _start(vault, tmp_path, monkeypatch, first=False)
+    now[0] = 600.0
+    [change] = await _retirer(h, _Answers(_listing()), now).check()
+    assert change.how == "removed" and h.bots["designer"].model is None
+
+
+async def test_a_list_that_holds_the_model_clears_the_sighting(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing(), _listing(extra=(GONE,)), _listing()), now)
+    await r.check()
+    now[0] = 600.0
+    assert await r.check() == [] and _sightings(vault) == {}
+    now[0] = 1200.0
+    assert await r.check() == []  # a fresh first sighting
+    assert h.bots["designer"].model["model"] == GONE and _sightings(vault) == {GONE: 1200.0}
+
+
+@pytest.mark.parametrize("answer", [_listing(30), {"data": 3}])
+async def test_short_or_malformed_list_moves_nothing(vault: Path, tmp_path: Path, monkeypatch, answer):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(answer), now)
+    for t in (0.0, 600.0, 1200.0):
+        now[0] = t
+        assert await r.check() == []
+    assert r.state.sightings.get("openrouter", {}) == {} and "openrouter" not in r.state.last_good
+    assert h.bots["designer"].model["model"] == GONE
+
+
+async def test_a_list_far_shorter_than_the_last_moves_nothing(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing(400), _listing(150)), now)
+    await r.check()
+    now[0] = 600.0
+    assert await r.check() == [] and h.bots["designer"].model["model"] == GONE
+
+
+async def test_hint_alone_moves_nothing(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing(extra=(GONE,))), now)
+    r.hint("openrouter", GONE)
+    assert r.woken()
+    assert await r.check() == []
+    assert h.bots["designer"].model["model"] == GONE and r.state.sightings.get("openrouter", {}) == {}
+
+
+async def test_hints_are_spaced(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [1000.0]
+    r = _retirer(h, _Answers(_listing()), now)
+    r.hint("openrouter", GONE)
+    assert r.woken()
+    r._wake.clear()
+    now[0] = 1300.0
+    r.hint("openrouter", GONE)
+    assert not r.woken()  # within CONFIRM_GAP_S of the last
+    now[0] = 1600.0
+    r.hint("openrouter", GONE)
+    assert r.woken()
+    r._wake.clear()
+    r.hint("local", GONE)  # not an OpenRouter provider: no list to read
+    assert not r.woken()
+
+
+async def _until(cond, n: int = 500) -> None:
+    for _ in range(n):
+        if cond():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("never happened")
+
+
+@pytest.mark.real_model_retire
+async def test_run_checks_at_start_on_a_hint_and_stops(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    answers = _Answers(_listing(extra=(GONE,)))
+    r = _retirer(h, answers, now)
+    stop = asyncio.Event()
+    task = asyncio.create_task(r.run(stop))
+    await _until(lambda: answers.calls == 1)
+    r.hint("openrouter", GONE)
+    await _until(lambda: answers.calls == 2)
+    stop.set()
+    await asyncio.wait_for(task, 5)
+    assert answers.calls == 2
+
+
+@pytest.mark.real_model_retire
+async def test_run_outlives_a_failed_check(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing()), now)
+    calls = []
+
+    async def broken() -> list:
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(r, "check", broken)
+    stop = asyncio.Event()
+    task = asyncio.create_task(r.run(stop))
+    await _until(lambda: calls)
+    r.hint("openrouter", GONE)
+    await _until(lambda: len(calls) == 2)
+    stop.set()
+    await asyncio.wait_for(task, 5)
+
+
+async def test_a_failed_plan_is_ledgered(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing()), now)
+    import src.harness.model_retire as mr
+
+    monkeypatch.setattr(mr, "sight", lambda *a, **k: (_ for _ in ()).throw(ValueError("x")))
+    assert await r.check() == []
+    [failed] = _events(h, "model_retire_failed")
+    assert failed.data["step"] == "plan" and failed.data["error"] == "ValueError"
+
+
+async def test_a_failed_state_save_is_ledgered(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing()), now)
+    import src.harness.model_retire as mr
+
+    def refuse(*a, **k):
+        raise OSError("disk")
+
+    monkeypatch.setattr(mr, "save_state", refuse)
+    assert await r.check() == []
+    [failed] = _events(h, "model_retire_failed")
+    assert failed.data["step"] == "state" and failed.data["error"] == "OSError"
+
+
+def test_a_404_naming_the_model_hints_the_bots_own_choice(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch, roles=_roles(SUMMARY))
+    hints: list = []
+    monkeypatch.setattr(h.retirer, "hint", lambda p, m: hints.append((p, m)))
+    h._provider_error(h.bots["designer"], ProviderError("HTTP 404: No endpoints found for x", status=404))
+    h._provider_error(h.bots["music-librarian"], ProviderError("HTTP 400: x is not a valid model ID", status=400))
+    h._provider_error(h.bots["designer"], ProviderError("HTTP 500: model overloaded", status=500))
+    assert hints == [("openrouter", GONE), ("openrouter", SUMMARY)]
+
+
+def test_a_failed_shipped_plan_is_ledgered_and_tried_again(vault: Path, tmp_path: Path, monkeypatch):
+    import src.harness.model_retire as mr
+
+    real = mr.plan
+
+    def refuse(*a, **k):
+        raise ValueError("x")
+
+    monkeypatch.setattr(mr, "plan", refuse)
+    h = _start(vault, tmp_path, monkeypatch, bot_models={"designer": {"provider": "openrouter", "model": OLD}})
+    [failed] = _events(h, "model_retire_failed")
+    assert failed.data["step"] == "plan" and failed.data["error"] == "ValueError"
+    assert h.retirer.state.shipped_done == [] and h.bots["designer"].model["model"] == OLD
+    monkeypatch.setattr(mr, "plan", real)
+    h = _start(vault, tmp_path, monkeypatch, first=False)
+    assert h.bots["designer"].model["model"] == NEW
+
+
+async def test_the_lifespan_runs_the_retirer_until_shutdown(vault: Path, tmp_path: Path, monkeypatch):
+    from src.harness.api import create_app
+
+    h = _live(vault, tmp_path, monkeypatch)
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    h.config.mcp_config = tmp_path / "mcp.json"
+    seen: list = []
+
+    async def run(stop: asyncio.Event) -> None:
+        seen.append("started")
+        await stop.wait()
+        seen.append("stopped")
+
+    monkeypatch.setattr(h.retirer, "run", run)
+    app = create_app(h)
+    async with app.router.lifespan_context(app):
+        await _until(lambda: seen == ["started"])
+    assert seen == ["started", "stopped"]
