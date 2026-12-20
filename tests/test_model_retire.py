@@ -445,6 +445,48 @@ async def test_run_outlives_a_failed_check(vault: Path, tmp_path: Path, monkeypa
     await asyncio.wait_for(task, 5)
 
 
+def _never_answering() -> tuple[ModelLister, list]:
+    """A lister whose request never answers: the check stays in flight until it is cancelled."""
+    calls: list = []
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    return ModelLister(transport=httpx.MockTransport(hang)), calls
+
+
+@pytest.mark.real_model_retire
+async def test_a_check_in_flight_ends_when_its_task_is_cancelled(vault: Path, tmp_path: Path, monkeypatch):
+    h = _live(vault, tmp_path, monkeypatch)
+    lister, calls = _never_answering()
+    r = ModelRetirer(h, lister=lister, clock=lambda: 0.0)
+    task = asyncio.create_task(r.run(asyncio.Event()))
+    await _until(lambda: calls)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert h.bots["designer"].model["model"] == GONE
+
+
+@pytest.mark.real_model_retire
+async def test_shutdown_does_not_wait_for_a_check_in_flight(vault: Path, tmp_path: Path, monkeypatch):
+    from src.harness.api import create_app
+
+    h = _live(vault, tmp_path, monkeypatch)
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    h.config.mcp_config = tmp_path / "mcp.json"
+    lister, calls = _never_answering()
+    h.retirer = ModelRetirer(h, lister=lister, clock=lambda: 0.0)
+    app = create_app(h)
+
+    async def start_and_stop() -> None:
+        async with app.router.lifespan_context(app):
+            await _until(lambda: calls)
+
+    await asyncio.wait_for(start_and_stop(), 20)
+
 async def test_a_failed_plan_is_ledgered(vault: Path, tmp_path: Path, monkeypatch):
     h = _live(vault, tmp_path, monkeypatch)
     now = [0.0]
@@ -510,14 +552,16 @@ async def test_the_lifespan_runs_the_retirer_until_shutdown(vault: Path, tmp_pat
 
     async def run(stop: asyncio.Event) -> None:
         seen.append("started")
-        await stop.wait()
-        seen.append("stopped")
+        try:
+            await stop.wait()
+        finally:
+            seen.append("ended")  # cancelled at shutdown
 
     monkeypatch.setattr(h.retirer, "run", run)
     app = create_app(h)
     async with app.router.lifespan_context(app):
         await _until(lambda: seen == ["started"])
-    assert seen == ["started", "stopped"]
+    assert seen == ["started", "ended"]
 
 
 async def test_routes_list_and_acknowledge(vault: Path, tmp_path: Path, monkeypatch):

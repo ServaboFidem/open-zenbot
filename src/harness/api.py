@@ -2411,7 +2411,11 @@ def create_app(h: Harness) -> FastAPI:
             sweeping.cancel()
             keeping_phones.cancel()
             tailscaling.cancel()
-            await asyncio.gather(sweeping, keeping_phones, tailscaling, return_exceptions=True)
+            # a list read in flight is cut short; a check applies and saves between awaits, so nothing is half-written
+            if retiring is not None:
+                retiring.cancel()
+            await asyncio.gather(sweeping, keeping_phones, tailscaling, *([retiring] if retiring else []),
+                                 return_exceptions=True)
             try:
                 h.phones.flush(force=True)
             except Exception as e:
@@ -2431,8 +2435,6 @@ def create_app(h: Harness) -> FastAPI:
             await h.dreamer.close()
             await dreaming
             await watching  # ends with `stop`
-            if retiring is not None:  # ends with `stop`, its wait included
-                await retiring
             if extracting is not None:  # the store in flight finishes; the rest of its job runs again at the next start
                 await h.extract_queue.shutdown(extracting)
             await h.mcps.close()

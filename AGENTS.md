@@ -3647,14 +3647,14 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   nothing, changes nothing and is neither logged nor recorded; any other exception from the list is a
   `model_retire_failed` entry. One provider's failure never stops the next one's check. Only the models a saved choice
   names are compared. A model the live list judges gone uses its shipped successor when the shipped list names one.
-- **When it looks** (`ModelRetirer.run`, started in the `lifespan` beside the other loops, ended with `stop`). Once at
+- **When it looks** (`ModelRetirer.run`, started in the `lifespan` beside the other loops, cancelled at shutdown). Once at
   start, then `CONFIRM_GAP_S` after any sighting is open, else every `CHECK_EVERY_S` (6 hours), and soon after a hint.
   A hint (`ModelRetirer.hint`) comes from the task loop's `on_provider_error` (`Harness._provider_error`): a task's
   request that failed with HTTP 400 or 404 whose text speaks of a model or an endpoint (`retire.may_be_missing`), for
   the bot's own choice, else the chat model, on an OpenRouter provider. Hints are spaced at most one every
   `CONFIRM_GAP_S`, and a hint never retires anything: only two list sightings do. The loop outlives any exception
-  (logged by class name). A check already under way at shutdown is not cut short: it runs to its end, at most the
-  lister's 30 s timeout per provider, before the loop sees `stop`.
+  (logged by class name). Shutdown cancels the loop, a check under way included: a list read in flight is cut short,
+  and since a check applies its moves and saves its state between awaits, nothing is left half-written.
 - **Where a choice moves** (`retire.plan`, the owner's choice "A"). A successor is used only when the release named it,
   its `kinds` fit the slot, and it is in the latest good list (the shipped pass has no list and trusts the release).
   Otherwise: a bot's own model is removed (the bot runs on the chat model); `chat` goes to `models_setup.DEFAULT_CHAT`;
