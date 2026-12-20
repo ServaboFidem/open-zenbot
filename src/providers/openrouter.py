@@ -49,7 +49,7 @@ KIND = "openrouter"
 BASE_URL = "https://openrouter.ai/api"
 CHAT_PATH = "/v1/chat/completions"
 AUTH_PATH = "/v1/auth/key"
-DEFAULT_MODEL = "meta/muse-spark-1.3-contributor"
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 DEFAULT_KEY_REF = "env:OPENROUTER_API_KEY"
 APP_HEADERS = {"HTTP-Referer": "https://github.com/zen-agents", "X-Title": "zen-agents"}
 

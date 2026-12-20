@@ -18,7 +18,7 @@ from src.providers.store import ProviderEntry, ProviderStore, ProviderStoreError
 from .config import HarnessConfig
 from .model_roles import ROLE_LABELS, ROLES, Choice, ModelRoles
 
-DEFAULT_CHAT = "meta/muse-spark-1.3-contributor"  # the OpenRouter adapter's default
+DEFAULT_CHAT = "deepseek/deepseek-v4.1-flash-1214"  # the OpenRouter adapter's default
 DEFAULT_DECISION = "microsoft/microsoft-decision-1"  # the decision scorer's default
 # the dreaming model's request timeout: a local model on a modest computer may take minutes over one 12,000-character
 # batch, and nobody waits on a dream; every other role keeps the adapters' own default

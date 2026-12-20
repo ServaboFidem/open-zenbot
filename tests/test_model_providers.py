@@ -29,7 +29,7 @@ from .conftest import ScriptedProvider
 KEY = "sk-groq-testkey0123456789abcdefghij"
 
 OR_MODELS = {"data": [
-    {"id": "meta/muse-spark-1.3-contributor", "name": "Muse Spark", "context_length": 200000,
+    {"id": "deepseek/deepseek-v4.1-flash-1214", "name": "DeepSeek V4.1 Flash", "context_length": 200000,
      "architecture": {"output_modalities": ["text"]}, "supported_parameters": ["tools", "reasoning"],
      "pricing": {"prompt": "0.0000001", "completion": "0.0000002"}},
     {"id": "scaledown/summarize", "name": "Summarize", "architecture": {"output_modalities": ["text"]},
@@ -67,7 +67,7 @@ def test_cost_labels():
 
 def test_openrouter_facts_give_kinds_and_reasoning():
     by_id = {m.id: m for m in (from_openrouter(r) for r in OR_MODELS["data"])}
-    assert by_id["meta/muse-spark-1.3-contributor"].kinds == ["text"] and by_id["meta/muse-spark-1.3-contributor"].reasoning is True
+    assert by_id["deepseek/deepseek-v4.1-flash-1214"].kinds == ["text"] and by_id["deepseek/deepseek-v4.1-flash-1214"].reasoning is True
     assert by_id["scaledown/summarize"].reasoning is False
     assert by_id["tencent/hy-image-v3.5-preview"].kinds == ["image"] and by_id["tencent/hy-image-v3.5-preview"].reasoning is None
     assert by_id["microsoft/microsoft-decision-1"].kinds == ["decision"]
@@ -132,7 +132,7 @@ async def test_lister_asks_openrouter_for_every_modality_and_caches():
     models = await lister.list("openrouter", "openrouter", "https://openrouter.ai/api", None)
     assert seen[0].url.path == "/api/v1/models" and seen[0].url.params["output_modalities"] == "all"
     assert "authorization" not in seen[0].headers  # the list is public: no key needed
-    assert [m.name for m in models][:2] == ["Decision 1", "Free"]  # sorted by name
+    assert [m.name for m in models][:3] == ["Decision 1", "DeepSeek V4.1 Flash", "Free"]  # sorted by name
     await lister.list("openrouter", "openrouter", "https://openrouter.ai/api", None)
     assert len(seen) == 1
     await lister.list("openrouter", "openrouter", "https://openrouter.ai/api", None, refresh=True)
@@ -223,32 +223,32 @@ async def test_first_start_seeds_openrouter_with_the_models_in_use(client):
     assert body["kinds"] == ["openrouter", "openai-compatible"]
     assert p["id"] == "openrouter" and p["key_set"] and p["key_source"] == "env:ZEN_TEST_OR_KEY"
     assert {m["id"]: m["kinds"] for m in p["models"]} == {
-        "meta/muse-spark-1.3-contributor": ["text"], "scaledown/summarize": ["text"],
+        "deepseek/deepseek-v4.1-flash-1214": ["text"], "scaledown/summarize": ["text"],
         "microsoft/microsoft-decision-1": ["decision"], "tencent/hy-image-v3.5-preview": ["image"]}
     assert "Chat model" in p["in_use"] and "Image generation" in p["in_use"]
-    assert {m["id"]: m["name"] for m in p["models"]}["meta/muse-spark-1.3-contributor"] == "Muse Spark"  # facts filled in from the list
+    assert {m["id"]: m["name"] for m in p["models"]}["deepseek/deepseek-v4.1-flash-1214"] == "DeepSeek V4.1 Flash"  # facts filled in from the list
     roles = (await client.get("/settings/models")).json()
-    assert roles["chat"] == {"provider": "openrouter", "model": "meta/muse-spark-1.3-contributor"} and roles["roles"]["decision"] == "decision"
+    assert roles["chat"] == {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1214"} and roles["roles"]["decision"] == "decision"
 
 
 async def test_listing_marks_enabled_models_and_refreshes_their_snapshots(client, harness: Harness):
     models = (await client.get("/settings/providers/openrouter/models")).json()["models"]
     by_id = {m["id"]: m for m in models}
-    assert by_id["meta/muse-spark-1.3-contributor"]["enabled"] and not by_id["free/model"]["enabled"]
-    assert by_id["meta/muse-spark-1.3-contributor"]["cost"] == "$0.10 in · $0.20 out per 1M tokens"
-    snap = harness.provider_store.get("openrouter").model("meta/muse-spark-1.3-contributor")
-    assert snap.name == "Muse Spark" and snap.reasoning is True  # the seeded snapshot took the provider's facts
-    assert by_id["meta/muse-spark-1.3-contributor"]["tools"] is True and snap.supported_parameters == ["tools", "reasoning"]
+    assert by_id["deepseek/deepseek-v4.1-flash-1214"]["enabled"] and not by_id["free/model"]["enabled"]
+    assert by_id["deepseek/deepseek-v4.1-flash-1214"]["cost"] == "$0.10 in · $0.20 out per 1M tokens"
+    snap = harness.provider_store.get("openrouter").model("deepseek/deepseek-v4.1-flash-1214")
+    assert snap.name == "DeepSeek V4.1 Flash" and snap.reasoning is True  # the seeded snapshot took the provider's facts
+    assert by_id["deepseek/deepseek-v4.1-flash-1214"]["tools"] is True and snap.supported_parameters == ["tools", "reasoning"]
     saved = json.loads(harness.provider_store.path.read_text(encoding="utf-8"))
     assert all("tools" not in m for p in saved["providers"] for m in p["models"])  # derived flags never stored
     assert (await client.get("/settings/providers/nope/models")).status_code == 404
 
 
 async def test_enable_models_and_refuse_dropping_one_in_use(client):
-    r = await client.put("/settings/providers/openrouter/models", json={"enabled": ["meta/muse-spark-1.3-contributor"]})
+    r = await client.put("/settings/providers/openrouter/models", json={"enabled": ["deepseek/deepseek-v4.1-flash-1214"]})
     assert r.status_code == 409 and "scaledown/summarize (Summary model)" in r.json()["detail"]
     assert r.json()["detail"].endswith("pick other models first, on Settings > Models > Jobs")
-    keep = ["meta/muse-spark-1.3-contributor", "scaledown/summarize", "microsoft/microsoft-decision-1", "tencent/hy-image-v3.5-preview"]
+    keep = ["deepseek/deepseek-v4.1-flash-1214", "scaledown/summarize", "microsoft/microsoft-decision-1", "tencent/hy-image-v3.5-preview"]
     r = await client.put("/settings/providers/openrouter/models", json={"enabled": keep + ["free/model", "unknown/embed-x"]})
     assert r.status_code == 200
     by_id = {m["id"]: m for m in r.json()["models"]}
@@ -373,7 +373,7 @@ async def test_a_bot_gets_its_own_model_and_keeps_it(client, harness: Harness, v
     from src.harness.model_roles import load_bot_models
 
     harness.add_bot(Bot(name="Writer", role="Writes", id="writer"))
-    keep = ["meta/muse-spark-1.3-contributor", "scaledown/summarize", "microsoft/microsoft-decision-1", "tencent/hy-image-v3.5-preview"]
+    keep = ["deepseek/deepseek-v4.1-flash-1214", "scaledown/summarize", "microsoft/microsoft-decision-1", "tencent/hy-image-v3.5-preview"]
     await client.put("/settings/providers/openrouter/models", json={"enabled": keep + ["free/model"]})
     r = await client.patch("/bots/writer", json={"model": {"provider": "openrouter", "model": "tencent/hy-image-v3.5-preview"}})
     assert r.status_code == 422 and "not a text model" in r.json()["detail"]
