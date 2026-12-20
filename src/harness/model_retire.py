@@ -429,7 +429,7 @@ class ModelRetirer:
                 r["acknowledged"] = True
                 n += 1
         if n:
-            save_state(self.h.config.vault_root, self.state)
+            self._save()  # a failed write is a `state` entry; the moves stay dismissed for this run
         return n
 
 

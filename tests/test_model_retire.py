@@ -606,6 +606,24 @@ async def test_routes_list_and_acknowledge(vault: Path, tmp_path: Path, monkeypa
     assert _read(vault, "retired_models.json")["retired"][0]["acknowledged"] is True
 
 
+async def test_an_acknowledgement_that_cannot_be_saved_is_ledgered(vault: Path, tmp_path: Path, monkeypatch):
+    from src.harness.api import create_app
+    import src.harness.model_retire as mr
+
+    h = _start(vault, tmp_path, monkeypatch, bot_models=_all_bots_on(OLD))
+
+    def refuse(*a, **k):
+        raise OSError("disk")
+
+    monkeypatch.setattr(mr, "save_state", refuse)
+    transport = httpx.ASGITransport(app=create_app(h))
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+        got = await c.post("/settings/models/retired/ack", json={})
+        assert got.status_code == 200 and got.json() == {"acknowledged": 1}
+        assert (await c.get("/settings/models/retired")).json() == {"moves": []}  # dismissed for this run
+    [failed] = _events(h, "model_retire_failed")
+    assert failed.data["step"] == "state" and failed.data["error"] == "OSError"
+
 async def test_routes_without_a_retirer(vault: Path, tmp_path: Path, monkeypatch):
     from src.harness.api import create_app
 
