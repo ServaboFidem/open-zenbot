@@ -3643,8 +3643,13 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   list does not carry is never judged gone), and **gone** only when two such lists at least `CONFIRM_GAP_S` (600 s)
   apart both lacked it, with no list between that held it. The first sighting is kept in the state file, so a restart
   between the two does not reset it; a list that holds the model clears it, and so does no saved choice naming it, or
-  its provider, any more. A `ProviderError` (a timeout, a refused connection, a 429, a 5xx, an answer not in the expected shape) decides
-  nothing, changes nothing and is neither logged nor recorded; any other exception from the list is a
+  its provider, any more. Never judged gone: a choice whose enabled entry was guessed (`ModelInfo.guessed`: the list
+  did not carry the id when it was enabled, as with a shortcut variant typed by hand; `Slot.guessed`, read from the
+  provider store by `slots_of`), and an id `<base>:<variant>` whose `<base>` the list carries (`retire.present`:
+  OpenRouter's list never carries `:nitro`, `:floor`, `:online`, `:exacto` or `:thinking`). A variant whose base is
+  gone too is judged like any id. A `ProviderError` (a timeout, a refused connection, a 429, a 5xx, an answer not in
+  the expected shape) decides nothing, changes nothing and is neither logged nor recorded; any other exception from
+  the list is a
   `model_retire_failed` entry. One provider's failure never stops the next one's check. Only the models a saved choice
   names are compared. A model the live list judges gone uses its shipped successor when the shipped list names one.
 - **When it looks** (`ModelRetirer.run`, started in the `lifespan` beside the other loops, cancelled at shutdown). Once at
@@ -3705,6 +3710,8 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   - A retirement is one-way: a model that comes back is not picked again; the owner can pick it.
   - OpenRouter only, and only saved choices: a model named in `.env` or a code default is never moved, and a choice on
     an `openai-compatible` provider pointing at OpenRouter's address is not judged.
+  - A choice saved on a guessed entry, or on a `:variant` of a listed base, is never retired by the live list, even when
+    OpenRouter has dropped it; only a release can retire it.
   - The plausibility rule is a guess: two lists of over 100 models, each at least half the last good one's size, that
     both lack a live model 10 minutes apart (OpenRouter hiding a model for a while) retire it. A kind the list does not
     carry is never judged gone, so such a model is retired only by a release.
@@ -3714,10 +3721,14 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   - The Jobs form, and any other page that read the roles before a retirement, shows the old choice until it reads them
     again.
   - A hint comes only from a task's request: a failed summary, dreaming, image or Read aloud request hurries nothing.
-- **Unverified.** Nothing has run against OpenRouter's real list: the tests use `httpx.MockTransport` stand-ins of 150
-  models, and whether the `output_modalities=all` list carries every kind the harness saves (text, decision, image,
-  tts), and how many models it holds, was not checked. The notice has not been seen on screen, in Electron or in the
-  dark theme: only `npm test` and the build have run it.
+- **Checked by hand once** (2026-12-20): one GET of `https://openrouter.ai/api/v1/models?output_modalities=all`
+  answered 787 models (by output modality: text 479, image 79, decisions 57, speech 51, and others);
+  `meta/muse-spark-1.3-contributor` was absent, and `deepseek/deepseek-v4.1-flash-1214`, `microsoft/microsoft-decision-1`
+  and `scaledown/summarize` present. So the list carries all four kinds the harness judges (text, decision, image,
+  tts), and `MIN_LISTED` (100) is conservative.
+- **Unverified.** The retirer itself has not run against OpenRouter's real list: the tests use `httpx.MockTransport`
+  stand-ins of 150 models. The notice has not been seen on screen, in Electron or in the dark theme: only `npm test`
+  and the build have run it.
 
 Rules for contributors: never retire on one list, on a failed or short list, or on a hint; keep the two sightings and
 the per-kind rule. Never write a settings file or entry that does not exist, never read or edit `.env`, and never fill
