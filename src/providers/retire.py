@@ -143,21 +143,21 @@ def sight(
 
 def plan(
     slots: list[Slot],
-    gone: dict[str, Retired | None],
+    gone: dict[tuple[str, str], Retired | None],
     listed: dict[str, ModelInfo] | None,
     defaults: dict[str, str],
     reason: str,
 ) -> list[Change]:
     """Where each saved choice naming a gone model moves to."""
 
-    def usable(model: str | None, old: str) -> bool:
-        if not model or model == old or model in gone:
+    def usable(model: str | None, s: Slot) -> bool:
+        if not model or model == s.model or (s.provider, model) in gone:
             return False
         return listed is None or model in listed
 
     def successor(s: Slot) -> str | None:
-        entry = gone.get(s.model)
-        if entry and entry.successor and s.kind in entry.kinds and usable(entry.successor, s.model):
+        entry = gone.get((s.provider, s.model))
+        if entry and entry.successor and s.kind in entry.kinds and usable(entry.successor, s):
             return entry.successor
         return None
 
@@ -168,11 +168,12 @@ def plan(
 
     out: list[Change] = []
     chat_model: str | None = None
+    chat_provider = ""
     chat_seen = False
     for s in sorted(slots, key=order):
         if s.key == "role:chat":
-            chat_seen, chat_model = True, s.model
-        if s.model not in gone:
+            chat_seen, chat_model, chat_provider = True, s.model, s.provider
+        if (s.provider, s.model) not in gone:
             continue
         if s.key == "role:chat":
             chat_model = None  # until its own move says otherwise
@@ -184,12 +185,12 @@ def plan(
         elif s.key == "role:dream":
             change = Change(s, None, "cleared", reason)
         elif s.key == "role:summary":
-            if not (chat_seen and chat_model):
-                continue  # no chat model to follow: stays as it is
+            if not (chat_seen and chat_model) or chat_provider != s.provider:
+                continue  # no chat model on this provider to follow: stays as it is
             change = Change(s, chat_model, "chat", reason)
         else:
             default = defaults.get(s.key)
-            if usable(default, s.model):
+            if usable(default, s):
                 change = Change(s, default, "default", reason)
             elif s.key.startswith("tool:"):
                 change = Change(s, None, "off", reason)

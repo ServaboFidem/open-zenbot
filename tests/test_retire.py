@@ -116,6 +116,7 @@ DEF = {
 OLD = "meta/x"
 ENTRY = Retired(SUCC, ("text",), "2026-12-19")
 NOSUCC = Retired(None, (), "2026-12-19")
+P = "openrouter"
 
 
 def one(changes, key):
@@ -135,13 +136,13 @@ def one(changes, key):
     ],
 )
 def test_plan_rows(key, kind, entry, how, to):
-    out = plan([slot(key, OLD, kind)], {OLD: entry}, None, DEF, "list")
+    out = plan([slot(key, OLD, kind)], {(P, OLD): entry}, None, DEF, "list")
     assert out == [Change(slot(key, OLD, kind), to, how, "list")]
 
 
 def test_summary_follows_the_chat_role():
     s = [slot("role:summary", OLD), slot("role:chat", OLD)]
-    out = plan(s, {OLD: NOSUCC}, None, DEF, "list")
+    out = plan(s, {(P, OLD): NOSUCC}, None, DEF, "list")
     assert one(out, "role:summary").how == "chat"
     assert one(out, "role:summary").to == "deepseek/chat-default"
     assert [c.slot.key for c in out] == ["role:chat", "role:summary"]
@@ -149,55 +150,55 @@ def test_summary_follows_the_chat_role():
 
 def test_summary_follows_an_unmoved_chat_role():
     s = [slot("role:summary", OLD), slot("role:chat", "vendor/ok")]
-    out = plan(s, {OLD: NOSUCC}, None, DEF, "list")
+    out = plan(s, {(P, OLD): NOSUCC}, None, DEF, "list")
     assert [(c.how, c.to) for c in out] == [("chat", "vendor/ok")]
 
 
 def test_summary_with_successor_uses_it():
-    out = plan([slot("role:summary", OLD)], {OLD: ENTRY}, None, DEF, "shipped")
+    out = plan([slot("role:summary", OLD)], {(P, OLD): ENTRY}, None, DEF, "shipped")
     assert (out[0].how, out[0].to) == ("successor", SUCC)
 
 
 def test_image_off_when_default_is_also_gone():
-    out = plan([slot("tool:image", OLD, "image")], {OLD: NOSUCC, "vendor/img": None}, None, DEF, "list")
+    out = plan([slot("tool:image", OLD, "image")], {(P, OLD): NOSUCC, (P, "vendor/img"): None}, None, DEF, "list")
     assert (out[0].how, out[0].to) == ("off", None)
 
 
 def test_successor_of_wrong_kind_or_unlisted_is_skipped():
-    out = plan([slot("role:decision", OLD, "decision")], {OLD: ENTRY}, None, DEF, "list")
+    out = plan([slot("role:decision", OLD, "decision")], {(P, OLD): ENTRY}, None, DEF, "list")
     assert (out[0].how, out[0].to) == ("default", "vendor/decider")
     listed = {m.id: m for m in models(5, extra=["deepseek/chat-default"])}
-    out = plan([slot("role:chat", OLD)], {OLD: ENTRY}, listed, DEF, "list")
+    out = plan([slot("role:chat", OLD)], {(P, OLD): ENTRY}, listed, DEF, "list")
     assert (out[0].how, out[0].to) == ("default", "deepseek/chat-default")
 
 
 def test_default_missing_from_listed_is_skipped():
     listed = {m.id: m for m in models(5)}
-    out = plan([slot("tool:image", OLD, "image")], {OLD: NOSUCC}, listed, DEF, "list")
+    out = plan([slot("tool:image", OLD, "image")], {(P, OLD): NOSUCC}, listed, DEF, "list")
     assert out[0].how == "off"
 
 
 def test_dream_never_takes_another_role():
     s = [slot("role:dream", OLD), slot("role:chat", "vendor/ok")]
-    out = plan(s, {OLD: NOSUCC}, None, DEF, "list")
+    out = plan(s, {(P, OLD): NOSUCC}, None, DEF, "list")
     assert (out[0].how, out[0].to) == ("cleared", None)
 
 
 @pytest.mark.parametrize("key,kind", [("role:chat", "text"), ("role:decision", "decision")])
 def test_a_required_role_with_nothing_to_move_to_is_left_alone(key, kind):
-    gone = {OLD: NOSUCC, DEF[key]: None}
+    gone = {(P, OLD): NOSUCC, (P, DEF[key]): None}
     assert plan([slot(key, OLD, kind)], gone, None, DEF, "list") == []
 
 
 def test_summary_is_left_alone_when_chat_did_not_move():
-    gone = {OLD: NOSUCC, DEF["role:chat"]: None}
+    gone = {(P, OLD): NOSUCC, (P, DEF["role:chat"]): None}
     s = [slot("role:chat", OLD), slot("role:summary", OLD)]
     assert plan(s, gone, None, DEF, "list") == []
-    assert plan([slot("role:summary", OLD)], {OLD: NOSUCC}, None, DEF, "list") == []
+    assert plan([slot("role:summary", OLD)], {(P, OLD): NOSUCC}, None, DEF, "list") == []
 
 
 def test_slots_not_gone_are_untouched():
-    assert plan([slot("role:chat", "vendor/ok")], {OLD: NOSUCC}, None, DEF, "list") == []
+    assert plan([slot("role:chat", "vendor/ok")], {(P, OLD): NOSUCC}, None, DEF, "list") == []
 
 
 def test_state_round_trip_and_bad_fields():
@@ -210,3 +211,26 @@ def test_state_round_trip_and_bad_fields():
     assert RetireState.from_dict(st.to_dict()) == st
     assert RetireState.from_dict({"sightings": 3}) == RetireState()
     assert RetireState.from_dict("x") == RetireState()
+
+
+def test_another_providers_slot_with_the_same_model_id_is_untouched():
+    s = [slot("role:chat", OLD, provider="local"), slot("bot:a", OLD)]
+    out = plan(s, {(P, OLD): NOSUCC}, None, DEF, "list")
+    assert [c.slot.key for c in out] == ["bot:a"]
+
+
+def test_summary_does_not_follow_chat_on_another_provider():
+    s = [slot("role:chat", "vendor/ok", provider="other"), slot("role:summary", OLD)]
+    assert plan(s, {(P, OLD): NOSUCC}, None, DEF, "list") == []
+
+
+def test_only_the_provider_that_lost_the_model_changes():
+    s = [slot("bot:a", OLD, provider="or1"), slot("bot:b", OLD, provider="or2")]
+    out = plan(s, {("or1", OLD): NOSUCC}, None, DEF, "list")
+    assert [c.slot.key for c in out] == ["bot:a"]
+
+
+def test_a_successor_that_is_itself_gone_is_skipped():
+    gone = {(P, OLD): ENTRY, (P, SUCC): None}
+    out = plan([slot("role:chat", OLD)], gone, None, DEF, "list")
+    assert (out[0].how, out[0].to) == ("default", "deepseek/chat-default")
