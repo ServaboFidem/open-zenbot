@@ -15,6 +15,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -102,31 +103,38 @@ def _openrouter_ids(h: Harness) -> set[str]:
 
 def slots_of(h: Harness) -> list[Slot]:
     """Every saved choice on an OpenRouter provider: the saved roles, the saved image and Read aloud tools, the bots'
-    own models."""
+    own models. A choice whose enabled entry was guessed from its id is marked so, and is never judged gone."""
     ours = _openrouter_ids(h)
     vault = h.config.vault_root
-    out: list[Slot] = []
+    store = h.provider_store
+    found: list[Slot] = []
     roles = ModelRoles.load(vault)
     if roles is not None:
         for r, kind in ROLES.items():
             ch = roles.get(r)
             if ch is None or ch.provider not in ours or (r == "decision" and not roles.scorer):
                 continue
-            out.append(Slot(f"role:{r}", ROLE_LABELS[r], kind, ch.provider, ch.model))
+            found.append(Slot(f"role:{r}", ROLE_LABELS[r], kind, ch.provider, ch.model))
     groups = _tool_groups(vault)
     if images.GROUP in groups:
         img = h.images.config if h.images is not None else ImageConfig.load(vault)
         if img.provider in ours:
-            out.append(Slot("tool:image", "Image generation", "image", img.provider, img.model))
+            found.append(Slot("tool:image", "Image generation", "image", img.provider, img.model))
     if speech.GROUP in groups:
         sp = h.speech.config if h.speech is not None else SpeechConfig.load(vault)
         if sp.provider != speech.LOCAL and sp.provider in ours:
-            out.append(Slot("tool:speech", "Read aloud", "tts", sp.provider, sp.model))
+            found.append(Slot("tool:speech", "Read aloud", "tts", sp.provider, sp.model))
     for bot_id, ch in (h.bot_models or {}).items():
         if ch.provider in ours:
             label = f"bot {h.bots[bot_id].name}" if bot_id in h.bots else f"bot {bot_id}"
-            out.append(Slot(f"bot:{bot_id}", label, "text", ch.provider, ch.model))
-    return out
+            found.append(Slot(f"bot:{bot_id}", label, "text", ch.provider, ch.model))
+
+    def guessed(s: Slot) -> bool:
+        e = store.entries.get(s.provider) if store is not None else None
+        m = e.model(s.model) if e is not None else None
+        return m is not None and m.guessed
+
+    return [replace(s, guessed=True) if guessed(s) else s for s in found]
 
 
 def _shipped(path: Path) -> dict[str, Retired]:

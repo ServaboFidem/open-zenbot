@@ -299,6 +299,19 @@ async def test_a_list_move_uses_the_shipped_successor(vault: Path, tmp_path: Pat
     assert _read(vault, "bot-models.json")["designer"]["model"] == NEW
 
 
+async def test_a_guessed_choice_is_never_retired(vault: Path, tmp_path: Path, monkeypatch):
+    nitro = "vanished/model-1:nitro"  # saved as typed: the list never carries a shortcut variant
+    h = _start(vault, tmp_path, monkeypatch, shipped={"openrouter": {}},
+               bot_models={"designer": {"provider": "openrouter", "model": nitro}},
+               enabled=[ModelInfo(nitro, nitro, ["text"], guessed=True), ModelInfo(SUMMARY, SUMMARY, ["text"])])
+    now = [0.0]
+    r = _retirer(h, _Answers(_listing()), now)
+    for t in (0.0, 600.0, 1200.0):
+        now[0] = t
+        assert await r.check() == []
+    assert h.bots["designer"].model["model"] == nitro and _sightings(vault) == {}
+    assert nitro in _enabled(vault)
+
 async def test_failed_list_keeps_sighting_and_moves_nothing(vault: Path, tmp_path: Path, monkeypatch):
     h = _live(vault, tmp_path, monkeypatch)
     now = [0.0]

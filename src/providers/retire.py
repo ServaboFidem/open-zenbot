@@ -59,6 +59,7 @@ class Slot:
     kind: str  # text, decision, image or tts
     provider: str
     model: str
+    guessed: bool = False  # the enabled entry's kinds were guessed from the id: the list may never carry it
 
 
 @dataclass(frozen=True)
@@ -128,10 +129,22 @@ def list_ok(models: list[ModelInfo], last_count: int | None) -> bool:
     return last_count is None or len(models) * 2 >= last_count
 
 
+def present(model: str, listed: set[str]) -> bool:
+    """Whether a list carries the model: its own id, or the id before any `:` (a variant of a listed base)."""
+    if model in listed:
+        return True
+    parts = model.split(":")
+    return any(":".join(parts[:i]) in listed for i in range(1, len(parts)))
+
+
 def sight(
     state: RetireState, provider_id: str, models: list[ModelInfo], slots: list[Slot], now: float
 ) -> set[str]:
-    """Note a good list; answer the models seen missing in two lists at least CONFIRM_GAP_S apart."""
+    """Note a good list; answer the models seen missing in two lists at least CONFIRM_GAP_S apart.
+
+    Never judged gone: a slot whose enabled entry was guessed (an id the list did not carry when it was enabled, such
+    as a shortcut variant), and an id `base:variant` whose `base` is listed (OpenRouter's list never carries
+    `:nitro`, `:floor`, `:online`, `:exacto` or `:thinking`)."""
     state.last_good[provider_id] = len(models)
     listed = {m.id for m in models}
     kinds = {k for m in models for k in m.kinds}
@@ -140,7 +153,7 @@ def sight(
     for s in slots:
         if s.provider != provider_id:
             continue
-        if s.model in listed:
+        if s.guessed or present(s.model, listed):
             seen.pop(s.model, None)
             continue
         if s.kind not in kinds:

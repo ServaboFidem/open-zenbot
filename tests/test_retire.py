@@ -29,8 +29,8 @@ def models(n, *, extra=(), kinds=("text",)):
     return out
 
 
-def slot(key, model, kind="text", provider="openrouter"):
-    return Slot(key=key, label=key, kind=kind, provider=provider, model=model)
+def slot(key, model, kind="text", provider="openrouter", guessed=False):
+    return Slot(key=key, label=key, kind=kind, provider=provider, model=model, guessed=guessed)
 
 
 def test_load_shipped_reads_openrouter_only(tmp_path):
@@ -107,6 +107,38 @@ def test_other_providers_slots_are_ignored():
     s = [slot("role:chat", "meta/x", provider="local")]
     sight(st, "openrouter", models(100), s, 0.0)
     assert sight(st, "openrouter", models(100), s, 10_000.0) == set()
+
+
+
+def test_a_guessed_id_is_never_gone():
+    st = RetireState()
+    s = [slot("role:chat", "meta/x:exacto", guessed=True)]
+    sight(st, "openrouter", models(100), s, 0.0)
+    assert sight(st, "openrouter", models(100), s, CONFIRM_GAP_S) == set()
+    assert st.sightings["openrouter"] == {}
+
+
+def test_a_variant_counts_as_listed_when_its_base_is():
+    st = RetireState()
+    s = [slot("role:chat", "vendor/m1:nitro")]
+    assert sight(st, "openrouter", models(100), s, 0.0) == set()
+    assert sight(st, "openrouter", models(100), s, CONFIRM_GAP_S) == set()
+    assert st.sightings["openrouter"] == {}
+
+
+def test_a_variant_whose_base_is_gone_is_gone():
+    st = RetireState()
+    s = [slot("role:chat", "meta/x:nitro")]
+    sight(st, "openrouter", models(100), s, 0.0)
+    assert sight(st, "openrouter", models(100), s, CONFIRM_GAP_S) == {"meta/x:nitro"}
+
+
+def test_a_listed_variant_clears_its_own_sighting():
+    st = RetireState()
+    s = [slot("role:chat", "meta/x:free")]
+    sight(st, "openrouter", models(100), s, 0.0)
+    assert sight(st, "openrouter", models(100, extra=["meta/x:free"]), s, CONFIRM_GAP_S) == set()
+    assert st.sightings["openrouter"] == {}
 
 
 DEF = {
