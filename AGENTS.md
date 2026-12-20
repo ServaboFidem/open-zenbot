@@ -3658,20 +3658,23 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
 - **Where a choice moves** (`retire.plan`, the owner's choice "A"). A successor is used only when the release named it,
   its `kinds` fit the slot, and it is in the latest good list (the shipped pass has no list and trusts the release).
   Otherwise: a bot's own model is removed (the bot runs on the chat model); `chat` goes to `models_setup.DEFAULT_CHAT`;
-  `summary` follows the chat role's choice after its own move (and stays as it is when the chat role is on another
-  provider); `decision` goes to `DEFAULT_DECISION`; `dream` is cleared, never filled from another role, and SkillTuner
+  `summary` follows the chat role's choice after its own move, and stays as it is when there is no chat role to follow:
+  none saved on an OpenRouter provider, one on another provider, or one that could not be moved itself (nothing
+  usable); `decision` goes to `DEFAULT_DECISION`; `dream` is cleared, never filled from another role, and SkillTuner
   without a model of its own stops with it (`Harness._tuner_model` never falls back to chat); image generation and Read
   aloud go to their defaults (`images.DEFAULT_MODEL`, `speech.DEFAULT_MODEL`), else are switched off. A fallback that is
   the gone model, is itself gone or is not in the latest good list is skipped. A required role (`chat`, `decision`)
   with nothing usable is left as it is and its sighting stays open, so the check runs every 10 minutes until a release
   names a successor or the owner picks another model.
-- **Applying** (`ModelRetirer.apply`), all on the event loop through the harness's own save code, each step on its own
+- **Applying** (`ModelRetirer.apply`), through the harness's own save code: the live pass on the event loop, the shipped
+  pass at start inside `build_harness`, before the server is serving. Each step on its own
   (one that raises is a `model_retire_failed` entry with the step and the exception's class name, and the rest still
   run): (1) every target is enabled on the provider (`ProviderStore.set_models`: the list's entry, else a `ModelInfo`
   with the shipped `kinds` or the kind the code knows for its own defaults); (2) the roles through `Harness.set_roles`,
   the code `PUT /settings/models` runs, or, when the harness is not bound (no usable key), written to `harness.json`
-  only; (3) the bots through `Harness.set_bot_model`, or, for a bot that is not loaded or a harness that is not bound,
-  written to `Harness.bot_models` and `bot-models.json`; (4) image generation and Read aloud as their Settings routes
+  only; (3) the bots through `Harness.set_bot_model`, always tried first; the choice is written to `Harness.bot_models`
+  and `bot-models.json` directly only when the bot is not loaded, or when `set_bot_model` raised `LookupError` or
+  `ProviderStoreError` on a harness that is not bound (on a bound one that is a `bots` failure); (4) image generation and Read aloud as their Settings routes
   save them; (5) the gone model leaves the enabled list only once no saved choice names it. The next pass tries again
   what is still wrong.
 - **State** (`vault-settings/retired_models.json`, `load_state`, `save_state`; tmp-then-replace, a damaged file is
@@ -3695,8 +3698,9 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   bring it back.
 - **Ledger.** Kind `settings`, event `model_retired` (`provider`, `model`, `successor`, `reason`, `moved`: the labels,
   `n`: their count), one per retired model that moved anything; event `model_retire_failed` (`step`: `plan`, `list`,
-  `apply`, `enable`, `roles`, `bots`, `tools`, `remove` or `state`; `error`: the class name). A sighting, a hint and a
-  failed list write no entry. Model ids and bot names are not secret.
+  `apply`, `enable`, `roles`, `bots`, `tools`, `remove` or `state`; `error`: the class name; `list` for a list that
+  failed with anything but a `ProviderError`). A sighting, a hint and a list that failed with a `ProviderError` write
+  no entry. Model ids and bot names are not secret.
 - **Known limits.**
   - A retirement is one-way: a model that comes back is not picked again; the owner can pick it.
   - OpenRouter only, and only saved choices: a model named in `.env` or a code default is never moved, and a choice on
@@ -3704,8 +3708,9 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
   - The plausibility rule is a guess: two lists of over 100 models, each at least half the last good one's size, that
     both lack a live model 10 minutes apart (OpenRouter hiding a model for a while) retire it. A kind the list does not
     carry is never judged gone, so such a model is retired only by a release.
-  - A summary role on another provider than the chat role, and a required role with no usable fallback, stay on the
-    gone model; the second keeps the check running every 10 minutes.
+  - A summary role with no chat role to follow (none saved on an OpenRouter provider, one on another provider, or one
+    that could not be moved itself), and a required role with no usable fallback, stay on the gone model; the second
+    keeps the check running every 10 minutes.
   - The Jobs form, and any other page that read the roles before a retirement, shows the old choice until it reads them
     again.
   - A hint comes only from a task's request: a failed summary, dreaming, image or Read aloud request hurries nothing.
@@ -3716,9 +3721,10 @@ decision, 2026-12-19: `.env` only affects a developer's copy). Design:
 
 Rules for contributors: never retire on one list, on a failed or short list, or on a hint; keep the two sightings and
 the per-kind rule. Never write a settings file or entry that does not exist, never read or edit `.env`, and never fill
-the dream role from another role. Every move goes through the harness's own save code on the event loop, never by
-editing a settings file behind the running harness (only when the harness is not bound are the moved roles and bots
-written to their files). A release retires a model by adding a line to `retired-models.json` with its successor and
+the dream role from another role. Every move goes through the harness's own save code (the live pass on the event
+loop, the shipped pass at start before the server is serving), never by editing a settings file behind the running
+harness: the moved roles are written to their file directly only when the harness is not bound, and a bot's choice only
+when the bot is not loaded or `set_bot_model` refused on an unbound harness. A release retires a model by adding a line to `retired-models.json` with its successor and
 `kinds`; nothing else changes. Keep `retired_models.json` in `vault-settings/`. Every POST takes a required JSON body.
 No secret in a `settings` entry. Tests never read OpenRouter's real list: `tests/conftest.py` `_model_retire_inert`
 makes `ModelRetirer.run` do nothing, unless a test is marked `real_model_retire` and gives the retirer its own lister.
