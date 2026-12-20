@@ -739,3 +739,16 @@ def test_the_in_use_refusal_names_where_each_use_is_changed():
     assert pick_other_models(["bot Writer", "bot Editor"]) == "pick other models first, on the Bots page"
     assert pick_other_models(["Read aloud", "Dreaming model", "bot Writer"]) == (
         "pick other models first, on Settings > Models > Jobs, Settings > Memory > Dreaming and the Bots page")
+
+
+def test_set_roles_saves_and_resets_dreaming(harness: Harness, vault: Path, monkeypatch):
+    from src.harness.model_roles import Choice
+    new = Choice("openrouter", "scaledown/summarize")
+    calls: list[int] = []
+    monkeypatch.setattr(harness.dreamer, "reset_attempts", lambda: calls.append(1))
+    roles = harness.model_roles()
+    roles.dream = new
+    harness.set_roles(roles)
+    assert ModelRoles.load(vault).dream == new
+    assert calls == [1]
+    assert any(e.data.get("event") == "models" for e in harness.ledger.tail(50))

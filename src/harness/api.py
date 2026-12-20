@@ -1009,6 +1009,19 @@ class Harness:
     def model_roles(self) -> ModelRoles:
         return ModelRoles.load(self.config.vault_root) or roles_from_config(self.config)
 
+    def set_roles(self, roles: ModelRoles) -> None:
+        """Check, bind and save the model roles, with every side effect a Settings save has.
+
+        Raises ProviderStoreError, with nothing changed, when a role cannot run."""
+        cur = self.model_roles()
+        dream_provider(self.provider_store, roles)  # the dream model is checked, never bound into the harness
+        self.apply_models(roles)
+        roles.save(self.config.vault_root)
+        self.start_summary_measure()  # a local summary model with no context saved is tested in the background
+        if roles.dream != cur.dream and self.dreamer is not None:  # a new dreaming model (or none) deserves a fresh try
+            self.dreamer.reset_attempts()
+        self.ledger.append(Kind.settings, "", "", event="models", **{k: v for k, v in roles.to_dict().items()})
+
     def apply_models(self, roles: ModelRoles) -> None:
         """Run on the providers and scorer Settings chose; raises ProviderStoreError and changes nothing when
         a choice cannot run (a model not enabled, a provider with no key...)."""
@@ -2873,15 +2886,9 @@ def create_app(h: Harness) -> FastAPI:
                            dream=None if body.clear_dream else pick(body.dream, cur.dream),
                            scorer=cur.scorer if body.scorer is None else body.scorer)
         try:
-            dream_provider(h.provider_store, roles)  # the dream model is checked, never bound into the harness
-            h.apply_models(roles)
+            h.set_roles(roles)
         except ProviderStoreError as ex:
             raise HTTPException(422, str(ex)) from None
-        roles.save(h.config.vault_root)
-        h.start_summary_measure()  # a local summary model with no context saved is tested in the background
-        if roles.dream != cur.dream and h.dreamer is not None:  # a new dreaming model (or none) deserves a fresh try
-            h.dreamer.reset_attempts()
-        h.ledger.append(Kind.settings, "", "", event="models", **{k: v for k, v in roles.to_dict().items()})
         return models_out()
 
     @app.post("/settings/provider")
