@@ -1,5 +1,9 @@
 # Models, Context & Stop Diagnosis
 
+![Models, Context & Stop Diagnosis diagram](diagrams/models-and-context.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/models-and-context.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Local decision models
 
 The decider can run on a local model instead of OpenRouter's, through one of two scorers chosen with the model on

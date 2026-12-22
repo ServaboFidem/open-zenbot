@@ -1,5 +1,9 @@
 # Folders, Workspace & Tool Guards
 
+![Folders, Workspace & Tool Guards diagram](diagrams/security-and-guards.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/security-and-guards.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Folders the files server may reach
 
 The `files` server (`@modelcontextprotocol/server-filesystem@2.3.0`, pinned: `--read-only-dir` first

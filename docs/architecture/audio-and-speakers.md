@@ -1,5 +1,9 @@
 # Music, Speakers & Speech
 
+![Music, Speakers & Speech diagram](diagrams/audio-and-speakers.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/audio-and-speakers.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Music tools and the gate
 
 The `music-librarian` bot finds albums with the `music_*` tools (`src/music/tools.py`). The gate

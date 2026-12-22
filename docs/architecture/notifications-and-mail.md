@@ -1,5 +1,9 @@
 # AgentMail, Telnyx & Spoken Briefings
 
+![AgentMail, Telnyx & Spoken Briefings diagram](diagrams/notifications-and-mail.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/notifications-and-mail.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## AgentMail
 
 ZenBot has an email address of its own through [AgentMail](https://agentmail.to). The owner connects the key
