@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from src.memory.exclusion import exclusion
 from src.providers import registry
 from src.providers.interface import Message, ProviderAuthError, ProviderError, ProviderUnavailable, ToolCall, ToolSpec
-from src.providers.openrouter import KIND, OpenRouterProvider
+from src.providers.openrouter import KIND, OpenRouterHttp, OpenRouterProvider
 from src.providers.secrets import Secret
 
 KEY = "sk-or-v1-testkey0123456789abcdef"
@@ -137,6 +138,31 @@ async def test_network_errors_are_unavailable():
     with pytest.raises(ProviderUnavailable):
         await p.complete([Message("user", "hi")])
     assert await p.probe() is False
+
+
+BAD_RECORD_MAC = "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac (_ssl.c:2581)"
+
+
+def _tls_broken(request):
+    # anyio re-raises an SSLError other than end-of-file as it is, and httpcore and httpx pass it on unmapped:
+    # the same raw ssl.SSLError a real broken TLS record gives
+    raise ssl.SSLError(1, BAD_RECORD_MAC)
+
+
+async def test_a_broken_tls_record_is_unavailable_not_a_crash():
+    p = _provider(_tls_broken)
+    with pytest.raises(ProviderUnavailable) as ei:
+        await p.complete([Message("user", "hi")])
+    assert ei.value.cause == "network"
+    assert "SSLError" in str(ei.value) and BAD_RECORD_MAC not in str(ei.value)
+    assert await p.probe() is False
+
+
+async def test_a_broken_tls_record_on_the_key_check_is_unavailable():
+    http = OpenRouterHttp(Secret(KEY), transport=httpx.MockTransport(_tls_broken))
+    with pytest.raises(ProviderUnavailable) as ei:
+        await http.check_key()
+    assert ei.value.cause == "network"
 
 
 async def test_probe_true_on_200():

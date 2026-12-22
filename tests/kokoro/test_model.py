@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import ssl
 from pathlib import Path
 
 import httpx
@@ -151,6 +152,15 @@ async def test_500_is_provider(tmp_path: Path):
 async def test_a_connect_error_is_network(tmp_path: Path):
     def boom(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down", request=request)
+
+    m = KokoroModel(tmp_path / "vault", transport=httpx.MockTransport(boom), free_bytes=BIG, files=tiny_files())
+    await m.download()
+    assert m.status()["state"] == "failed" and m.status()["error"] == "network"
+
+
+async def test_a_broken_tls_record_is_network(tmp_path: Path):
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
 
     m = KokoroModel(tmp_path / "vault", transport=httpx.MockTransport(boom), free_bytes=BIG, files=tiny_files())
     await m.download()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
 from src.providers.lmstudio import server_root
 
 
@@ -18,7 +19,7 @@ async def read_context(base_url: str, key: str | None, model_id: str, client: ht
     try:
         r = await client.get(server_root(base_url) + "/api/ps", headers=headers)
         body = r.json() if r.status_code == 200 else None
-    except (httpx.HTTPError, ValueError):
+    except (*HTTP_FAILURES, ValueError):
         return None
     items = body.get("models") if isinstance(body, dict) else None
     if not isinstance(items, list):

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
+
 
 @dataclass(frozen=True)
 class LmModel:
@@ -65,7 +67,7 @@ async def read_models(base_url: str, key: str | None, client: httpx.AsyncClient)
         try:
             r = await client.get(root + path, headers=headers)
             body = r.json() if r.status_code == 200 else None
-        except (httpx.HTTPError, ValueError):
+        except (*HTTP_FAILURES, ValueError):
             continue
         items = body.get(field) if isinstance(body, dict) else None
         if isinstance(items, list):

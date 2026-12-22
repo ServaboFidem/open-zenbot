@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
 from src.providers.lmstudio import server_root
 
 
@@ -11,7 +12,7 @@ async def read_n_ctx(base_url: str, key: str | None, client: httpx.AsyncClient) 
     try:
         r = await client.get(server_root(base_url) + "/props", headers=headers)
         body = r.json() if r.status_code == 200 else None
-    except (httpx.HTTPError, ValueError):
+    except (*HTTP_FAILURES, ValueError):
         return None
     settings = body.get("default_generation_settings") if isinstance(body, dict) else None
     n = settings.get("n_ctx") if isinstance(settings, dict) else None

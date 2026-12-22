@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import ssl
 
 import httpx
 import pytest
@@ -128,6 +129,11 @@ async def test_an_answer_over_the_limit_is_provider(fake_casemark):
 
 async def test_a_connect_error_is_network(fake_casemark):
     fake_casemark.raises = httpx.ConnectError("boom")
+    assert await kind_of(fake_casemark.reader().search("q")) == "network"
+
+
+async def test_a_broken_tls_record_is_network(fake_casemark):
+    fake_casemark.raises = ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
     assert await kind_of(fake_casemark.reader().search("q")) == "network"
 
 

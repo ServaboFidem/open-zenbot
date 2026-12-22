@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from src.events.discover_settings import PLACE, ZONE as _ZONE
+from src.providers.http_failures import HTTP_FAILURES
 
 MAX_PAGES = 40
 PER_MONTH = 20
@@ -288,7 +289,7 @@ class Eventbrite:
                 if status != 200:
                     raise SourceError("provider")
                 body = await _body(response, PAGE_LIMIT)
-        except httpx.HTTPError:
+        except HTTP_FAILURES:
             raise SourceError("network") from None
         if body is None:
             raise SourceError("provider")
@@ -341,6 +342,6 @@ class Eventbrite:
                 if response.status_code != 200:
                     return None
                 body = await _body(response, IMAGE_LIMIT)
-        except httpx.HTTPError:
+        except HTTP_FAILURES:
             return None
         return body if body is not None and _sniff(body) else None

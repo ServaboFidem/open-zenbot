@@ -17,6 +17,8 @@ from pathlib import Path
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
+
 API = "https://api.discogs.com"
 WINDOW = 60.0
 BACKOFF = (2, 4, 8)
@@ -93,7 +95,7 @@ class Discogs:
             await self._throttle()
             try:
                 resp = await self._http().request(method, API + path, params=params, headers=headers)
-            except httpx.HTTPError as e:
+            except HTTP_FAILURES as e:
                 raise DiscogsError("network", str(e)) from e
             if resp.headers.get("X-Discogs-Ratelimit-Remaining") == "0":
                 self._resume_at = self._clock() + WINDOW

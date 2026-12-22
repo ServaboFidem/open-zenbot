@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.events.eventbrite import _body
+from src.providers.http_failures import HTTP_FAILURES
 from src.vault_settings import settings_dir
 
 GEOCODING = "https://geocoding-api.open-meteo.com/v1/search"
@@ -61,7 +62,7 @@ async def _get(client: httpx.AsyncClient, url: str, params: dict) -> dict:
             response.raise_for_status()
             raw = await _body(response, 64_000)
             data = json.loads(raw) if raw else None
-    except (httpx.HTTPError, TimeoutError, ValueError):
+    except (*HTTP_FAILURES, TimeoutError, ValueError):
         raise WeatherUnavailable from None
     if not isinstance(data, dict) or data.get("error"):
         raise WeatherUnavailable

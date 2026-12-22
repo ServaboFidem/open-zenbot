@@ -24,6 +24,7 @@ import httpx
 
 from src.events.eventbrite import SourceError as _SourceError
 from src.events.eventbrite import _body
+from src.providers.http_failures import HTTP_FAILURES
 
 MCP_URL = "https://skills.case.dev/api/mcp"
 GAP_S = 1.0
@@ -131,7 +132,7 @@ class CaseMark:
                         if kind != "application/json":
                             raise SourceError("source_changed")
                         body = await _body(response, ANSWER_LIMIT)
-            except (httpx.HTTPError, TimeoutError):
+            except (*HTTP_FAILURES, TimeoutError):
                 raise SourceError("network") from None
         if body is None:
             raise SourceError("provider")

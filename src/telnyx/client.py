@@ -18,6 +18,7 @@ from urllib.parse import quote
 import httpx
 
 from src.events.eventbrite import _body
+from src.providers.http_failures import HTTP_FAILURES
 from src.telnyx.settings import PHONE
 
 BASE = "https://api.telnyx.com/v2"
@@ -80,7 +81,7 @@ class Telnyx:
                 data = await _body(response, ANSWER_LIMIT)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
             raise TelnyxError("network", before_request=True) from None
-        except httpx.HTTPError:
+        except HTTP_FAILURES:
             raise TelnyxError("network") from None
         if not 200 <= status < 300:
             raise TelnyxError(_kind(status), status=status)

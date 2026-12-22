@@ -11,6 +11,8 @@ import time
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
+
 from .discogs import USER_AGENT
 
 API = "https://musicbrainz.org/ws/2"
@@ -45,7 +47,7 @@ class MusicBrainz:
             if resp.status_code != 200:
                 return None
             data = resp.json()
-        except (httpx.HTTPError, ValueError):
+        except (*HTTP_FAILURES, ValueError):
             self._last = self._clock()
             return None
         return data if isinstance(data, dict) else None

@@ -20,6 +20,7 @@ import base64
 import binascii
 import json
 import re
+import ssl
 from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
@@ -113,7 +114,9 @@ class OpenRouterHttp:
             r = await self._client.request(method, path, **kwargs)
         except httpx.TimeoutException as e:
             raise ProviderUnavailable(f"{what} unreachable: {type(e).__name__}", cause="timeout") from None
-        except (httpx.ConnectError, httpx.NetworkError) as e:
+        except (httpx.ConnectError, httpx.NetworkError, ssl.SSLError) as e:
+            # a TLS failure mid-read (SSLV3_ALERT_BAD_RECORD_MAC, say) reaches here as a raw ssl.SSLError: anyio
+            # re-raises it as it is and httpcore and httpx pass it on unmapped. The connection broke: a network loss
             raise ProviderUnavailable(f"{what} unreachable: {type(e).__name__}", cause="network") from None
         except httpx.HTTPError as e:
             raise ProviderError(f"{what} request failed: {type(e).__name__}") from None
@@ -131,7 +134,7 @@ class OpenRouterHttp:
     async def probe(self, path: str = AUTH_PATH) -> bool:
         try:
             r = await self._client.get(path, timeout=10.0)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ssl.SSLError):  # a raw TLS failure too (see _request)
             return False
         return r.status_code == 200
 
@@ -143,7 +146,7 @@ class OpenRouterHttp:
             r = await self._client.get(path, timeout=10.0)
         except httpx.TimeoutException as e:
             raise ProviderUnavailable(f"openrouter key check unreachable: {type(e).__name__}", cause="timeout") from None
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ssl.SSLError) as e:  # a raw TLS failure too (see _request)
             raise ProviderUnavailable(f"openrouter key check unreachable: {type(e).__name__}", cause="network") from None
         if r.status_code in (401, 403):
             raise ProviderAuthError(f"openrouter key check rejected the key (HTTP {r.status_code})")

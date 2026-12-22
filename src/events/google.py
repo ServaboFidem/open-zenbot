@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from src.events.settings import CalendarKeys
+from src.providers.http_failures import HTTP_FAILURES
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -111,7 +112,7 @@ class Google:
     async def _send(self, method: str, url: str, **kw: Any) -> httpx.Response:
         try:
             return await self._http.request(method, url, **kw)
-        except httpx.HTTPError as e:
+        except HTTP_FAILURES as e:
             raise GoogleError("network", f"Could not reach Google ({type(e).__name__})") from e
 
     async def _grant(self, form: dict[str, str]) -> dict[str, Any]:
@@ -147,7 +148,7 @@ class Google:
     async def revoke(self, token: str) -> None:
         try:
             await self._http.post(REVOKE_URL, data={"token": token})
-        except httpx.HTTPError:
+        except HTTP_FAILURES:
             pass
 
     async def _call(self, method: str, path: str, *, params: dict[str, str] | None = None,

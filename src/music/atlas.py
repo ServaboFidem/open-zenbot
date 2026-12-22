@@ -14,6 +14,8 @@ from pathlib import Path
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
+
 COMMIT = "6ed7616bab051083213328712d582911c8497dff"
 BASE_URL = f"https://raw.githubusercontent.com/aydearcas/Soundlore/{COMMIT}/viewer/"
 FILES: dict[str, str] = {
@@ -59,7 +61,7 @@ async def ensure_atlas(dir: Path, client: httpx.AsyncClient,
             if got != want:
                 raise AtlasError(f"{name}: expected sha256 {want}, got {got}")
             tmp.replace(path)
-        except httpx.HTTPError as e:
+        except HTTP_FAILURES as e:
             raise AtlasError(f"{name}: download failed: {e}") from e
         finally:
             tmp.unlink(missing_ok=True)

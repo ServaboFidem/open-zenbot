@@ -1,6 +1,7 @@
 """The Telnyx client against the stand-in. No network."""
 
 import json
+import ssl
 
 import httpx
 import pytest
@@ -71,6 +72,13 @@ async def test_before_request_only_for_connect_errors(fake_telnyx):
     with pytest.raises(TelnyxError) as caught:
         await client(fake_telnyx).send("+15550001111", "+15551234567", "Hello")
     assert (caught.value.status, caught.value.before_request) == (429, False)
+
+
+async def test_a_broken_tls_record_is_network_after_the_request_left(fake_telnyx):
+    fake_telnyx.fail["POST /messages"] = ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
+    with pytest.raises(TelnyxError) as caught:
+        await client(fake_telnyx).send("+15550001111", "+15551234567", "Hello")
+    assert (caught.value.kind, caught.value.before_request) == ("network", False)
 
 
 async def test_error_text_never_kept(fake_telnyx):

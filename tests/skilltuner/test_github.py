@@ -1,4 +1,5 @@
 import asyncio
+import ssl
 
 import httpx
 import pytest
@@ -70,6 +71,12 @@ async def test_status_kinds(fake_github, status, kind):
 
 async def test_connect_error_is_network(fake_github):
     fake_github.raises = httpx.ConnectError("boom")
+    err = await kind_of(fake_github.reader().repo("o", "r"))
+    assert err.kind == "network" and err.status == 0
+
+
+async def test_a_broken_tls_record_is_network(fake_github):
+    fake_github.raises = ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
     err = await kind_of(fake_github.reader().repo("o", "r"))
     assert err.kind == "network" and err.status == 0
 
