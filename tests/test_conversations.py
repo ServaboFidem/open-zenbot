@@ -7,6 +7,7 @@ from src.harness.conversations import (
     SUMMARY_PREFIX,
     ConversationStore,
     Conversations,
+    Exchange,
     reply_text,
     title_of,
 )
@@ -524,3 +525,16 @@ async def test_a_failed_fold_without_a_ceiling_has_none(tmp_path, ledger):
     conv = _fill(convs, 20)
     assert await convs.fold_if_needed(conv, FakeGenerator(fail=True), budget_chars=1000, keep=6) is False
     assert "ceiling" not in ledger.tail(kind="conversation_fold")[-1].data
+
+
+def test_a_cut_short_reply_tells_the_next_turn():
+    ex = Exchange(user="q", reply="A.", outcome="cut_short", stop_note="X ran out.")
+    assert reply_text(ex) == "A.\n\n(This answer was cut short: X ran out.)"
+
+
+def test_finish_keeps_the_stop_note_across_a_reload(tmp_path, ledger):
+    convs = make(tmp_path, ledger)
+    conv, _ = convs.begin("me", "q", session_id="s1")
+    convs.finish(conv.id, "s1", "cut_short", "A.", stop_note="X ran out.")
+    ex = make(tmp_path, ledger).get(conv.id).exchanges[-1]
+    assert (ex.outcome, ex.reply, ex.stop_note) == ("cut_short", "A.", "X ran out.")

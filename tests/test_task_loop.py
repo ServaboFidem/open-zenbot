@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src.harness.approvals import ApprovalState, ApprovalStore, needs_approval
 from src.harness.bot import Bot
-from src.harness.loop import SessionState, TaskLoop, offered_groups
+from src.harness.loop import Session, SessionState, TaskLoop, offered_groups
 from src.harness.tools import ToolRunner
 from src.memory.ledger import Ledger
-from src.providers.interface import ToolCall
+from src.providers.interface import ProviderUnavailable, ToolCall
 from src.skills.loader import Reason, SkillState, load_skill, parse_skill
 
 from .conftest import ScriptedProvider, completion
@@ -133,10 +134,148 @@ async def test_unknown_tool_is_reported_to_model(bot: Bot, ledger: Ledger, tmp_p
     assert "unknown tool" in provider.calls[1][-1].content
 
 
-async def test_max_steps_fails_cleanly(bot: Bot, ledger: Ledger, tmp_path: Path):
-    provider = ScriptedProvider([completion(calls=[("c", "shell", {"command": "true"})])] * 10)
+LOOP = [completion(calls=[("c", "shell", {"command": "true"})])] * 10
+EXPLAINED = "Research partner used all 10 of its steps without finishing."
+
+
+async def test_the_step_limit_gives_a_best_answer_and_why(bot: Bot, ledger: Ledger, tmp_path: Path):
+    provider = ScriptedProvider(LOOP + [completion("Here is what I found so far.")])
     s = await make_loop(provider, ledger, tmp_path).run(bot, "loop forever")
-    assert s.state == SessionState.failed and "max steps" in s.error
+    assert s.state == SessionState.done and s.result == "Here is what I found so far."
+    assert s.cut_short.startswith(EXPLAINED)
+    assert provider.tools[-1] == [] and "cannot use tools" in provider.calls[-1][-1].content
+    assert provider.calls[-1][-1].content.startswith("You have used all 10 of your steps")
+    assert s.steps == 10 and len(s.calls) == 10
+    assert s.messages[-1].role == "assistant" and s.messages[-1].content == "Here is what I found so far."
+    entry = ledger.tail(kind="session", session_id=s.id)[-2]  # cut_short, then the session end entry
+    assert entry.data["event"] == "cut_short" and entry.data["cause"] == "step_limit" and entry.data["salvaged"] is True
+    assert entry.data["calls"] == 10 and "Here is" not in str(entry.data)
+    turn = ledger.tail(kind="turn", session_id=s.id)[-1]
+    assert turn.data["step"] == 10 and turn.data["tool_calls"] == []
+
+
+async def test_a_failed_wrap_up_keeps_the_explanation_and_never_pauses(bot: Bot, ledger: Ledger, tmp_path: Path):
+    down = ProviderUnavailable("down")
+    hinted = []
+    loop = make_loop(ScriptedProvider(LOOP + [down]), ledger, tmp_path)
+    loop.on_provider_error = lambda b, e: hinted.append((b.id, e))
+    s = await loop.run(bot, "loop forever")
+    assert hinted == [(bot.id, down)]
+    [error] = ledger.tail(kind="error", session_id=s.id)
+    assert error.data == {"where": "wrap_up", "error": "ProviderUnavailable"}
+    assert s.state == SessionState.failed and s.error == s.cut_short and s.error.startswith(EXPLAINED)
+    assert s.pause_reason is None and s.result is None
+    assert not ledger.tail(kind="pause", session_id=s.id)
+    entry = ledger.tail(kind="session", session_id=s.id)[-2]
+    assert entry.data["event"] == "cut_short" and entry.data["salvaged"] is False
+
+
+async def test_an_empty_wrap_up_answer_fails_with_the_explanation(bot: Bot, ledger: Ledger, tmp_path: Path):
+    provider = ScriptedProvider(LOOP + [completion("  ")])
+    s = await make_loop(provider, ledger, tmp_path).run(bot, "loop forever")
+    assert s.state == SessionState.failed and s.error.startswith(EXPLAINED) and s.result is None
+
+
+async def test_tool_calls_in_the_wrap_up_are_not_run(bot: Bot, ledger: Ledger, tmp_path: Path):
+    last = completion("Answer.", calls=[("x", "shell", {"command": "echo no"})])
+    s = await make_loop(ScriptedProvider(LOOP + [last]), ledger, tmp_path).run(bot, "loop forever")
+    assert s.state == SessionState.done and s.result == "Answer."
+    assert not s.messages[-1].tool_calls and len(s.calls) == 10
+    assert len(ledger.tail(kind="tool_call", session_id=s.id)) == 10
+
+
+async def test_a_wrap_up_with_only_tool_calls_fails(bot: Bot, ledger: Ledger, tmp_path: Path):
+    last = completion(calls=[("x", "shell", {"command": "echo no"})])
+    s = await make_loop(ScriptedProvider(LOOP + [last]), ledger, tmp_path).run(bot, "loop forever")
+    assert s.state == SessionState.failed and s.error.startswith(EXPLAINED)
+
+
+async def test_a_routine_skips_the_wrap_up(bot: Bot, ledger: Ledger, tmp_path: Path):
+    provider = ScriptedProvider(LOOP)
+    session = Session(bot_id=bot.id, task="loop forever", wrap_up=False)
+    s = await make_loop(provider, ledger, tmp_path).run(bot, "loop forever", session)
+    assert s.state == SessionState.failed and s.error.startswith(EXPLAINED) and len(provider.calls) == 10
+    entry = ledger.tail(kind="session", session_id=s.id)[-2]
+    assert entry.data["event"] == "cut_short" and entry.data["salvaged"] is False
+
+
+class StopOnCall(ScriptedProvider):
+    """Asks for a stop while its `at`th request is out."""
+
+    def __init__(self, script, session: Session, at: int):
+        super().__init__(script)
+        self.session, self.at = session, at
+
+    async def complete(self, messages, **kwargs):
+        if len(self.calls) + 1 == self.at:
+            self.session.stop_requested = True
+        return await super().complete(messages, **kwargs)
+
+
+async def test_stop_during_the_wrap_up_drops_the_answer(bot: Bot, ledger: Ledger, tmp_path: Path):
+    session = Session(bot_id=bot.id, task="loop forever")
+    provider = StopOnCall(LOOP + [completion("Too late.")], session, at=11)
+    s = await make_loop(provider, ledger, tmp_path).run(bot, "loop forever", session)
+    assert s.state == SessionState.stopped and s.result is None and not s.cut_short
+    assert not [e for e in ledger.tail(kind="session", session_id=s.id) if e.data["event"] == "cut_short"]
+
+
+async def test_a_stop_before_the_wrap_up_makes_no_request(bot: Bot, ledger: Ledger, tmp_path: Path):
+    session = Session(bot_id=bot.id, task="loop forever")
+    provider = ScriptedProvider(LOOP)
+    loop = make_loop(provider, ledger, tmp_path)
+    run_tool = loop.tools.run
+
+    async def stop_during_the_last_tool(call):
+        if session.steps == loop.max_steps:
+            session.stop_requested = True
+        return await run_tool(call)
+
+    loop.tools.run = stop_during_the_last_tool
+    s = await loop.run(bot, "loop forever", session)
+    assert s.state == SessionState.stopped and len(provider.calls) == 10
+
+
+class RecordsCompaction:
+    """Compacts nothing; notes how many requests had gone out at each pass, and may ask for a stop at the last."""
+
+    def __init__(self, provider: ScriptedProvider, session: Session, stop: bool = False):
+        self.provider, self.session, self.stop, self.passes = provider, session, stop, []
+
+    async def maybe_compact(self, messages, block, *, bot_id, session_id, summary):
+        self.passes.append(len(self.provider.calls))
+        if self.stop and len(self.provider.calls) == 10:
+            self.session.stop_requested = True
+        return SimpleNamespace(compacted=False, messages=messages, summary=summary)
+
+
+@pytest.mark.parametrize("stop", [False, True])
+async def test_the_wrap_up_gets_the_usual_compaction_pass(bot: Bot, ledger: Ledger, tmp_path: Path, stop: bool):
+    session = Session(bot_id=bot.id, task="loop forever")
+    provider = ScriptedProvider(LOOP + [completion("Answer.")])
+    compactor = RecordsCompaction(provider, session, stop)
+    loop = TaskLoop(provider, ledger, ApprovalStore(), ToolRunner(tmp_path, timeout=10), max_steps=10,
+                    compactor=compactor)
+    s = await loop.run(bot, "loop forever", session)
+    assert compactor.passes == list(range(11))  # one before each step, and one before the wrap-up
+    if stop:
+        assert s.state == SessionState.stopped and len(provider.calls) == 10 and not s.cut_short
+    else:
+        assert s.state == SessionState.done and "cannot use tools" in provider.calls[-1][-1].content
+
+
+async def test_compaction_does_not_lose_the_count(bot: Bot, ledger: Ledger, tmp_path: Path):
+    class KeepsTheTail:
+        async def maybe_compact(self, messages, block, *, bot_id, session_id, summary):
+            kept = [messages[0], *messages[1:][-2:]]
+            return SimpleNamespace(compacted=True, messages=kept, summary="earlier turns")
+
+    provider = ScriptedProvider(LOOP + [completion("Answer.")])
+    loop = TaskLoop(provider, ledger, ApprovalStore(), ToolRunner(tmp_path, timeout=10), max_steps=10,
+                    compactor=KeepsTheTail())
+    s = await loop.run(bot, "loop forever")
+    assert len(s.messages) < 10 and len(s.calls) == 10
+    assert "ran commands 10 times" in s.cut_short
 
 
 async def test_stop_while_waiting_for_approval(bot: Bot, ledger: Ledger, tmp_path: Path):

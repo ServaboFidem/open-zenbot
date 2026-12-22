@@ -101,7 +101,7 @@ from src.vault_settings import discovered_skills_dir, settings_dir, tuner_dir
 from src.providers import tracing as llm_tracing
 from .onboarding import ASSISTANT_ID, NEW_TOPICS, TOPICS, Interviewer
 from .config import HarnessConfig
-from .conversations import Conversation, ConversationStore, Conversations
+from .conversations import Conversation, ConversationStore, Conversations, cut_short_marker
 from .dream_routes import dream_router
 from .model_retire import retire_router
 from .upload_routes import upload_router
@@ -120,7 +120,7 @@ from src.events.discover_routes import discover_router
 from src.events.eventbrite import SourceError
 from src.events.facebook_routes import facebook_router
 from src.events.morning_digest import MorningDigest, morning_router
-from src.events.routes import calendar_router
+from src.events.routes import NothingIn, calendar_router
 from src.events.service import CalendarService
 from src.events.discovery import MANAGED_BY as EVENTS_MANAGED_BY, Discovery
 from src.mail.routes import mail_router
@@ -1117,7 +1117,7 @@ class Harness:
         conv = self.conversations.current(bot_id)
         exchanges = conv.exchanges if conv else []
         last_routed = max((i for i, e in enumerate(exchanges) if e.outcome == "routed"), default=-1)
-        done = [e for e in exchanges[last_routed + 1:] if e.outcome == "done" and e.reply]
+        done = [e for e in exchanges[last_routed + 1:] if e.outcome in ("done", "cut_short") and e.reply]
         if bot is None or not done:
             return ""
         ex = done[-1]
@@ -1126,7 +1126,8 @@ class Harness:
             return ""
         if self._last_routed_at is not None and self._last_routed_at > at:
             return ""
-        return f"User: {ex.user[:500]}\n{bot.name}: {ex.reply[:1500]}"
+        marker = cut_short_marker(ex.stop_note) if ex.outcome == "cut_short" else ""
+        return f"User: {ex.user[:500]}\n{bot.name}: {ex.reply[:1500]}{marker}"
 
     def recent_files(self, bot_id: str) -> list[str]:
         """Every file in the bot's current conversation from the last ZEN_ROUTE_CONTEXT_MINUTES, whatever was routed
@@ -1384,6 +1385,10 @@ class Harness:
         if turn is None:
             self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", refused="no turn state")
             return "", None
+        if session.cut_short:  # a partial turn's changes may be half of an edit: none of them is applied
+            self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", ids=sorted(turn.changes),
+                               version=turn.version, page=turn.page, site_version=turn.version, refused="cut short")
+            return CUT_SHORT_DESIGN, None
         if session.state != SessionState.done or not turn.changes:
             return "", None  # a task that failed, was stopped or placed nothing writes nothing
         ids = sorted(turn.changes)
@@ -1596,7 +1601,8 @@ class Harness:
         if file_lines:
             joined = "\n".join(file_lines)
             task = f"{task}\n\n{joined}" if task else joined
-        session = Session(bot_id=bot.id, task=task, pinned_skills=list(pinned_skills or []))
+        # with no conversation there is no chat to show a best answer in, so no wrap-up turn at the step limit
+        session = Session(bot_id=bot.id, task=task, pinned_skills=list(pinned_skills or []), wrap_up=in_conversation)
         conv = None
         helper = owner is not None and owner.id != bot.id
         if in_conversation:
@@ -1681,8 +1687,9 @@ class Harness:
                     session.state, session.error = SessionState.failed, f"{type(e).__name__}: {e}"
                     self.ledger.append(Kind.error, bot.id, session.id, error=session.error)
                     return session
-                # tier 3: the result is a session fact, no model call. Not for a closed bot: it reads untrusted listing text
-                if session.state == SessionState.done and session.result and not bot.closed:
+                # tier 3: the result is a session fact, no model call. Not for a closed bot: it reads untrusted listing text.
+                # Nor a cut-short answer: it is partial
+                if session.state == SessionState.done and session.result and not session.cut_short and not bot.closed:
                     self.cache.add(session.id, bot.id, session.result)
                 return session
             finally:  # also on a stop that cancels the task, so the next message knows how this one ended
@@ -1700,12 +1707,13 @@ class Harness:
                 if applied is not None:
                     self._log_apply(bot, session, applied, attached)
                 if conv is not None:
-                    outcome, reply = _outcome(session)
+                    outcome, reply, stop_note = _outcome(session)
                     if note:  # the helper's changes were refused: the user reads why under its reply
                         reply = f"{reply}\n\n{note}" if reply else note
                         if session.state == SessionState.done:
                             session.result = reply
-                    self.conversations.finish(conv.id, session.id, outcome, reply, attachments=attached)
+                    self.conversations.finish(conv.id, session.id, outcome, reply, attachments=attached,
+                                              stop_note=stop_note)
 
         link = telemetry.trace_link()  # now, while the starting request's span is still open
 
@@ -1736,8 +1744,18 @@ class Harness:
             task.cancel()
         return session
 
+    def wrap_up(self, session_id: str) -> Session:
+        """End a supervisor halt with the bot's best answer: the pause ends and the loop wraps the task up."""
+        session = self.sessions[session_id]
+        if not session.halted or not self.pause.is_paused(session_id) or session.wrap_up_requested:
+            raise ValueError("This task is not paused for going in circles.")
+        session.wrap_up_requested = True
+        self.pause.resume(session_id, reason="wrap_up")
+        return session
+
 
 _ENDED = (SessionState.done, SessionState.failed, SessionState.stopped)
+CUT_SHORT_DESIGN = "I stopped before finishing, so I did not change the design."
 
 
 def _route_window() -> timedelta:
@@ -1749,13 +1767,15 @@ def _route_window() -> timedelta:
     return timedelta(minutes=minutes)
 
 
-def _outcome(session: Session) -> tuple[str, str]:
-    """How a task ended, for its conversation exchange: (outcome, reply)."""
+def _outcome(session: Session) -> tuple[str, str, str]:
+    """How a task ended, for its conversation exchange: (outcome, reply, stop_note)."""
     if session.state == SessionState.done:
-        return "done", session.result or ""
+        if session.cut_short:
+            return "cut_short", session.result or "", session.cut_short
+        return "done", session.result or "", ""
     if session.state == SessionState.failed:
-        return "failed", session.error or ""
-    return "stopped", ""
+        return "failed", session.error or "", ""
+    return "stopped", "", ""
 
 
 # -- request models -------------------------------------------------------
@@ -4095,6 +4115,14 @@ def create_app(h: Harness) -> FastAPI:
         if not h.pause.resume(session_id, reason="user"):
             raise HTTPException(409, f"session is {s.state}, not paused")
         return _session_brief(s)
+
+    @app.post("/sessions/{session_id}/wrap-up")
+    async def wrap_up_session(session_id: str, body: NothingIn) -> dict[str, Any]:
+        _session(h, session_id)
+        try:
+            return _session_brief(h.wrap_up(session_id))
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
 
     @app.post("/sessions/{session_id}/retry")
     async def retry_session(session_id: str) -> dict[str, Any]:

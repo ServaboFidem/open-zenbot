@@ -49,6 +49,8 @@ def outcome_of(session: "Session", deadline_s: float | None = None) -> str:
     if deadline_s is not None:
         return f"deadline after {deadline_s:.0f} s"
     state = str(session.state)
+    if state == "done" and session.cut_short:
+        return f"cut short: {session.cut_short}"
     if state == "failed":
         return f"failed: {session.error}" if session.error else "failed"
     return state

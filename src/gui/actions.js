@@ -46,6 +46,29 @@ export function emptyReplyNote(ex) {
   return '';
 }
 
+// A task stopped before it finished, with the bot's best answer as its reply: the harness's plain explanation goes
+// under it, and the exchange's badge says so in words.
+export const STOP_NOTE_HEADING = 'Why this stopped';
+export const stopNote = ex => ex?.outcome === 'cut_short' ? ex.stop_note || '' : '';
+export const outcomeLabel = outcome => outcome === 'cut_short' ? 'cut short' : outcome;
+// Only a task paused for going in circles can keep trying or give its best answer; a provider pause cannot.
+export const haltActions = s => s?.state === 'paused' && !!s.halted;
+// A session's badge in the Activity panel and Run history: a cut-short one ends `done`, but is not a finished job.
+export const sessionBadge = (s, color) => s.state === 'done' && s.cut_short
+  ? { label: 'cut short', color: 'warning' } : { label: s.state.replace('_', ' '), color };
+// Ask, then read the sessions again either way: a refused request usually means the buttons are out of date.
+export async function askThenReload(ask, reload) {
+  let error = '';
+  const note = e => { error ||= e?.message || 'Something went wrong.'; };
+  try { await ask(); } catch (e) { note(e); }
+  try { await reload(); } catch (e) { note(e); }
+  return error;
+}
+
+// A failed reply is the harness's words, not the bot's, and may quote what a tool was asked for (untrusted page text):
+// shown as plain text, never Markdown.
+export const plainReply = ex => ex?.outcome === 'failed';
+
 // "Remember this" lands in shared project memory, where recall and the
 // Knowledge page can see it; the session id is the source.
 export function rememberPayload(session) {
@@ -162,7 +185,7 @@ export function toolLabel(name = '', args = {}) {
   return { icon: 'tool', title: tool, detail: clip(argSummary(args), 400), meta };
 }
 
-const SESSION_END = { done: 'Finished', stopped: 'Stopped', failed: 'Failed', paused: 'Paused', waiting_approval: 'Waiting for approval' };
+const SESSION_END = { done: 'Finished', stopped: 'Stopped', failed: 'Failed', paused: 'Paused', waiting_approval: 'Waiting for approval', cut_short: 'Cut short' };
 
 // A session's ledger events as feed rows, oldest first. A tool_start row stays "running" until its
 // tool_call lands; an approval request stays "waiting" until it is decided. Routine noise is dropped.

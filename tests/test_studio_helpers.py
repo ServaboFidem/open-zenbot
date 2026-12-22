@@ -12,7 +12,7 @@ import pytest
 
 from src.decider.interface import NoulAnswer
 from src.harness import design_sites, design_studio, studio_helpers
-from src.harness.api import Harness, create_app
+from src.harness.api import CUT_SHORT_DESIGN, Harness, create_app
 from src.harness.bot import Bot
 from src.harness.config import HarnessConfig
 from src.harness.design_images import data_uri
@@ -383,6 +383,22 @@ async def test_a_turn_whose_state_is_gone_writes_nothing_and_says_so_in_the_ledg
     _nothing_written(harness)
     assert conv.exchanges[-1].outcome == "done" and conv.exchanges[-1].attachments == []
     assert {"event": "apply", "refused": "no turn state"}.items() <= _parts(harness, s.id)[-1].items()
+
+
+async def test_a_cut_short_helper_changes_nothing(harness: Harness):
+    conv, att = _studio(harness)
+    harness.loop.max_steps = 1
+    s = await _help(harness, conv, [completion(calls=[_set_text("c1", "lede", "New lede")]), completion("Best so far.")],
+                    comments=[_comment(att)])
+    assert s.state == "done" and s.cut_short
+    _nothing_written(harness)
+    assert design_sites.history(harness.config.vault_root, "site", conv)[-1].version == 1
+    ex = conv.exchanges[-1]  # the newest exchange, the helper's, not set aside, with no version attached
+    assert ex.session_id == s.id and ex.bot == "copywriter" and not ex.set_aside and ex.attachments == []
+    assert CUT_SHORT_DESIGN == "I stopped before finishing, so I did not change the design."
+    assert ex.outcome == "cut_short" and ex.reply == f"Best so far.\n\n{CUT_SHORT_DESIGN}"
+    assert s.result == ex.reply
+    assert {"event": "apply", "refused": "cut short", "ids": ["lede"]}.items() <= _parts(harness, s.id)[-1].items()
 
 
 async def test_a_design_changed_during_the_turn_is_not_overwritten(harness: Harness):

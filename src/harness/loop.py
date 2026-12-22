@@ -26,6 +26,7 @@ from src.skills.loader import Skill
 from .approvals import ApprovalState, ApprovalStore, needs_approval
 from .bot import Bot
 from .pause import PauseController
+from .stop_diagnosis import CallRecord, Cause, diagnose, record_call
 from .stubs import InjectAllSelector, NoRecall, Recall, Selection, SkillSelector
 from .telemetry import span
 from .tools import ToolRunner, current_call
@@ -38,6 +39,16 @@ if TYPE_CHECKING:
     from src.decider.supervisor import LoopSupervisor
 
     from .write_guard import ShellWriteCheck
+
+
+WRAP_UP_TEXT = (
+    "You have used all {limit} of your steps and cannot use tools any more. Answer the user now with your best "
+    "answer from what you have found so far. Say plainly what you could not finish or find. Do not ask to continue."
+)
+HALT_WRAP_UP_TEXT = (  # a halted task may be far from its step limit, and the model tends to repeat what it was told
+    "The user has asked you to stop now, and you cannot use tools any more. Answer the user now with your best "
+    "answer from what you have found so far. Say plainly what you could not finish or find. Do not ask to continue."
+)
 
 
 class SessionState(StrEnum):
@@ -70,6 +81,12 @@ class Session:
     nudges: int = 0
     halts: int = 0
     scope_pending: dict[str, Any] | None = None  # a scope change waiting for the user
+    calls: list[CallRecord] = field(default_factory=list)  # every tool call run; kept out of compaction
+    supervision: dict[str, float] | None = None  # the supervisor's last reading: looping, stuck, progressing, repeating, step
+    halted: bool = False  # the current pause is a supervisor halt
+    cut_short: str = ""  # why the answer is partial, in plain words; empty when it is whole
+    wrap_up: bool = True  # whether the step limit gets a wrap-up turn; routines set it False
+    wrap_up_requested: bool = False  # the user asked for the best answer while halted
     context: str = ""  # this task's recalled facts and skills; kept out of compaction, not serialised
     conversation_id: str = ""  # the conversation this session belongs to; empty outside conversations
     conversation_owner: str = ""  # the conversation's owner bot id; empty outside conversations
@@ -101,6 +118,8 @@ class Session:
             "compactions": self.compactions,
             "nudges": self.nudges,
             "halts": self.halts,
+            "halted": self.halted,
+            "cut_short": self.cut_short,
             "scope_pending": self.scope_pending,
             "room_id": self.room_id,
             "conversation_id": self.conversation_id,
@@ -265,11 +284,7 @@ class TaskLoop:
                     s.set_data("completion_tokens", completion.usage.completion_tokens)
                     s.set_data("cached_tokens", completion.usage.cached_tokens)
             except ProviderError as e:
-                if self.on_provider_error is not None:
-                    try:
-                        self.on_provider_error(bot, e)
-                    except Exception:
-                        pass  # a hint only: never changes how the step is held and retried
+                self._hint(bot, e)
                 if not await self.pause.hold(session, e):
                     session.state = SessionState.stopped
                     return
@@ -301,12 +316,81 @@ class TaskLoop:
                 session.messages.append(Message("tool", content, tool_call_id=call.id, name=call.name))
             if self.supervisor:
                 with span("loop.supervise", step=session.steps):
-                    await self.supervisor.after_step(bot, session)
+                    await self.supervisor.after_step(bot, session, limit=self.max_steps,
+                                                     last_step=session.steps >= self.max_steps)
                 if session.stop_requested:
                     session.state = SessionState.stopped
                     return
-        session.state = SessionState.failed
-        session.error = f"max steps ({self.max_steps}) reached"
+                if session.wrap_up_requested:  # asked for from the halt's pause
+                    await self._wrap_up(bot, session, cause="halt_wrap_up")
+                    return
+        if session.stop_requested:  # a stop during the last step: stopped, not wrapped up
+            session.state = SessionState.stopped
+        elif session.wrap_up:
+            await self._wrap_up(bot, session, cause="step_limit")
+        else:  # a routine: nobody to show a best answer to, so the explanation alone
+            diagnosis = diagnose(session, cause="step_limit", limit=self.max_steps, bot_name=bot.name)
+            session.state = SessionState.failed
+            session.error = session.cut_short = diagnosis.text
+            self.ledger.append(Kind.session, bot.id, session.id, event="cut_short", cause="step_limit",
+                               salvaged=False, **diagnosis.counts)
+
+    async def _wrap_up(self, bot: Bot, session: Session, *, cause: Cause) -> None:
+        """One more request with no tools, for the bot's best answer from what it has. Sets how the session ended:
+        done with that answer and `cut_short` saying why it is partial, or failed with the explanation as the error.
+        A failed request falls back at once; it never pauses."""
+        diagnosis = diagnose(session, cause=cause, limit=self.max_steps, bot_name=bot.name)
+        if self.compactor:
+            with span("context.compact"):
+                await self._compact(bot, session)
+            if session.stop_requested:
+                session.state = SessionState.stopped
+                return
+        text = HALT_WRAP_UP_TEXT if cause == "halt_wrap_up" else WRAP_UP_TEXT.format(limit=self.max_steps)
+        session.messages.append(Message("user", text))
+        completion, salvage = None, ""
+        try:
+            with span("llm.complete", step=session.steps, messages=len(session.messages)) as s:
+                provider, model = self.model_for(bot) if self.model_for else (self.provider, None)
+                completion = await provider.complete(session.messages, tools=None, model=model,
+                                                     session_id=session.conversation_id or None)
+                s.set_data("model", completion.model)
+                s.set_data("prompt_tokens", completion.usage.prompt_tokens)
+                s.set_data("completion_tokens", completion.usage.completion_tokens)
+                s.set_data("cached_tokens", completion.usage.cached_tokens)
+            salvage = (completion.message.content or "").strip()
+        except Exception as e:  # noqa: BLE001 - the explanation is the fallback for any failure
+            self.ledger.append(Kind.error, bot.id, session.id, where="wrap_up", error=type(e).__name__)
+            if isinstance(e, ProviderError):
+                self._hint(bot, e)
+        if session.stop_requested:
+            session.state = SessionState.stopped
+            return
+        session.cut_short = diagnosis.text
+        if salvage:
+            msg = completion.message
+            session.messages.append(replace(msg, tool_calls=[]))  # any tool it asked for is not run
+            self.ledger.append(
+                Kind.turn, bot.id, session.id, step=session.steps, role="assistant", content=msg.content,
+                tool_calls=[], finish=completion.finish_reason, model=completion.model,
+                provider=completion.kind, prompt_tokens=completion.usage.prompt_tokens,
+                completion_tokens=completion.usage.completion_tokens, cached_tokens=completion.usage.cached_tokens,
+                cost=completion.usage.cost,
+            )
+            session.result = salvage
+            session.state = SessionState.done
+        else:
+            session.error = diagnosis.text
+            session.state = SessionState.failed
+        self.ledger.append(Kind.session, bot.id, session.id, event="cut_short", cause=cause,
+                           salvaged=bool(salvage), **diagnosis.counts)
+
+    def _hint(self, bot: Bot, error: ProviderError) -> None:
+        if self.on_provider_error is not None:
+            try:
+                self.on_provider_error(bot, error)
+            except Exception:
+                pass  # a hint only: never changes what happens to the request that failed
 
     async def _compact(self, bot: Bot, session: Session) -> None:
         block = ProtectedBlock(**session.protected) if session.protected else ProtectedBlock(task=session.task)
@@ -390,6 +474,7 @@ class TaskLoop:
                            level=None if result.ok else "ERROR", status_message=None if result.ok else result.error)
         finally:
             current_call.reset(token)
+        session.calls.append(record_call(call.name, call.arguments))
         self.ledger.append(
             Kind.tool_call, bot.id, session.id, tool=call.name, arguments=call.arguments,
             ok=result.ok, error=result.error, output=result.output[:4000],
