@@ -76,8 +76,11 @@ def is_summary(m: Message) -> bool:
     return m.role == "system" and m.content.startswith(SUMMARY_HEADER)
 
 
+IMAGE_CHAR_EQUIV = 4000  # ~1,000 tokens per attached image when estimating prompt size
+
+
 def message_chars(m: Message) -> int:
-    n = len(m.content)
+    n = len(m.content) + len(m.images) * IMAGE_CHAR_EQUIV
     for c in m.tool_calls:
         n += len(c.name) + len(json.dumps(c.arguments))
     return n
@@ -167,8 +170,12 @@ class Compactor:
             total_chars = size + max(0, reserved_chars)
             chars_per_token = max(0.5, min(6.0, total_chars / prompt_tokens))
             char_cap = min(char_cap, max(0, int(effective_token_budget * chars_per_token) - max(0, reserved_chars)))
+        # Reserve room for the new summary on the first compaction (when `summary` is empty)
+        # for real budgets (>= 8k chars), without perturbing tiny synthetic budgets.
+        summary_reserve = max(len(summary), 2000 if char_cap >= 8000 else 0)
+        fixed_chars = context_chars(fixed) - len(summary) + summary_reserve
         # shrink the kept window until the result fits; one whole turn is the floor
-        while keep > 1 and context_chars(fixed) + context_chars(messages[cut:]) > char_cap:
+        while keep > 1 and fixed_chars + context_chars(messages[cut:]) > char_cap:
             keep -= 1
             cut = cut_index(messages, keep, body_start)
         old = [m for m in messages[body_start:cut] if not is_pinned(m) and not is_summary(m)]

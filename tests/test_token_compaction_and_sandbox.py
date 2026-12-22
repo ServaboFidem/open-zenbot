@@ -35,6 +35,11 @@ def test_estimate_tokens_calibrates_from_observed_usage():
     est = estimate_tokens(m2, last_prompt_tokens=200, last_prompt_chars=c1)
     assert 290 <= est <= 310  # ~200 + 200/2
 
+    # Attached images add a conservative char/token allowance
+    m_img = m1 + [Message("user", "look", images=["data:image/png;base64,AAAA"])]
+    assert context_chars(m_img) > context_chars(m1) + 3000
+    assert estimate_tokens(m_img, last_prompt_tokens=200, last_prompt_chars=c1) > est
+
 
 async def test_compactor_triggers_on_token_budget_even_when_under_char_budget(tmp_path: Path):
     ledger = Ledger(tmp_path / "vault")
