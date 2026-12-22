@@ -61,7 +61,7 @@ def merge_list(base: list[str] | None, owner: list[str] | None, shipped: list[st
 
 def merge_prompt(shipped: BotPrompt, base: BotPrompt, owner: BotPrompt) -> tuple[BotPrompt, bool]:
     """The merged prompt (the owner's id) and whether the role or instructions clashed. The flags set only in the file
-    (studio, places, closed, narrates, tunes_skills) always come from shipped."""
+    (studio, places, closed, narrates, tunes_skills, tunes_prompts) always come from shipped."""
     role, role_clash = merge_lines(base.role, owner.role, shipped.role)
     text, text_clash = merge_lines(base.instructions, owner.instructions, shipped.instructions)
     merged = replace(shipped, id=owner.id, name=owner.name if owner.name != base.name else shipped.name,

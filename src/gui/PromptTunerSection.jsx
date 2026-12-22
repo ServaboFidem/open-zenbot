@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Field, Textarea } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
 import { PROMPT_TUNER_PRIVACY, promptTunerErrorLine, promptTunerStatusLine } from './prompttuner.js';
+import { createLatest } from './skilltuner.js';
 
 const POLL_MS = 10000;
 
@@ -17,12 +18,15 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
   const [busyId, setBusyId] = useState('');
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
+  const latest = useRef(createLatest()).current;
 
   async function refresh() {
+    const seq = latest.start();
     const [st, list] = await Promise.all([
       guard(() => api.promptTuner.status(), { quiet: true }),
       guard(() => api.promptTuner.suggestions(), { quiet: true }),
     ]);
+    if (!latest.current(seq)) return;
     if (st) setStatus(st);
     if (Array.isArray(list)) setSuggestions(list);
   }
@@ -38,6 +42,7 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
     setError('');
     try {
       const st = await api.promptTuner.saveSettings({ enabled });
+      latest.bump();
       setStatus(st);
       notify(enabled ? 'Prompt refinements are on' : 'Prompt refinements are off');
     } catch (e) {
@@ -50,6 +55,7 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
     setChecking(true);
     try {
       const st = await api.promptTuner.runNow();
+      latest.bump();
       setStatus(st);
       notify('Checking quiet conversations for prompt refinements…');
     } catch (e) {
@@ -65,6 +71,7 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
     try {
       const edited = drafts[item.id];
       const res = await api.promptTuner.approve(item.id, edited !== undefined ? edited : item.addition);
+      latest.bump();
       setSuggestions(list => (list || []).filter(x => x.id !== item.id));
       if (res?.bot && onBotUpdated) onBotUpdated(res.bot);
       notify(`Updated ${item.bot_name}'s prompt`);
@@ -81,6 +88,7 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
     setBusyId(item.id);
     try {
       await api.promptTuner.reject(item.id);
+      latest.bump();
       setSuggestions(list => (list || []).filter(x => x.id !== item.id));
       notify(`Rejected prompt tweak for ${item.bot_name}`);
       refresh();

@@ -188,7 +188,10 @@ class PromptTuner:
 
                     done_count += len(group)
                     mark = end if done_count == len(kept) else kept[done_count - 1][1]
-                    prompt = self._build_user_prompt(bot, group, cut_short=cut_short)
+                    cur_instructions = (bot.instructions or "").strip()[:INSTRUCTIONS_MAX]
+                    if cur_instructions and not self._clean(cur_instructions):
+                        cur_instructions = "(omitted by exclusion filter)"
+                    prompt = self._build_user_prompt(bot, group, cut_short=cut_short, instructions=cur_instructions)
                     msgs = [
                         Message(role="system", content=tuner.instructions),
                         Message(role="user", content=prompt),
@@ -197,6 +200,13 @@ class PromptTuner:
                         resp = await guarded(provider.complete(msgs, model=model_id))
                         raw = _parse_json_object(resp.message.content or "")
                         proposals = clean_suggestions(raw, max_items=MAX_PER_BATCH)
+                    except ValueError:
+                        # Malformed JSON or schema mismatch: advance mark past this batch and keep going
+                        self.state.set_mark(conv.id, mark)
+                        self.state.inc_batches(day)
+                        pass_batches += 1
+                        counts["batches"] += 1
+                        continue
                     except Exception as e:  # noqa: BLE001
                         if type(e).__name__ == "Interrupted":
                             interrupted = True
@@ -206,22 +216,24 @@ class PromptTuner:
                             error = "unreachable" if kind == "unreachable" else "model_provider"
                             pause_day = day
                             break
-                        # Bad JSON or model format failure: advance mark past this batch and keep going
-                        self.state.set_mark(conv.id, mark)
-                        self.state.inc_batches(day)
-                        pass_batches += 1
-                        counts["batches"] += 1
-                        continue
+                        # Transient timeout or request-level error: do not advance the mark so a later pass retries
+                        error = "model"
+                        break
+
+                    if not may_go():
+                        interrupted = True
+                        break
 
                     pass_batches += 1
                     self.state.inc_batches(day)
                     counts["batches"] += 1
+                    pending_fps = {item.fingerprint for item in self.store.list()}
 
                     for prop in proposals:
                         if self.state.suggestions_today(day) >= SUGGESTIONS_PER_DAY or self.store.count() >= PENDING_MAX:
                             break
                         fp = fingerprint(bot.id, prop["addition"])
-                        if self.state.is_known(fp):
+                        if self.state.is_known(fp) or fp in pending_fps:
                             counts["skipped"] += 1
                             continue
                         if not self._clean(prop["addition"]) or not self._clean(prop["reason"]):
@@ -238,6 +250,7 @@ class PromptTuner:
                                 current_instructions=bot.instructions,
                                 conversation_id=conv.id,
                             )
+                            pending_fps.add(fp)
                             self.state.mark_known(fp, "suggested")
                             self.state.inc_suggestions(day)
                             counts["suggested"] += 1
@@ -267,8 +280,8 @@ class PromptTuner:
         return counts
 
     @staticmethod
-    def _build_user_prompt(bot: Bot, messages: list[str], *, cut_short: int = 0) -> str:
-        cur = (bot.instructions or "").strip()[:INSTRUCTIONS_MAX] or "(no custom instructions yet)"
+    def _build_user_prompt(bot: Bot, messages: list[str], *, cut_short: int = 0, instructions: str | None = None) -> str:
+        cur = (instructions if instructions is not None else (bot.instructions or "").strip()[:INSTRUCTIONS_MAX]) or "(no custom instructions yet)"
         numbered = "\n".join(f"{i}. {m}" for i, m in enumerate(messages, 1))
         signal = f"\nNote: {cut_short} exchange(s) in this slice ended failed or cut short.\n" if cut_short else ""
         return (

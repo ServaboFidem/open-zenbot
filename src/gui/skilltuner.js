@@ -44,8 +44,8 @@ export function statusLine(status) {
   return `${when} ${n} ${n === 1 ? 'suggestion' : 'suggestions'} waiting. ${s.spent_today || 0} of ${s.budget || BUDGET} requests used today.`;
 }
 
-// The bots a skill may be given to: not the Narrator, SkillTuner, a closed bot or a studio bot.
-export const offeredBots = bots => (bots || []).filter(b => !b.narrates && !b.tunes_skills && !b.closed && !b.studio);
+// The bots a skill may be given to: not the Narrator, SkillTuner, PromptTuner, a closed bot or a studio bot.
+export const offeredBots = bots => (bots || []).filter(b => !b.narrates && !b.tunes_skills && !b.tunes_prompts && !b.closed && !b.studio);
 
 export function initialPicks(bots, fit) {
   const offered = new Set(offeredBots(bots).map(b => b.id));

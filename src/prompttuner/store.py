@@ -73,13 +73,15 @@ def fingerprint(bot_id: str, addition: str) -> str:
 
 
 def append_addition(current_instructions: str, addition: str) -> str:
-    """Deterministically append an approved addition without deleting existing instructions."""
+    """Deterministically append an approved addition without deleting existing instructions or duplicating it."""
     base = (current_instructions or "").rstrip()
     add = addition.strip()
     if not add:
         return base
     if not base:
         return add
+    if add in base:
+        return base
     return f"{base}\n\n{add}"
 
 

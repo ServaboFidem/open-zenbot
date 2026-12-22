@@ -90,6 +90,59 @@ def test_clean_suggestions_and_append_addition():
     assert len(cleaned) == 1
     assert cleaned[0]["title"] == "Keep summaries brief"
     assert append_addition("Be helpful.", "- Use 3 concise bullets.") == "Be helpful.\n\n- Use 3 concise bullets."
+    # Idempotent: appending the same addition twice does not duplicate it
+    assert append_addition("Be helpful.\n\n- Use 3 concise bullets.", "- Use 3 concise bullets.") == "Be helpful.\n\n- Use 3 concise bullets."
+
+
+async def test_prompt_tuner_filters_confidential_instructions_and_rechecks_may_go(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    bot = Bot("Secret Bot", "Private", "Always use SECRET_API_KEY.", id="secret-bot")
+    pt_bot = Bot("PromptTuner", "Tunes prompts", "Return JSON.", id="prompt-tuner", tunes_prompts=True)
+    conv = _quiet_conv("c-sec", "secret-bot", ["Please keep answers short."])
+
+    go = True
+
+    class _ToggleProvider:
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        async def complete(self, messages, *, tools=None, model=None, session_id=None):
+            nonlocal go
+            self.prompts.append(messages[1].content)
+            go = False  # owner disabled PromptTuner while call was in flight
+            return Completion(
+                message=Message(
+                    role="assistant",
+                    content=json.dumps({
+                        "suggestions": [{"title": "Short", "reason": "Asked for short.", "addition": "- Keep answers short."}]
+                    }),
+                ),
+                finish_reason="stop",
+                model="test-model",
+            )
+
+    provider = _ToggleProvider()
+    tuner = PromptTuner(
+        vault_root=vault,
+        state=PromptTunerState(tmp_path / "vault-ledger" / "prompttuner.json"),
+        store=PromptSuggestionStore(vault),
+        conversations=lambda: [conv],
+        bots=lambda: {"secret-bot": bot, "prompt-tuner": pt_bot},
+        tuner_bot=lambda: pt_bot,
+        model=lambda: (provider, "test-model"),
+        clean=lambda text: "SECRET" not in text,
+        ledger=Ledger(vault),
+    )
+    PromptTunerSettings(enabled=True).save(vault)
+    counts = await tuner.tune(may_go=lambda: go, guarded=lambda coro: coro)
+    assert len(provider.prompts) == 1
+    assert "SECRET_API_KEY" not in provider.prompts[0]
+    assert "(omitted by exclusion filter)" in provider.prompts[0]
+    # Because may_go became False before commit, nothing was queued and mark did not advance
+    assert counts["suggested"] == 0
+    assert tuner.store.list() == []
+    assert tuner.state.mark("c-sec") == 0
 
 
 async def test_prompt_tuner_pass_queues_approval_gated_suggestions_without_modifying_bot(tmp_path: Path):

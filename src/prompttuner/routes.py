@@ -43,11 +43,15 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
     def status_out() -> dict[str, Any]:
         pt = h.prompt_tuner
         dream_on = DreamSettings.load(h.config.vault_root).enabled
+        dream_ready = bool(h.dreamer.ready())
         st = pt.settings()
+        why_not = pt.why_not(dreaming_enabled=dream_on)
+        if not why_not and not dream_ready:
+            why_not = "Dreaming is not ready (check your dreaming model and profile owner)."
         return {
             "enabled": st.enabled,
-            "ready": bool(pt.ready() and dream_on),
-            "why_not": pt.why_not(dreaming_enabled=dream_on),
+            "ready": bool(pt.ready() and dream_ready),
+            "why_not": why_not,
             "last_pass_at": pt.state.last_pass_at,
             "error": pt.state.error,
             "pending": pt.store.count(),
@@ -73,9 +77,13 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
     @r.post("/run")
     async def run_now(_: NothingIn) -> dict[str, Any]:
         dream_on = DreamSettings.load(h.config.vault_root).enabled
+        dream_ready = bool(h.dreamer.ready())
         pt = h.prompt_tuner
-        if not dream_on or not pt.ready():
-            raise HTTPException(409, pt.why_not(dreaming_enabled=dream_on) or "PromptTuner is not enabled.")
+        if not dream_ready or not pt.ready():
+            msg = pt.why_not(dreaming_enabled=dream_on)
+            if not msg and not dream_ready:
+                msg = "Dreaming is not ready (check your dreaming model and profile owner)."
+            raise HTTPException(409, msg or "PromptTuner is not enabled.")
         if h.busy():
             raise HTTPException(409, "ZenBot is busy. Try again when it is idle.")
         if h.dreamer.running():
@@ -120,8 +128,13 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
                 if not cleaned:
                     raise HTTPException(422, f"Proposed addition must be 1 to {ADDITION_MAX} characters of plain text.")
                 addition = cleaned
-            bot.instructions = append_addition(bot.instructions, addition)
-            persist_bot(h, bot)
+            previous = bot.instructions
+            bot.instructions = append_addition(previous, addition)
+            try:
+                persist_bot(h, bot)
+            except Exception:
+                bot.instructions = previous
+                raise
             pt.store.delete(suggestion_id)
             pt.state.mark_known(item.fingerprint, "approved")
             if addition != item.addition:

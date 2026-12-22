@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { promptTunerApi, promptTunerErrorLine, promptTunerStatusLine } from '../../src/gui/prompttuner.js';
+import { offeredBots } from '../../src/gui/skilltuner.js';
 
 const read = name => readFileSync(new URL(`../../src/gui/${name}`, import.meta.url), 'utf8');
 
@@ -13,10 +14,10 @@ test('promptTunerStatusLine and promptTunerErrorLine format status cleanly', () 
   assert.equal(promptTunerErrorLine({ error: '' }), '');
 });
 
-test('promptTunerApi calls the expected /prompttuner routes with JSON bodies on POSTs', async () => {
+test('promptTunerApi calls the expected /prompttuner routes with body as 3rd argument (matching api.js)', async () => {
   const calls = [];
-  const api = promptTunerApi((method, path, query, body) => {
-    calls.push({ method, path, body });
+  const api = promptTunerApi((method, path, body, params) => {
+    calls.push({ method, path, body, params });
     return Promise.resolve({});
   });
   await api.status();
@@ -33,9 +34,20 @@ test('promptTunerApi calls the expected /prompttuner routes with JSON bodies on 
     'POST /prompttuner/suggestions/abc123/approve',
     'POST /prompttuner/suggestions/abc123/reject',
   ]);
+  assert.deepEqual(calls[1].body, { enabled: true });
+  assert.equal(calls[1].params, undefined);
   assert.deepEqual(calls[2].body, {});
   assert.deepEqual(calls[4].body, { addition: '- Be concise.' });
   assert.deepEqual(calls[5].body, {});
+});
+
+test('offeredBots excludes PromptTuner bots from SkillTuner skill attachment', () => {
+  const bots = [
+    { id: 'writer', name: 'Writer' },
+    { id: 'prompt-tuner', name: 'PromptTuner', tunes_prompts: true },
+    { id: 'skill-tuner', name: 'SkillTuner', tunes_skills: true },
+  ];
+  assert.deepEqual(offeredBots(bots).map(b => b.id), ['writer']);
 });
 
 test('PromptTunerSection is mounted under Settings > Memory and app.jsx guards tunes_prompts bots', () => {

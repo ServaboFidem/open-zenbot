@@ -1,18 +1,18 @@
 // Pure helpers and API client for PromptTuner (approval-gated bot prompt refinements while ZenBot dreams).
 
 export const PROMPT_TUNER_PRIVACY =
-  'Reads only the messages you typed in quiet one-to-one bot conversations using PromptTuner\u2019s model (or your dreaming model). No bot prompt is ever changed until you review and approve a suggestion below.';
+  'Reads the messages you typed in quiet one-to-one bot conversations along with that bot\u2019s current instructions (filtered for secrets) using PromptTuner\u2019s model or your dreaming model. No bot prompt is ever changed until you review and approve a suggestion below.';
 
 export function promptTunerApi(call) {
   const enc = encodeURIComponent;
   return {
     status: () => call('GET', '/prompttuner/status'),
-    saveSettings: ({ enabled }) => call('PUT', '/prompttuner/settings', undefined, { enabled: !!enabled }),
-    runNow: () => call('POST', '/prompttuner/run', undefined, {}),
+    saveSettings: ({ enabled }) => call('PUT', '/prompttuner/settings', { enabled: !!enabled }),
+    runNow: () => call('POST', '/prompttuner/run', {}),
     suggestions: () => call('GET', '/prompttuner/suggestions'),
     approve: (id, addition = null) =>
-      call('POST', `/prompttuner/suggestions/${enc(id)}/approve`, undefined, addition !== null ? { addition } : {}),
-    reject: id => call('POST', `/prompttuner/suggestions/${enc(id)}/reject`, undefined, {}),
+      call('POST', `/prompttuner/suggestions/${enc(id)}/approve`, addition !== null ? { addition } : {}),
+    reject: id => call('POST', `/prompttuner/suggestions/${enc(id)}/reject`, {}),
   };
 }
 
