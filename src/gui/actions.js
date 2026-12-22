@@ -54,6 +54,10 @@ export const outcomeLabel = outcome => outcome === 'cut_short' ? 'cut short' : o
 // Only a task paused for going in circles can keep trying or give its best answer; a provider pause cannot.
 export const haltActions = s => s?.state === 'paused' && !!s.halted;
 
+// A failed reply is the harness's words, not the bot's, and may quote what a tool was asked for (untrusted page text):
+// shown as plain text, never Markdown.
+export const plainReply = ex => ex?.outcome === 'failed';
+
 // "Remember this" lands in shared project memory, where recall and the
 // Knowledge page can see it; the session id is the source.
 export function rememberPayload(session) {

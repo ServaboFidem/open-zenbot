@@ -3762,22 +3762,26 @@ was done on).
   it writes an `error` entry (`where: wrap_up`). The user's own Stop wins over it, and ends the task `stopped` with no
   answer.
 - **No wrap-up without a conversation.** A routine run, and a task sent with `conversation: false`, fails at the step
-  limit with the explanation and makes no extra model call (`Session.wrap_up` False).
+  limit with the explanation and makes no extra model call (`Session.wrap_up` False). A halted one can still be asked
+  for its best answer: the route does not refuse it, and that wrap-up is one extra call. A routine run so wrapped up
+  still counts as failed, since `cut_short` is set (`scheduler.py`).
 - **The explanation** (`src/harness/stop_diagnosis.py`, pure: no I/O, no model call). `diagnose` writes a few plain
   sentences naming the bot: what stopped it; the tool it used most; the largest group of nearly the same calls (from
   3, with a quote); at the step limit, the supervisor's last reading; and how often it was nudged. It counts from
   `Session.calls`, one `CallRecord` per tool call that ran (`record_call`), since compaction rewrites the messages.
   Two calls are nearly the same when they are of one tool and share at least 80% of their words. A quote is redacted
   (`exclusion.redact`) and at most 60 characters.
-- **Keep trying, or the best answer.** Under a halted task the chat shows two buttons (`app.jsx` `HaltButtons`,
-  `actions.js` `haltActions`): Keep trying (`POST /sessions/{id}/resume`) and Give me your best answer
+- **Keep trying, or the best answer.** Under a halted one-to-one task's pending exchange the chat shows two buttons
+  (`app.jsx` `HaltButtons`, `actions.js` `haltActions`; a halted room turn or routine has none in the GUI, only the
+  route): Keep trying (`POST /sessions/{id}/resume`) and Give me your best answer
   (`POST /sessions/{id}/wrap-up`, a required JSON body; 409 "This task is not paused for going in circles."), which
   releases the pause and runs the wrap-up in place of the next step. A provider pause has neither. Stop is a plain
   stop.
 - **Where a cut-short answer lands.**
   - *The chat:* the exchange is `cut_short` with `stop_note` (`api._outcome`): the badge "cut short", the answer, and
     under it "Why this stopped" with the explanation as plain text. "Remember this" is not offered. A failed wrap-up is
-    a `failed` exchange whose reply is the explanation.
+    a `failed` exchange whose reply is the explanation. A failed exchange's reply is shown as plain text, never
+    Markdown (`actions.js` `plainReply`), since the explanation can quote untrusted text.
   - *Later turns* read the answer followed by "(This answer was cut short: ...)" (`conversations.py`), and the turn
     note is told the turn was cut short. The answer is not put in the session cache.
   - *Routines:* the run is `failed` with the explanation as its reason; a managed routine's verifier wins when it
@@ -3792,8 +3796,8 @@ was done on).
   note, badge and two buttons have not been seen on screen or in Electron.
 
 Rules for contributors: at most one extra model call, with `tools=None`, on the bot's own provider and model, and none
-for a routine. Never run or record a tool call from the wrap-up's answer. A provider error there never pauses the
-session. The explanation is plain text with the bot in the third person: no "supervisor", "decider" or "run_state", no
+for a routine unless a person asks for the best answer of a halted one. Never run or record a tool call from the
+wrap-up's answer. A provider error there never pauses the session. The explanation is plain text with the bot in the third person: no "supervisor", "decider" or "run_state", no
 probabilities, decimals or environment variable names, and the GUI never renders it as Markdown or HTML. Anything
 quoted from a tool's arguments is redacted and at most 60 characters. No answer text or quote in a `cut_short` entry.
 The user's own Stop stays `stopped` with no wrap-up. Every new POST takes a required JSON body. Tests never touch the

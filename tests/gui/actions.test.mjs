@@ -180,3 +180,9 @@ test('the activity feed words a cut-short entry, never its code', () => {
   assert.equal(row.title, 'Cut short');
   assert.equal(row.detail, '50 steps');
 });
+
+test('a failed reply is plain text: its explanation quotes what a tool was asked for', () => {
+  assert.equal(actions.plainReply({ outcome: 'failed', reply: '[x](http://evil)' }), true);
+  for (const outcome of ['done', 'cut_short', 'stopped', 'interrupted', 'pending']) assert.equal(actions.plainReply({ outcome }), false, outcome);
+  assert.equal(actions.plainReply(undefined), false);
+});
