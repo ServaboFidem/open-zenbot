@@ -297,6 +297,28 @@ class Harness:
     _measuring: Any = field(default=None, init=False, repr=False)  # (provider, model) the last measurement was about
     _measure_closed: bool = field(default=False, init=False, repr=False)  # shutdown: no measurement starts again
     _last_routed_at: datetime | None = field(default=None, init=False)  # last /orchestrate that put a message in a room
+    _token_subs: dict[str, list[asyncio.Queue[str]]] = field(default_factory=dict, init=False, repr=False)
+
+    def emit_token(self, session_id: str, bot_id: str, text: str) -> None:
+        """Broadcast an ephemeral streaming token delta to live SSE subscribers (never written to the ledger)."""
+        if not text:
+            return
+        for q in list(self._token_subs.get(session_id, ())):
+            q.put_nowait(text)
+
+    def subscribe_tokens(self, session_id: str) -> asyncio.Queue[str]:
+        q: asyncio.Queue[str] = asyncio.Queue()
+        self._token_subs.setdefault(session_id, []).append(q)
+        return q
+
+    def unsubscribe_tokens(self, session_id: str, q: asyncio.Queue[str]) -> None:
+        subs = self._token_subs.get(session_id)
+        if not subs:
+            return
+        with suppress(ValueError):
+            subs.remove(q)
+        if not subs:
+            self._token_subs.pop(session_id, None)
 
     def __post_init__(self) -> None:
         c = self.config
@@ -380,6 +402,7 @@ class Harness:
             compactor=self.compactor, supervisor=self.supervisor, recall=self.recall, model_for=self._model_for,
             write_check=ShellWriteCheck(lambda: self.scorer, self.reach, self.tools.cwd, self.ledger, c.shell_write_pass),
             delegate_check=self.delegator.needs_approval, on_provider_error=self._provider_error,
+            on_delta=self.emit_token,
         )
         self.interviews = self.interviews or Interviewer(self.provider, self.memory, self.ledger, model=c.model,
                                                        profile=self.profile, extract_queue=self.extract_queue)
@@ -2689,24 +2712,42 @@ def create_app(h: Harness) -> FastAPI:
             for e in h.ledger.tail(0, session_id=session_id):
                 yield _sse(e.to_dict())
             q = h.ledger.subscribe()
+            tq = h.subscribe_tokens(session_id)
             try:
                 while True:
+                    while not tq.empty():
+                        yield _sse({"kind": "token", "text": tq.get_nowait()})
                     s = h.sessions[session_id]
                     # `end` tells the GUI to reload the conversation, so it waits for the run's task to finish too:
                     # the exchange (reply and attachments) is saved after the turn note, which is a model call
                     task = h.tasks.get(session_id)
                     over = task is None or task.done()
-                    if s.state in (SessionState.done, SessionState.stopped, SessionState.failed) and over and q.empty():
+                    if s.state in (SessionState.done, SessionState.stopped, SessionState.failed) and over and q.empty() and tq.empty():
                         yield _sse({"kind": "end", "state": str(s.state)})
                         return
+                    ledger_wait = asyncio.create_task(q.get())
+                    token_wait = asyncio.create_task(tq.get())
                     try:
-                        e = await asyncio.wait_for(q.get(), timeout=1.0)
-                    except asyncio.TimeoutError:
-                        continue
-                    if e.session_id == session_id:
-                        yield _sse(e.to_dict())
+                        done, pending = await asyncio.wait(
+                            {ledger_wait, token_wait}, timeout=1.0, return_when=asyncio.FIRST_COMPLETED
+                        )
+                    except BaseException:
+                        ledger_wait.cancel()
+                        token_wait.cancel()
+                        raise
+                    for p in pending:
+                        p.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    if token_wait in done and not token_wait.cancelled():
+                        yield _sse({"kind": "token", "text": token_wait.result()})
+                    if ledger_wait in done and not ledger_wait.cancelled():
+                        e = ledger_wait.result()
+                        if e.session_id == session_id:
+                            yield _sse(e.to_dict())
             finally:
                 h.ledger.unsubscribe(q)
+                h.unsubscribe_tokens(session_id, tq)
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 

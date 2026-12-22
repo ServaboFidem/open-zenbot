@@ -149,6 +149,8 @@ class TaskLoop:
         write_check: "ShellWriteCheck | None" = None,
         delegate_check: "Callable[[dict, bool, str], tuple[str, str, str] | None] | None" = None,
         on_provider_error: "Callable[[Bot, ProviderError], None] | None" = None,
+        max_parallel_tools: int = 8,
+        on_delta: "Callable[[str, str, str], None] | None" = None,
     ) -> None:
         self.provider = provider
         self.model_for = model_for  # a bot's own provider and model (Edit bot); None or (provider, None): the chat model
@@ -167,6 +169,8 @@ class TaskLoop:
         # a routine (nobody to approve) gets no approval at all and the tool refuses it
         self.delegate_check = delegate_check
         self.on_provider_error = on_provider_error  # told of each failed request (a model OpenRouter dropped may show here)
+        self.max_parallel_tools = max(1, max_parallel_tools)
+        self.on_delta = on_delta  # (session_id, bot_id, text_delta) for streaming completions
 
     async def run(
         self,
@@ -278,7 +282,7 @@ class TaskLoop:
             try:
                 with span("llm.complete", step=session.steps + 1, messages=len(session.messages)) as s:
                     provider, model = self.model_for(bot) if self.model_for else (self.provider, None)
-                    completion = await provider.complete(session.messages, tools=specs, model=model, session_id=session.conversation_id or None)
+                    completion = await self._complete(provider, session.messages, tools=specs, model=model, session=session)
                     s.set_data("model", completion.model)
                     s.set_data("prompt_tokens", completion.usage.prompt_tokens)
                     s.set_data("completion_tokens", completion.usage.completion_tokens)
@@ -308,11 +312,11 @@ class TaskLoop:
                 session.result = msg.content
                 session.state = SessionState.done
                 return
-            for call in msg.tool_calls:
-                if session.stop_requested:
-                    session.state = SessionState.stopped
-                    return
-                content = await self._run_call(bot, session, skills, call)
+            contents = await self._run_calls(bot, session, skills, msg.tool_calls)
+            if contents is None:
+                session.state = SessionState.stopped
+                return
+            for call, content in zip(msg.tool_calls, contents):
                 session.messages.append(Message("tool", content, tool_call_id=call.id, name=call.name))
             if self.supervisor:
                 with span("loop.supervise", step=session.steps):
@@ -352,8 +356,7 @@ class TaskLoop:
         try:
             with span("llm.complete", step=session.steps, messages=len(session.messages)) as s:
                 provider, model = self.model_for(bot) if self.model_for else (self.provider, None)
-                completion = await provider.complete(session.messages, tools=None, model=model,
-                                                     session_id=session.conversation_id or None)
+                completion = await self._complete(provider, session.messages, tools=None, model=model, session=session)
                 s.set_data("model", completion.model)
                 s.set_data("prompt_tokens", completion.usage.prompt_tokens)
                 s.set_data("completion_tokens", completion.usage.completion_tokens)
@@ -384,6 +387,67 @@ class TaskLoop:
             session.state = SessionState.failed
         self.ledger.append(Kind.session, bot.id, session.id, event="cut_short", cause=cause,
                            salvaged=bool(salvage), **diagnosis.counts)
+
+    async def _complete(self, provider: Provider, messages: list[Message], *, tools: Any,
+                        model: str | None, session: Session):
+        stream_fn = getattr(provider, "complete_stream", None) if self.on_delta is not None else None
+        if callable(stream_fn):
+            on_delta = self.on_delta
+
+            def _emit(delta: str) -> None:
+                try:
+                    on_delta(session.id, session.bot_id, delta)
+                except Exception:  # noqa: BLE001 - streaming callbacks never break completion
+                    pass
+
+            return await stream_fn(messages, tools=tools, model=model,
+                                   session_id=session.conversation_id or None, on_delta=_emit)
+        return await provider.complete(messages, tools=tools, model=model,
+                                       session_id=session.conversation_id or None)
+
+    def _may_need_approval(self, skills: list[Skill], call) -> bool:
+        if needs_approval(skills, call):
+            return True
+        if call.name == "shell" and self.write_check is not None:
+            return True
+        if call.name == "delegate" and self.delegate_check is not None:
+            return True
+        return False
+
+    async def _run_calls(self, bot: Bot, session: Session, skills: list[Skill], calls: list) -> list[str] | None:
+        """Execute a turn's tool calls, running approval-free calls concurrently up to `max_parallel_tools`
+        while keeping approval-gated/guarded calls sequential and preserving original call order."""
+        if len(calls) == 1 or self.max_parallel_tools <= 1:
+            out: list[str] = []
+            for call in calls:
+                if session.stop_requested:
+                    return None
+                out.append(await self._run_call(bot, session, skills, call))
+            return out
+
+        parallel_idxs = [i for i, c in enumerate(calls) if not self._may_need_approval(skills, c)]
+        serial_idxs = [i for i, c in enumerate(calls) if self._may_need_approval(skills, c)]
+        results: list[str] = [""] * len(calls)
+
+        if parallel_idxs:
+            if session.stop_requested:
+                return None
+            sem = asyncio.Semaphore(self.max_parallel_tools)
+
+            async def _bounded(idx: int) -> tuple[int, str]:
+                async with sem:
+                    return idx, await self._run_call(bot, session, skills, calls[idx])
+
+            done = await asyncio.gather(*(_bounded(i) for i in parallel_idxs))
+            for idx, content in done:
+                results[idx] = content
+
+        for idx in serial_idxs:
+            if session.stop_requested:
+                return None
+            results[idx] = await self._run_call(bot, session, skills, calls[idx])
+
+        return results
 
     def _hint(self, bot: Bot, error: ProviderError) -> None:
         if self.on_provider_error is not None:
