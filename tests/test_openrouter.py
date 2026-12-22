@@ -152,7 +152,7 @@ async def test_malformed_body_is_provider_error():
 
 @pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live check needs OPENROUTER_API_KEY")
 async def test_live_openrouter_answers():
-    p = OpenRouterProvider.from_env(model=os.environ.get("OPENROUTER_MODEL") or "meta/muse-spark-1.3-contributor")
+    p = OpenRouterProvider.from_env(model=os.environ.get("OPENROUTER_MODEL") or "deepseek/deepseek-v4.1-flash-1214")
     try:
         c = await p.complete([Message("user", "Reply with the single word: pong")])
         assert "pong" in c.message.content.lower()

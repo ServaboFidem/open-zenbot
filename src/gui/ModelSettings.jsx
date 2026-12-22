@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, ProgressBar, Spinner } from '@fluentui/react-components';
 import { anchorId, providerAnchor } from './settings-index';
 import { cardLine, CARD_LINK } from './summary-context';
+import { RetiredNotice } from './RetiredNotice';
 import { KIND_LABELS, capabilityTags, choiceKey, probeReducer, probeStart, enabledByKind, filterModels, keepEdits, decisionHint, scorerNeeds, scorerProviderIds, summaryModels, fromPreset, keyLabel, modelLabel, parseChoice, presetOf } from './models.js';
 
 const SHOWN = 150;  // rows a model list renders at once; a search narrows the rest
@@ -202,8 +203,9 @@ function ModelBrowser({ ctx, provider, reload }) {
 }
 
 // Settings > Models > Jobs: which enabled model the harness runs on for chat, summaries and the decider.
-// roles: GET /settings/models; openProviders opens the Providers tab.
-export function JobModels({ ctx, providers, roles, onSaved, openProviders, openContext }) {
+// roles: GET /settings/models; openProviders opens the Providers tab; retired: the moves off retired models not yet
+// dismissed, shown at the top with Dismiss (onDismissRetired).
+export function JobModels({ ctx, providers, roles, onSaved, openProviders, openContext, retired = [], onDismissRetired }) {
   const { api, online, guard, notify, log } = ctx;
   const initial = r => ({ chat: choiceKey(r?.chat?.provider, r?.chat?.model), summary: choiceKey(r?.summary?.provider, r?.summary?.model),
     decision: choiceKey(r?.decision?.provider, r?.decision?.model), scorer: r?.scorer || '',
@@ -213,7 +215,8 @@ export function JobModels({ ctx, providers, roles, onSaved, openProviders, openC
   useEffect(() => { const prev = initial(shown.current); shown.current = roles; setForm(f => keepEdits(f, prev, initial(roles))); }, [roles]);
   const [ctxStatus, setCtxStatus] = useState(null);  // GET /settings/models/summary/context, for the warning under the summary picker
   useEffect(() => { let live = true; if (online) api.summaryContext().then(s => { if (live) setCtxStatus(s); }).catch(() => { if (live) setCtxStatus(null); }); return () => { live = false; }; }, [online, roles]);
-  if (!roles || !providers) return <div className="resource-row"><p>{online ? 'Loading…' : 'The harness is offline.'}</p></div>;
+  const notice = <RetiredNotice moves={retired} onDismiss={onDismissRetired}/>;
+  if (!roles || !providers) return <>{notice}<div className="resource-row"><p>{online ? 'Loading…' : 'The harness is offline.'}</p></div></>;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial(roles));
 
   async function save(e) {
@@ -239,6 +242,7 @@ export function JobModels({ ctx, providers, roles, onSaved, openProviders, openC
     </Field>;
   };
   return <>
+    {notice}
     <form className="resource-row editor-form" onSubmit={save}>
       <h3 id={anchorId('models', 'Models the harness runs on')}>Models the harness runs on</h3>
       <p className="field-hint">Choose from the models enabled on the Providers tab. Saving switches the harness over at once; running tasks finish on the model they started with.</p>

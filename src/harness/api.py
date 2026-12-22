@@ -103,6 +103,7 @@ from .onboarding import ASSISTANT_ID, NEW_TOPICS, TOPICS, Interviewer
 from .config import HarnessConfig
 from .conversations import Conversation, ConversationStore, Conversations
 from .dream_routes import dream_router
+from .model_retire import retire_router
 from .upload_routes import upload_router
 from . import chat_files, chat_turn, thumbnails
 from .phone_speech_routes import phone_speech_router
@@ -143,6 +144,7 @@ from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
 from src.phonon.files import PhononFiles
 from src.providers.models import ModelInfo, ModelLister, guess_kinds
+from src.providers.retire import may_be_missing
 from src.providers.probe import CONTEXT_TIMEOUT, ProbeFailed, ProbeJobs, measure_context
 from src.providers.openrouter import OpenRouterHttp
 from src.providers.secrets import Secret
@@ -194,6 +196,8 @@ class OpenTokens:
 if TYPE_CHECKING:  # built only on a store that can attach
     from src.memory.extract_queue import ExtractQueue
     from src.memory.profile import ProfileMemory
+
+    from .model_retire import ModelRetirer
 
 OWNER_FACT = re.compile(r"The user's name is (.+)\.")  # the old interview's name fact (source "onboarding:name")
 
@@ -266,6 +270,7 @@ class Harness:
     probes: ProbeJobs = field(default_factory=ProbeJobs)  # one model capability test at a time (id-only providers)
     openrouter_ref: str | None = None  # the key ref for what only OpenRouter serves (Hindsight's LLM); None: config.key_ref
     bot_models: dict[str, Choice] | None = None  # bot id -> its own model (Edit bot), from vault-settings/bot-models.json
+    retirer: "ModelRetirer | None" = None  # moves saved choices off retired models; made by build_harness
     _bot_providers: dict[str, tuple[tuple, Provider]] = field(default_factory=dict, init=False, repr=False)  # provider id -> (its settings, a client)
     _dream_gen: tuple[tuple, Generator] | None = field(default=None, init=False, repr=False)  # (the dream choice's settings, its generator)
     _tuner_gen: tuple[tuple, Provider] | None = field(default=None, init=False, repr=False)  # (the dream choice's settings, SkillTuner's client)
@@ -375,7 +380,7 @@ class Harness:
             self.provider, self.ledger, self.approvals, self.tools, self.pause, selector=selector, max_steps=c.max_steps,
             compactor=self.compactor, supervisor=self.supervisor, recall=self.recall, model_for=self._model_for,
             write_check=ShellWriteCheck(lambda: self.scorer, self.reach, self.tools.cwd, self.ledger, c.shell_write_pass),
-            delegate_check=self.delegator.needs_approval,
+            delegate_check=self.delegator.needs_approval, on_provider_error=self._provider_error,
         )
         self.interviews = self.interviews or Interviewer(self.provider, self.memory, self.ledger, model=c.model,
                                                        profile=self.profile, extract_queue=self.extract_queue)
@@ -644,6 +649,17 @@ class Harness:
             hit = (sig, make_provider(self.provider_store, e, choice.model))
             self._bot_providers[e.id] = hit
         return hit[1], choice.model
+
+    def _provider_error(self, bot: Bot, err: ProviderError) -> None:
+        """A task's request failed: when it may mean "no such model", ask the retirer to read the lists soon, for the
+        bot's own choice, else the chat model."""
+        if self.retirer is None or not may_be_missing(err):
+            return
+        choice = self.bot_models.get(bot.id) if self.bot_models else None
+        if choice is None:
+            choice = self.model_roles().chat
+        if choice is not None:
+            self.retirer.hint(choice.provider, choice.model)
 
     def _dream_generator(self) -> Generator | None:
         """The dreaming model, or None with no Dreaming model chosen (never filled from another role); raises
@@ -1008,6 +1024,19 @@ class Harness:
 
     def model_roles(self) -> ModelRoles:
         return ModelRoles.load(self.config.vault_root) or roles_from_config(self.config)
+
+    def set_roles(self, roles: ModelRoles) -> None:
+        """Check, bind and save the model roles, with every side effect a Settings save has.
+
+        Raises ProviderStoreError, with nothing changed, when a role cannot run."""
+        cur = self.model_roles()
+        dream_provider(self.provider_store, roles)  # the dream model is checked, never bound into the harness
+        self.apply_models(roles)
+        roles.save(self.config.vault_root)
+        self.start_summary_measure()  # a local summary model with no context saved is tested in the background
+        if roles.dream != cur.dream and self.dreamer is not None:  # a new dreaming model (or none) deserves a fresh try
+            self.dreamer.reset_attempts()
+        self.ledger.append(Kind.settings, "", "", event="models", **{k: v for k, v in roles.to_dict().items()})
 
     def apply_models(self, roles: ModelRoles) -> None:
         """Run on the providers and scorer Settings chose; raises ProviderStoreError and changes nothing when
@@ -2296,7 +2325,7 @@ def create_app(h: Harness) -> FastAPI:
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
                    briefing_router(h.briefing), upload_router(h), skilltuner_router(h), phones_router(h),
-                   tailscale_router(h.tailscale)]
+                   tailscale_router(h.tailscale), retire_router(h)]
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -2339,6 +2368,8 @@ def create_app(h: Harness) -> FastAPI:
         stop = asyncio.Event()
         extracting = asyncio.create_task(h.extract_queue.run(stop)) if h.extract_queue else None
         dreaming = asyncio.create_task(h.dreamer.run(stop))  # a pass when the machine is idle and nothing is under way
+        # OpenRouter's lists now, then every 6 hours (10 minutes while a model is seen missing, or soon after a hint)
+        retiring = asyncio.create_task(h.retirer.run(stop)) if h.retirer is not None else None
         watching = asyncio.create_task(h.skill_watcher.run(stop))  # discovered/ -> catalog; sweeps stale .tmp- folders first
         morning_mail = asyncio.create_task(morning.delivery.run())
         texting = asyncio.create_task(h.telnyx.run())  # reminders and the evening rundown, once a minute
@@ -2380,7 +2411,11 @@ def create_app(h: Harness) -> FastAPI:
             sweeping.cancel()
             keeping_phones.cancel()
             tailscaling.cancel()
-            await asyncio.gather(sweeping, keeping_phones, tailscaling, return_exceptions=True)
+            # a list read in flight is cut short; a check applies and saves between awaits, so nothing is half-written
+            if retiring is not None:
+                retiring.cancel()
+            await asyncio.gather(sweeping, keeping_phones, tailscaling, *([retiring] if retiring else []),
+                                 return_exceptions=True)
             try:
                 h.phones.flush(force=True)
             except Exception as e:
@@ -2873,15 +2908,9 @@ def create_app(h: Harness) -> FastAPI:
                            dream=None if body.clear_dream else pick(body.dream, cur.dream),
                            scorer=cur.scorer if body.scorer is None else body.scorer)
         try:
-            dream_provider(h.provider_store, roles)  # the dream model is checked, never bound into the harness
-            h.apply_models(roles)
+            h.set_roles(roles)
         except ProviderStoreError as ex:
             raise HTTPException(422, str(ex)) from None
-        roles.save(h.config.vault_root)
-        h.start_summary_measure()  # a local summary model with no context saved is tested in the background
-        if roles.dream != cur.dream and h.dreamer is not None:  # a new dreaming model (or none) deserves a fresh try
-            h.dreamer.reset_attempts()
-        h.ledger.append(Kind.settings, "", "", event="models", **{k: v for k, v in roles.to_dict().items()})
         return models_out()
 
     @app.post("/settings/provider")

@@ -48,6 +48,8 @@ import RoutineDialog from './RoutineSchedule';
 import BriefingsSection from './BriefingsSection.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { createLatest, waitingCount, waitingLine } from './skilltuner.js';
+import { retiredMoves } from './retired-models.js';
+import { RetiredNotice } from './RetiredNotice';
 import ApprovalDialog from './ApprovalDialog';
 import SummaryContextDialog from './SummaryContextDialog';
 import { NOTICE, NOTICE_LINK } from './summary-context';
@@ -127,6 +129,7 @@ const outcomeColor = o => o === 'routed' ? 'informative' : o === 'interrupted' ?
 const short = (v, n = 160) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s && s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 const TUNER_POLL_MS = 15000;  // how often the SkillTuner waiting count is read
+const RETIRED_POLL_MS = 60000;  // how often the models ZenBot moved off a retired model are read
 
 function App() {
   const [data, setData] = useState(load);
@@ -209,6 +212,8 @@ function App() {
   const [notificationsTab, setNotificationsTab] = useState('briefing');  // Settings > Notifications: 'briefing', 'digest' or 'texts'
   const [tunerPending, setTunerPending] = useState(0);            // SkillTuner suggestions waiting for the owner
   const tunerReads = useRef(createLatest()).current;              // the newest count read wins
+  const [retired, setRetired] = useState([]);                     // models ZenBot moved off, not yet dismissed
+  const retiredReads = useRef(createLatest()).current;            // the newest read wins
   const openSettings = (panel, anchor = '') => {
     const tab = tabOf(panel, anchor, tunerPending);
     if (panel === 'skills') setSkillsTab(tab);
@@ -396,6 +401,27 @@ function App() {
     if (!online) { tunerReads.bump(); setTunerPending(0); return undefined; }
     refreshTuner();
     const t = setInterval(refreshTuner, TUNER_POLL_MS);
+    return () => clearInterval(t);
+  }, [online]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // The moves off models OpenRouter no longer offers (GET /settings/models/retired), read when the harness comes
+  // online and every 60 s; a failed read keeps what is shown. Only the newest read counts, so one sent before a
+  // Dismiss cannot bring the notice back.
+  async function refreshRetired() {
+    const t = retiredReads.start();
+    let moves;
+    try { moves = retiredMoves(await api.retiredModels()); } catch { return; }
+    if (retiredReads.fresh(t)) setRetired(moves);
+  }
+  async function dismissRetired() {
+    retiredReads.bump();
+    setRetired([]);
+    try { await api.ackRetiredModels(); } catch { /* the next read shows it again */ }
+    refreshRetired();
+  }
+  useEffect(() => {
+    if (!online) { retiredReads.bump(); setRetired([]); return undefined; }
+    refreshRetired();
+    const t = setInterval(refreshRetired, RETIRED_POLL_MS);
     return () => clearInterval(t);
   }, [online]);  // eslint-disable-line react-hooks/exhaustive-deps
   async function refreshMusic() {
@@ -1082,6 +1108,7 @@ function App() {
             <section className="page-heading od-row-top"><div className="od-fill"><div className="eyebrow">A LITTLE LESS BUSYWORK</div><h1>Make room for your best work.</h1><p>Your bots, skills, and routines. One workspace, built around you.</p></div><div className="od-stack"><Button appearance="primary" icon={<Chat24Regular/>} disabled={!assistant} title={assistant ? 'Open a new conversation with ZenBot' : 'ZenBot appears once the harness is running'} onClick={startConversation}>Start a conversation</Button>{canBrowseVault && <Button appearance="outline" icon={<Folder24Regular/>} title="Open your vault folder in your file manager" onClick={browseVault}>Browse your vault</Button>}</div></section>
             <section className="summary-strip od-grid" aria-label="Workspace summary"><div className="od-row"><span className="summary-icon"><Bot24Regular/></span><div className="od-stat"><strong>{bots.length}<span> bots in your workspace</span></strong><span>{online ? 'Ready when you are' : 'Waiting for the harness'}</span></div></div><div className="od-row"><span className="summary-icon"><Clock24Regular/></span><div className="od-stat"><strong>{routines.filter(r => r.enabled).length}<span> active routines</span></strong><span>Scheduled by the harness</span></div></div><div className="od-row"><span className="summary-icon"><ShieldCheckmark24Regular/></span><div className="od-stat"><strong>{pending.length}<span> awaiting approval</span></strong><button className="text-link" onClick={() => navigate('Approvals')}>You're in control <span aria-hidden="true">→</span></button></div></div></section>
             {!!waitingLine(tunerPending) && <p className="tuner-waiting"><button type="button" className="text-link" onClick={() => { navigate('Settings'); openSettings('skills', anchorId('skills', 'Suggested by SkillTuner')); }}>{waitingLine(tunerPending)} <span aria-hidden="true">→</span></button></p>}
+            <RetiredNotice moves={retired} onDismiss={dismissRetired}/>
             {onboarding && <section className="onboarding-card od-row"><span className="getting-started-icon"><Sparkle24Regular/></span><div className="od-field od-fill"><h3>Let's get you set up</h3><p>Your assistant will ask a few questions, remember the answers for every bot, and can learn more from a folder of your files.</p></div><Button appearance="primary" onClick={() => startOnboarding()}>Start</Button><Button appearance="subtle" onClick={dismissOnboarding}>Not now</Button></section>}{newTopics && <section className="onboarding-card od-row"><span className="getting-started-icon"><Sparkle24Regular/></span><div className="od-field od-fill"><h3>Tell your assistant about your people</h3><p>New questions cover your family and the organizations in your life. Your earlier answers stay as they are.</p></div><Button appearance="primary" onClick={() => startOnboarding('new')}>Start</Button><Button appearance="subtle" onClick={dismissNewTopics}>Not now</Button></section>}
             <section><div className="section-heading od-row"><h2>Your bots</h2><span className="section-count">{bots.length}</span><div className="od-fill"/><Button appearance="subtle" onClick={() => navigate('Bots')}>View all <ArrowRight24Regular/></Button></div><div className="bot-grid">{bots.slice(0, 3).map(b => <BotCard key={b.id} item={b}/>)}</div></section>
             <div className="overview-lower"><section className="activity-panel"><div className="section-heading od-row"><h2>Workspace activity</h2><div className="od-fill"/><button className="text-link" onClick={() => { navigate('Settings'); openSettings('ledger'); }}>FULL LEDGER <span aria-hidden="true">→</span></button></div><div className="activity-list">{data.activity.slice(0, 4).map(a => <div className="activity-row od-row-top" key={a.id}><span className={`activity-symbol ${a.type}`}><Checkmark24Regular/></span><div className="od-field od-fill"><strong>{a.title}</strong><span>{a.detail}</span></div><span className="activity-time">{a.time}</span></div>)}</div><div className="activity-foot"><ShieldCheckmark24Regular/><span>Every model call, tool call, and decision is in the harness ledger.</span></div></section>
@@ -1129,7 +1156,7 @@ function App() {
             {settingsTab === 'models' && <ModelsPage tab={modelsTab} onTab={setModelsTab}
               providers={<ModelProvidersTab ctx={settingsCtx} providers={providers} kinds={providerKinds} presets={providerPresets} reload={() => Promise.all([refreshModels(), refreshTools(), refreshHealth()])}/>}
               jobs={<>
-                <JobModels ctx={settingsCtx} providers={providers} roles={modelRoles} onSaved={r => { setModelRoles(r); refreshHealth(); refreshModels(); }} openProviders={openProviders} openContext={() => setSummaryContextOpen(true)}/>
+                <JobModels ctx={settingsCtx} providers={providers} roles={modelRoles} onSaved={r => { setModelRoles(r); refreshHealth(); refreshModels(); }} openProviders={openProviders} openContext={() => setSummaryContextOpen(true)} retired={retired} onDismissRetired={dismissRetired}/>
                 {toolSettings === null ? <div className="resource-row"><p>{online ? 'Loading the harness tools…' : 'The harness is offline.'}</p></div>
                   : toolSettings.map(t => <ToolCard key={t.id} api={api} online={online} providers={providers} t={t} form={toolForms[t.id] || toolForm(t)}
                     setForm={f => setToolForms(x => ({ ...x, [t.id]: f }))} save={(patch, done) => saveTool(t.id, patch, done)}

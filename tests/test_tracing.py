@@ -98,12 +98,12 @@ KEY = "sk-or-v1-tracing0123456789abcdef"
 
 def chat_reply(**message: Any) -> httpx.Response:
     return httpx.Response(200, json={
-        "model": "meta/muse-spark", "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", **message}}],
+        "model": "deepseek/deepseek-v4.1-flash-1214", "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", **message}}],
         "usage": {"prompt_tokens": 120, "completion_tokens": 30, "cost": 0.0021, "prompt_tokens_details": {"cached_tokens": 100}}})
 
 
 def provider(handler) -> OpenRouterProvider:
-    return OpenRouterProvider(Secret(KEY), model="meta/muse-spark", transport=httpx.MockTransport(handler))
+    return OpenRouterProvider(Secret(KEY), model="deepseek/deepseek-v4.1-flash-1214", transport=httpx.MockTransport(handler))
 
 
 async def test_a_chat_call_is_a_generation_with_thinking_tools_usage_and_cost(spans):
@@ -113,7 +113,7 @@ async def test_a_chat_call_is_a_generation_with_thinking_tools_usage_and_cost(sp
                          tools=[ToolSpec("web_search", "search", {"type": "object"})])
     assert c.reasoning == "I should look it up."
     g = spans()["generate-response"]
-    assert attr(g, "langfuse.observation.type") == "generation" and attr(g, "langfuse.observation.model.name") == "meta/muse-spark"
+    assert attr(g, "langfuse.observation.type") == "generation" and attr(g, "langfuse.observation.model.name") == "deepseek/deepseek-v4.1-flash-1214"
     assert attr(g, "langfuse.observation.input") == [{"role": "system", "content": "be brief"}, {"role": "user", "content": "weather in paris?"}]
     out = attr(g, "langfuse.observation.output")
     assert out["role"] == "assistant" and out["thinking"] == [{"type": "thinking", "content": "I should look it up."}]

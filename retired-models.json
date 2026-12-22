@@ -1,0 +1,5 @@
+{
+  "openrouter": {
+    "meta/muse-spark-1.3-contributor": {"successor": "deepseek/deepseek-v4.1-flash-1214", "kinds": ["text"], "retired": "2026-12-19"}
+  }
+}

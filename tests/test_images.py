@@ -291,6 +291,6 @@ async def test_settings_api_reads_and_changes_the_image_tool(tmp_path: Path, vau
         r = await c.put("/settings/tools/image", json={"enabled": True, "model": ""})
         assert r.json()["model"] == DEFAULT_MODEL and TOOL in h.tools.names()
         assert (await c.put("/settings/tools/image", json={"provider": "nowhere"})).status_code == 422
-        assert (await c.put("/settings/tools/image", json={"model": "meta/muse-spark-1.3-contributor"})).status_code == 422  # a text model
+        assert (await c.put("/settings/tools/image", json={"model": "deepseek/deepseek-v4.1-flash-1214"})).status_code == 422  # a text model
         assert (await c.put("/settings/tools/image", json={"model": "two words"})).status_code == 422
         assert [e.data["tool"] for e in h.ledger.iter() if e.kind == "settings"] == ["image", "image"]

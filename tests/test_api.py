@@ -645,7 +645,7 @@ def test_attaching_store_gets_a_profile_and_queue_beside_it(vault: Path, tmp_pat
 
     class HindsightLike(LocalGraph):
         kind = "hindsight"
-        config = SimpleNamespace(llm_model="openrouter/meta/muse-spark-1.3-contributor")
+        config = SimpleNamespace(llm_model="openrouter/deepseek/deepseek-v4.1-flash-1214")
 
         def attach(self, fact_id, text, target):  # the queue exists on a store that can attach
             pass
@@ -657,7 +657,7 @@ def test_attaching_store_gets_a_profile_and_queue_beside_it(vault: Path, tmp_pat
     assert h.profile.people.path == root / "people.json" and h.profile.orgs.path == root / "orgs.json"
     assert h.extract_queue.path == root / "pending.json" and h.extract_queue.vault_root == vault
     router = h.profile.router
-    assert router.model == "meta/muse-spark-1.3-contributor" and router.chunk_chars == h.ingestor.generator.chunk_chars
+    assert router.model == "deepseek/deepseek-v4.1-flash-1214" and router.chunk_chars == h.ingestor.generator.chunk_chars
     assert router.provider is h.provider and h.ingestor.extract_queue is h.extract_queue and h.recall.profile is h.profile
     assert h.importer.make_ingestor([tmp_path]).extract_queue is h.extract_queue
 

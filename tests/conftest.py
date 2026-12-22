@@ -95,6 +95,7 @@ def _kokoro_inert(monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_agent_probe: run agent_clis.probe for real (against fake CLIs)")
     config.addinivalue_line("markers", "real_summary_measure: run Harness.measure_summary_context (against stand-ins)")
+    config.addinivalue_line("markers", "real_model_retire: run ModelRetirer.run (against a stand-in model list)")
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +111,20 @@ def _summary_measure_inert(request, monkeypatch):
         return None
 
     monkeypatch.setattr(Harness, "measure_summary_context", nothing)
+
+
+@pytest.fixture(autouse=True)
+def _model_retire_inert(request, monkeypatch):
+    """The lifespan starts the retirer's loop, which reads OpenRouter's model list. No test may read the real one:
+    the loop does nothing, unless the test is marked `real_model_retire` and gives the retirer its own lister."""
+    if request.node.get_closest_marker("real_model_retire"):
+        return
+    from src.harness.model_retire import ModelRetirer
+
+    async def nothing(self, stop) -> None:
+        return None
+
+    monkeypatch.setattr(ModelRetirer, "run", nothing)
 
 
 @pytest.fixture(autouse=True)
