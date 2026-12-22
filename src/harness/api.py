@@ -120,7 +120,7 @@ from src.events.discover_routes import discover_router
 from src.events.eventbrite import SourceError
 from src.events.facebook_routes import facebook_router
 from src.events.morning_digest import MorningDigest, morning_router
-from src.events.routes import calendar_router
+from src.events.routes import NothingIn, calendar_router
 from src.events.service import CalendarService
 from src.events.discovery import MANAGED_BY as EVENTS_MANAGED_BY, Discovery
 from src.mail.routes import mail_router
@@ -1734,6 +1734,15 @@ class Harness:
         task = self.tasks.get(session_id)
         if task and not task.done() and session.state == SessionState.waiting_approval:
             task.cancel()
+        return session
+
+    def wrap_up(self, session_id: str) -> Session:
+        """End a supervisor halt with the bot's best answer: the pause ends and the loop wraps the task up."""
+        session = self.sessions[session_id]
+        if not session.halted or not self.pause.is_paused(session_id) or session.wrap_up_requested:
+            raise ValueError("This task is not paused for going in circles.")
+        session.wrap_up_requested = True
+        self.pause.resume(session_id, reason="wrap_up")
         return session
 
 
@@ -4095,6 +4104,14 @@ def create_app(h: Harness) -> FastAPI:
         if not h.pause.resume(session_id, reason="user"):
             raise HTTPException(409, f"session is {s.state}, not paused")
         return _session_brief(s)
+
+    @app.post("/sessions/{session_id}/wrap-up")
+    async def wrap_up_session(session_id: str, body: NothingIn) -> dict[str, Any]:
+        _session(h, session_id)
+        try:
+            return _session_brief(h.wrap_up(session_id))
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
 
     @app.post("/sessions/{session_id}/retry")
     async def retry_session(session_id: str) -> dict[str, Any]:

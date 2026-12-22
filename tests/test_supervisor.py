@@ -85,7 +85,7 @@ async def test_halt_pauses_and_waits_for_confirm(bot: Bot, ledger: Ledger, tmp_p
     await wait_paused(pause, session.id)
     assert not task.done() and session.state == SessionState.paused
     entry = ledger.tail(kind="pause", session_id=session.id)[0]
-    assert "supervisor" in entry.data["reason"] and "looping" in entry.data["reason"]
+    assert "going in circles" in entry.data["reason"]
     assert ledger.tail(kind="supervisor", session_id=session.id)[0].data["action"] == "halt"
 
     # the user confirms by resuming; the loop carries on and finishes
@@ -181,3 +181,61 @@ async def test_stop_during_a_check_stops_instead_of_hanging_paused(bot: Bot, led
     pause.release_for_stop(session.id)
     s = await asyncio.wait_for(task, 2)
     assert s.state == SessionState.stopped and not pause.is_paused(session.id)
+
+
+async def test_a_halt_pauses_with_a_plain_explanation(bot: Bot, ledger: Ledger, tmp_path: Path):
+    loop, pause = make(ScriptedProvider(steps(7)), ledger, tmp_path, MockScorer(script=[HALT, CONTINUE]))
+    s = Session(bot_id=bot.id, task="loop forever")
+    task = asyncio.create_task(loop.run(bot, s.task, s))
+    await wait_paused(pause, s.id)
+    assert s.halted and "going in circles" in s.pause_reason
+    assert "0." not in s.pause_reason and "supervisor" not in s.pause_reason
+    pause.resume(s.id)
+    await task
+    assert not s.halted and s.state == SessionState.done
+
+
+async def test_every_check_records_its_reading(bot: Bot, ledger: Ledger, tmp_path: Path):
+    loop, _ = make(ScriptedProvider(steps(10)), ledger, tmp_path, MockScorer(script=[CONTINUE, answers(0.2, 0.3, stuck=0.1)]))
+    s = await loop.run(bot, "count")
+    assert s.supervision == pytest.approx({"looping": 0.2, "stuck": 0.1, "progressing": 0.7, "repeating": 0.3, "step": 10})
+
+
+async def test_asking_for_the_best_answer_from_a_halt(bot: Bot, ledger: Ledger, tmp_path: Path):
+    provider = ScriptedProvider(steps(5, final="here is what I found"))
+    loop, pause = make(provider, ledger, tmp_path, MockScorer(script=[HALT]))
+    s = Session(bot_id=bot.id, task="loop forever")
+    task = asyncio.create_task(loop.run(bot, s.task, s))
+    await wait_paused(pause, s.id)
+    s.wrap_up_requested = True
+    pause.resume(s.id, reason="wrap_up")
+    await asyncio.wait_for(task, 5)
+    assert s.state == SessionState.done and s.result == "here is what I found" and not s.halted
+    assert "asked for its best answer" in s.cut_short
+    assert len(provider.calls) == 6 and provider.tools[-1] == []
+    entry = [e for e in ledger.tail(kind="session", session_id=s.id) if e.data["event"] == "cut_short"]
+    assert [e.data["cause"] for e in entry] == ["halt_wrap_up"]
+    assert ledger.tail(kind="resume", session_id=s.id)[0].data["reason"] == "wrap_up"
+
+
+async def test_a_halt_on_the_last_step_goes_straight_to_the_best_answer(bot: Bot, ledger: Ledger, tmp_path: Path):
+    loop, pause = make(ScriptedProvider(steps(5, final="best I have")), ledger, tmp_path, MockScorer(script=[HALT]))
+    loop.max_steps = 5
+    s = await asyncio.wait_for(loop.run(bot, "loop forever"), 5)
+    assert s.state == SessionState.done and s.result == "best I have" and s.halts == 1 and not s.halted
+    assert "used all 5 of its steps" in s.cut_short and "going in circles" in s.cut_short
+    assert ledger.tail(kind="pause", session_id=s.id) == []
+    assert ledger.tail(kind="supervisor", session_id=s.id)[0].data["action"] == "halt"
+
+
+async def test_stop_during_a_halt_is_still_a_plain_stop(bot: Bot, ledger: Ledger, tmp_path: Path):
+    provider = ScriptedProvider(steps(7))
+    loop, pause = make(provider, ledger, tmp_path, MockScorer(script=[HALT]))
+    s = Session(bot_id=bot.id, task="loop forever")
+    task = asyncio.create_task(loop.run(bot, s.task, s))
+    await wait_paused(pause, s.id)
+    s.stop_requested = True
+    pause.release_for_stop(s.id)
+    await asyncio.wait_for(task, 5)
+    assert s.state == SessionState.stopped and len(provider.calls) == 5
+    assert not s.cut_short and not s.halted

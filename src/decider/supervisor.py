@@ -4,8 +4,10 @@ Every CHECK_EVERY steps the supervisor renders the transcript, tool
 calls included, and asks the decider three fixed questions: run_state,
 is_repeating, completion. `decide_action` turns the probabilities into
 continue, nudge, or halt. A nudge injects one user message and needs
-no confirm. A halt pauses the session through the PauseController and
-waits for the user to resume; it never stops the session outright. A
+no confirm. A halt pauses the session through the PauseController, with
+a plain explanation, and waits for the user to resume or to ask for the
+best answer; it never stops the session outright. On the last step there
+is no pause: the step limit's wrap-up explains instead. A
 failed check fails open: the loop continues and the ledger has the
 error. The supervisor never touches the protected task.
 """
@@ -17,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from src.context.render import render_transcript
+from src.harness.stop_diagnosis import diagnose
 from src.providers.interface import Message
 
 from .interface import (
@@ -75,10 +78,13 @@ class LoopSupervisor:
         n = self.config.check_every
         return n > 0 and session.steps > 0 and session.steps % n == 0
 
-    async def after_step(self, bot: "Bot", session: "Session") -> SupervisorAction | None:
+    async def after_step(
+        self, bot: "Bot", session: "Session", *, limit: int = 50, last_step: bool = False,
+    ) -> SupervisorAction | None:
         """Called by the loop after each step. Returns the action taken,
-        or None when no check was due. Halt returns only after the user
-        resumes, or after a stop while paused (then session.state is stopped)."""
+        or None when no check was due. Halt returns only after the pause
+        ends, or after a stop while paused (then session.state is stopped);
+        on the last step it does not pause."""
         if not self.due(session):
             return None
         request = DecisionRequest(
@@ -96,13 +102,17 @@ class LoopSupervisor:
             )
             return SupervisorAction.continue_
 
+        looping, stuck, progressing = (check.p(s) for s in (RunState.looping, RunState.stuck, RunState.progressing))
+        session.supervision = {
+            "looping": looping, "stuck": stuck, "progressing": progressing,
+            "repeating": check.is_repeating.noul, "step": session.steps,
+        }
         action = decide_action(check, self.config.thresholds)
         if session.stop_requested:  # the stop won the race with the check; act on nothing
             return SupervisorAction.continue_
-        looping, stuck = check.p(RunState.looping), check.p(RunState.stuck)
         self.ledger.append(
             "supervisor", bot.id, session.id, ok=True, step=session.steps, action=str(action),
-            run_state=check.run_state.choice, looping=looping, stuck=stuck, progressing=check.p(RunState.progressing),
+            run_state=check.run_state.choice, looping=looping, stuck=stuck, progressing=progressing,
             repeating=check.is_repeating.noul, completion=check.completion.score, cost=result.usage.cost, scorer=result.kind,
         )
         if action == SupervisorAction.nudge:
@@ -111,6 +121,11 @@ class LoopSupervisor:
             session.nudges += 1
         elif action == SupervisorAction.halt:
             session.halts += 1
-            reason = f"supervisor halt: looping {looping:.2f}, repeating {check.is_repeating.noul:.2f}; resume to confirm continuing"
-            await self.pause.hold_reason(session, reason)
+            if not last_step:
+                session.halted = True
+                try:
+                    reason = diagnose(session, cause="halt", limit=limit, bot_name=bot.name).text
+                    await self.pause.hold_reason(session, reason)
+                finally:
+                    session.halted = False
         return action

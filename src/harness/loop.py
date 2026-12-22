@@ -312,9 +312,13 @@ class TaskLoop:
                 session.messages.append(Message("tool", content, tool_call_id=call.id, name=call.name))
             if self.supervisor:
                 with span("loop.supervise", step=session.steps):
-                    await self.supervisor.after_step(bot, session)
+                    await self.supervisor.after_step(bot, session, limit=self.max_steps,
+                                                     last_step=session.steps >= self.max_steps)
                 if session.stop_requested:
                     session.state = SessionState.stopped
+                    return
+                if session.wrap_up_requested:  # asked for from the halt's pause
+                    await self._wrap_up(bot, session, cause="halt_wrap_up")
                     return
         if session.stop_requested:  # a stop during the last step: stopped, not wrapped up
             session.state = SessionState.stopped
