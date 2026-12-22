@@ -19,10 +19,36 @@ from .allowed_folders import AllowedFolders
 from .mcp_client import load_config as load_mcp_config
 from .mcp_keys import McpKeys
 from .scheduler import Routine, RoutineError, RoutineStore, Schedule, Scheduler, next_run, parse_schedule
+from .user_mcps import (
+    TOKEN_VAR as REMOTE_TOKEN_VAR,
+    RemoteMcpEntry,
+    RemoteMcpError,
+    UserMcps,
+    probe_remote_mcp,
+    suggest_name,
+    validate_name,
+    validate_remote_url,
+)
 
 
 class McpKeysIn(BaseModel):
     keys: dict[str, str]  # variable name -> key; a blank one keeps what is saved
+
+
+class RemoteMcpProbeIn(BaseModel):
+    url: str
+    token: str | None = None
+    transport: Literal["auto", "streamable_http", "sse"] = "auto"
+    test: bool = False  # True: also perform full MCP initialize + list_tools check
+
+
+class RemoteMcpCreateIn(BaseModel):
+    name: str
+    url: str
+    transport: Literal["streamable_http", "sse"] = "streamable_http"
+    auth_required: bool = False
+    token: str | None = None
+    use: str = ""
 
 
 class FolderIn(BaseModel):
@@ -69,12 +95,15 @@ def ops_router(
         return st
 
     async def reconnect_mcp(name: str) -> None:
-        """Load this server's entry again, with the keys now saved, and swap it in."""
+        """Load this server's entry again (from mcp.json or user_mcps.json), with the keys now saved, and swap it in."""
+        saved = McpKeys.load(h.config.vault_root).servers
         try:
-            servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=McpKeys.load(h.config.vault_root).servers)
+            servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=saved)
         except ValueError as e:
             raise HTTPException(422, f"mcp.json: {e}") from None
-        config = next((c for c in servers if c.name == name), None)
+        shipped_names = {c.name for c in servers}
+        user_configs = [c for c in UserMcps.load(h.config.vault_root).to_server_configs(saved) if c.name not in shipped_names]
+        config = next((c for c in [*servers, *user_configs] if c.name == name), None)
         if config is None or h.mcps is None:
             raise HTTPException(404, f"no MCP server named {name}")
         await h.mcps.reconnect(config)
@@ -121,6 +150,71 @@ def ops_router(
         McpKeys.load(h.config.vault_root).without_key(name, var).save(h.config.vault_root)
         h.ledger.append(Kind.settings, "", "", event="mcp_keys", server=name, cleared=[var])
         await reconnect_mcp(name)
+        return mcps_out()
+
+    # user-added remote MCP servers (stored in vault-settings/user_mcps.json; tokens in vault-settings/mcp_keys.json)
+
+    @r.post("/mcps/remote/probe")
+    async def probe_remote(body: RemoteMcpProbeIn) -> dict[str, Any]:
+        try:
+            clean_url = validate_remote_url(body.url)
+        except RemoteMcpError as e:
+            raise HTTPException(422, str(e)) from None
+        token = (body.token or "").strip() or None
+        if token and any(ch.isspace() or ord(ch) < 32 for ch in token):
+            raise HTTPException(422, "Token must not contain spaces or line breaks.")
+        result = await probe_remote_mcp(
+            clean_url,
+            token=token,
+            transport=body.transport,
+            verify_tools=body.test or bool(token),
+        )
+        return {**result, "suggested_name": suggest_name(clean_url)}
+
+    @r.post("/mcps/remote", status_code=201)
+    async def add_remote_mcp(body: RemoteMcpCreateIn) -> dict[str, Any]:
+        saved_keys = McpKeys.load(h.config.vault_root)
+        try:
+            shipped = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=saved_keys.servers)
+        except ValueError:
+            shipped = []
+        reserved = {c.name for c in shipped}
+        try:
+            name = validate_name(body.name, reserved=reserved)
+            url = validate_remote_url(body.url)
+        except RemoteMcpError as e:
+            raise HTTPException(422, str(e)) from None
+        token = (body.token or "").strip()
+        if token and any(ch.isspace() or ord(ch) < 32 for ch in token):
+            raise HTTPException(422, "Token must not contain spaces or line breaks.")
+        entry = RemoteMcpEntry(
+            name=name,
+            url=url,
+            transport=body.transport,
+            auth_required=bool(body.auth_required or token),
+            use=body.use.strip(),
+        )
+        UserMcps.load(h.config.vault_root).with_server(entry).save(h.config.vault_root)
+        if token:
+            saved_keys.with_keys(name, {REMOTE_TOKEN_VAR: token}).save(h.config.vault_root)
+        h.ledger.append(
+            Kind.settings, "", "", event="remote_mcp_added", server=name,
+            transport=entry.transport, auth_required=entry.auth_required,
+        )
+        if h.mcps is not None:
+            await reconnect_mcp(name)
+        return mcps_out()
+
+    @r.delete("/mcps/remote/{name}")
+    async def delete_remote_mcp(name: str) -> dict[str, Any]:
+        store = UserMcps.load(h.config.vault_root)
+        if name not in store.servers:
+            raise HTTPException(404, f"no user remote MCP server named {name}")
+        store.without_server(name).save(h.config.vault_root)
+        McpKeys.load(h.config.vault_root).without_key(name, REMOTE_TOKEN_VAR).save(h.config.vault_root)
+        if h.mcps is not None:
+            await h.mcps.remove(name)
+        h.ledger.append(Kind.settings, "", "", event="remote_mcp_removed", server=name)
         return mcps_out()
 
     # allowed folders (Settings > Allowed Folders): what the files MCP server may read and write, beyond the vault

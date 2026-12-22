@@ -82,6 +82,7 @@ from .bot_sync import flags as bot_flags
 from .host_deps import refresh_windows_path
 from .mcp_client import McpRegistry, load_config as load_mcp_config
 from .mcp_keys import McpKeys
+from .user_mcps import UserMcps
 from . import telemetry
 from . import allowed_folders
 from .allowed_folders import AllowedFolders
@@ -2152,11 +2153,14 @@ def create_app(h: Harness) -> FastAPI:
         # warm the memory store first, so it overlaps the MCP connects; the GUI shows an overlay until it ends
         warming = asyncio.create_task(h.warmup.run())
         # MCP servers live as long as the app: connect here, close on shutdown
+        saved_mcp_keys = McpKeys.load(h.config.vault_root).servers
         try:
-            servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=McpKeys.load(h.config.vault_root).servers)
+            servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=saved_mcp_keys)
         except ValueError as e:
             servers = []
             h.ledger.append(Kind.error, "", "", error=f"mcp config: {e}")
+        shipped_names = {c.name for c in servers}
+        servers += [c for c in UserMcps.load(h.config.vault_root).to_server_configs(saved_mcp_keys) if c.name not in shipped_names]
         vault = h.config.vault_root
         # magick runs from the path in Settings > Programs (install-deps fills it in), else PATH
         runner = MagickRunner(settings_dir(vault) / "magick",
