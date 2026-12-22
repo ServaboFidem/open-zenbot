@@ -160,7 +160,7 @@ def _one(bot_id: str, s_text: str, s: BotPrompt, owner_file: Path, base_file: Pa
 
 def flags(p) -> tuple:
     """What a bot may do, set only in the file: of a BotPrompt or a Bot."""
-    return p.studio, tuple(p.places), p.closed, p.narrates, p.tunes_skills
+    return p.studio, tuple(p.places), p.closed, p.narrates, p.tunes_skills, p.tunes_prompts
 
 
 def _dropped(base_file: Path, owner_file: Path, report: SyncReport) -> None:

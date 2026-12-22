@@ -30,6 +30,7 @@ from .profile import OwnerUnknown
 if TYPE_CHECKING:  # the harness imports this package, so the import is for types only
     from ..generation.generator import Generator
     from ..harness.conversations import Conversation
+    from ..prompttuner.tuner import PromptTuner
     from ..skilltuner.tuner import SkillTuner
     from .extract_queue import ExtractQueue
     from .profile import ProfileMemory
@@ -336,7 +337,8 @@ class Dreamer:
                  generator: Callable[[], Generator | None],
                  profile: Callable[[], ProfileMemory | None], queue: Callable[[], ExtractQueue | None],
                  busy: Callable[[], bool], clock: Callable[[], float] = time.time,
-                 tuner: SkillTuner | None = None) -> None:
+                 tuner: SkillTuner | None = None,
+                 prompt_tuner: PromptTuner | None = None) -> None:
         self.vault_root = Path(vault_root)
         self.marks = marks
         self.ledger = ledger
@@ -347,6 +349,7 @@ class Dreamer:
         self._busy = busy
         self._clock = clock
         self.tuner = tuner  # SkillTuner: a second job of an automatic pass, after the facts
+        self.prompt_tuner = prompt_tuner  # PromptTuner: approval-gated bot prompt refinements while idle
         self.settings = DreamSettings.load(self.vault_root)
         self._report: tuple[float, float] | None = None  # (when it arrived, idle seconds it said)
         self._paused_until = 0.0
@@ -436,6 +439,9 @@ class Dreamer:
         now = self._clock()
         return sum(1 for c in self._quiet(now) if self._due(c, now))
 
+    def running(self) -> bool:
+        return self._running or (self._task is not None and not self._task.done())
+
     def status(self) -> dict[str, Any]:
         broken = self._model()[1]
         return {
@@ -443,7 +449,7 @@ class Dreamer:
             "idle_minutes": self.settings.idle_minutes,
             "ready": self.ready(),
             "idle": self.machine_idle(),
-            "dreaming": self._running or (self._task is not None and not self._task.done()),
+            "dreaming": self.running(),
             "waiting": self.waiting(),
             "last_dream_at": self.marks.last_dream_at,
             "learned": self.marks.learned,
@@ -479,6 +485,8 @@ class Dreamer:
                 error, interrupted = "", False
             if not manual and self.tuner is not None and not interrupted and error not in SYSTEMIC:
                 await self._tune()
+            if not manual and self.prompt_tuner is not None and not interrupted and error not in SYSTEMIC:
+                await self._tune_prompts(manual=False)
         finally:
             self._running = False
         return counts
@@ -492,6 +500,33 @@ class Dreamer:
             await self.tuner.tune(may_go=go, guarded=lambda c: self._guarded(c, False, go))
         except Exception as e:  # noqa: BLE001 - a SkillTuner bug must not touch the fact pass
             self.ledger.append(Kind.error, "", "", where="skilltuner", error=type(e).__name__)
+
+    async def _tune_prompts(self, *, manual: bool = False) -> None:
+        if self.prompt_tuner is None:
+            return
+        try:
+            def go() -> bool:
+                return self._may_go(manual) and self.prompt_tuner.ready()
+
+            await self.prompt_tuner.tune(may_go=go, guarded=lambda c: self._guarded(c, manual, go), manual=manual)
+        except Exception as e:  # noqa: BLE001 - a PromptTuner bug must not touch the fact pass
+            self.ledger.append(Kind.error, "", "", where="prompttuner", error=type(e).__name__)
+
+    def start_prompt_tuner(self) -> bool:
+        """Run a manual PromptTuner pass in the background (Check now). False if a pass is running or closing."""
+        if self._closing or self._running or (self._task is not None and not self._task.done()):
+            return False
+        if self.prompt_tuner is None:
+            return False
+        self._task = asyncio.get_running_loop().create_task(self._background_prompt_tuner())
+        return True
+
+    async def _background_prompt_tuner(self) -> None:
+        self._running = True
+        try:
+            await self._tune_prompts(manual=True)
+        finally:
+            self._running = False
 
     async def _facts(self, manual: bool, counts: dict[str, int]) -> tuple[str, bool]:
         """The fact pass: (its error kind, whether it was interrupted)."""
@@ -650,7 +685,7 @@ class Dreamer:
         while not stop.is_set():
             try:
                 if (not self._paused() and self.ready() and self.machine_idle() and not self._busy()
-                        and (self.waiting() or self._tuner_waiting())):
+                        and (self.waiting() or self._tuner_waiting() or self._prompt_tuner_waiting())):
                     self.start(manual=False)
             except Exception as e:  # noqa: BLE001 - the loop outlives any one look
                 self.ledger.append(Kind.error, "", "", where="dream", error=type(e).__name__)
@@ -661,6 +696,9 @@ class Dreamer:
 
     def _tuner_waiting(self) -> bool:
         return self.tuner is not None and self.tuner.ready() and self.tuner.waiting() > 0
+
+    def _prompt_tuner_waiting(self) -> bool:
+        return self.prompt_tuner is not None and self.prompt_tuner.ready() and self.prompt_tuner.waiting() > 0
 
     async def close(self) -> None:
         """A model call in flight is cancelled; a write in flight finishes; no pass starts after."""

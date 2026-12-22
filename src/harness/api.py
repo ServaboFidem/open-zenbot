@@ -35,6 +35,9 @@ from src.decider.fit import FitConfig, FitEngine
 from src.decider.interface import BandConfig, ConfirmState, Scorer
 from src.decider.router import CatalogRouter, RouterConfig
 from src.memory.dream import DreamMarks, Dreamer, Interrupted
+from src.prompttuner.routes import prompttuner_router
+from src.prompttuner.store import PromptSuggestionStore, PromptTunerState
+from src.prompttuner.tuner import PromptTuner
 from src.skilltuner.casemark import CaseMark, new_client as casemark_client
 from src.skilltuner.github import GitHub, new_client as github_client
 from src.skilltuner.github_source import GitHubSkills
@@ -265,6 +268,9 @@ class Harness:
     suggestions: SuggestionStore | None = None  # skills SkillTuner found, waiting for the owner, in <vault>-skilltuner/
     skill_watcher: SkillWatcher | None = None  # keeps the catalog in step with <vault>-skills/discovered/; built once
     tuner: SkillTuner | None = None  # SkillTuner: finds skills while ZenBot dreams, run by the dreamer; built once
+    prompt_tuner_state: PromptTunerState | None = None  # PromptTuner's marks and known fingerprints, <vault>-ledger/prompttuner.json
+    prompt_suggestions: PromptSuggestionStore | None = None  # proposed bot prompt tweaks waiting for owner approval
+    prompt_tuner: PromptTuner | None = None  # PromptTuner: proposes approval-gated bot prompt tweaks while ZenBot dreams
     summary_provider: Provider | None = None  # runs the summary model when it lives on another provider than chat; None: the chat provider
     provider_store: ProviderStore | None = None  # vault-settings/providers.json: providers, their keys, their enabled models
     model_lister: ModelLister = field(default_factory=ModelLister)
@@ -561,11 +567,26 @@ class Harness:
         if self.skill_watcher is None:
             self.skill_watcher = SkillWatcher(discovered_skills_dir(c.vault_root), self.catalog, lambda: list(self.bots.values()),
                                               self.ledger, self.skill_config, on_change=lambda: self.router.bump_scope() if self.router is not None else None)  # a same-size edit must not keep a stale score
+        if self.prompt_tuner is None:
+            self.prompt_tuner_state = self.prompt_tuner_state or PromptTunerState(ledger_path_for(c.vault_root) / "prompttuner.json")
+            self.prompt_suggestions = self.prompt_suggestions or PromptSuggestionStore(c.vault_root)
+            self.prompt_tuner = PromptTuner(
+                vault_root=c.vault_root,
+                state=self.prompt_tuner_state,
+                store=self.prompt_suggestions,
+                conversations=self._dream_conversations,
+                bots=lambda: self.bots,
+                tuner_bot=self._prompt_tuner_bot,
+                model=self._prompt_tuner_model,
+                clean=self._tuner_clean,
+                ledger=self.ledger,
+            )
         if self.dreamer is None:  # once: a rebind keeps it, and what it asks for is read from the harness at call time
             self.dreamer = Dreamer(vault_root=c.vault_root, marks=DreamMarks(ledger_path_for(c.vault_root) / "dreams.json"),
                                    ledger=self.ledger, conversations=self._dream_conversations,
                                    generator=self._dream_generator, profile=lambda: self.profile,
-                                   queue=lambda: self.extract_queue, busy=self.busy, tuner=self.tuner)
+                                   queue=lambda: self.extract_queue, busy=self.busy, tuner=self.tuner,
+                                   prompt_tuner=self.prompt_tuner)
         if self.scorer is not None:
             self.orchestrator = self.orchestrator or Orchestrator(
                 self.scorer, self.rooms, self.bots, self.ledger, Generator(summaries, model=c.summary_model).room_topic, ASSISTANT_ID)
@@ -731,22 +752,14 @@ class Harness:
             return bot
         return next((b for b in self.bots.values() if b.tunes_skills), None)
 
-    def _tuner_model(self) -> tuple[Provider, str | None] | None:
-        """SkillTuner's model: its own (Edit bot) when one is set, else the dreaming model; never the chat model.
-        None when neither can run. The dreaming model is reached through a client of its own, built like the
-        dreamer's (ten minutes a call, thinking off) but without the dream answer format, which would hold the
-        model to `{"facts": [...]}`."""
-        bot = self._tuner_bot()
-        if bot is None:
-            return None
-        own = (self.bot_models or {}).get(bot.id)
-        if own is not None:
-            try:  # checked here first: `_model_for` would log the failure on every look and run on the chat model
-                check_choice(self.provider_store, own, "text", f"{bot.name}'s model")
-            except ProviderStoreError:
-                return None
-            provider, model = self._model_for(bot)
-            return (provider, model) if model is not None else None  # no model: `_model_for` fell back to chat
+    def _prompt_tuner_bot(self) -> Bot | None:
+        """The bot PromptTuner speaks as: `prompt-tuner` when it tunes prompts, else the first bot that does."""
+        bot = self.bots.get("prompt-tuner")
+        if bot is not None and bot.tunes_prompts:
+            return bot
+        return next((b for b in self.bots.values() if b.tunes_prompts), None)
+
+    def _dream_plain_model(self) -> tuple[Provider, str | None] | None:
         roles = self.model_roles()
         choice = roles.dream
         if choice is None or self.provider_store is None:
@@ -768,6 +781,27 @@ class Harness:
                 return None
             self._tuner_gen = (sig, provider)
         return self._tuner_gen[1], choice.model
+
+    def _tuner_model_for(self, bot: Bot | None) -> tuple[Provider, str | None] | None:
+        if bot is None:
+            return None
+        own = (self.bot_models or {}).get(bot.id)
+        if own is not None:
+            try:
+                check_choice(self.provider_store, own, "text", f"{bot.name}'s model")
+            except ProviderStoreError:
+                return None
+            provider, model = self._model_for(bot)
+            return (provider, model) if model is not None else None
+        return self._dream_plain_model()
+
+    def _tuner_model(self) -> tuple[Provider, str | None] | None:
+        """SkillTuner's model: its own (Edit bot) when one is set, else the dreaming model; never the chat model."""
+        return self._tuner_model_for(self._tuner_bot())
+
+    def _prompt_tuner_model(self) -> tuple[Provider, str | None] | None:
+        """PromptTuner's model: its own (Edit bot) when one is set, else the dreaming model; never the chat model."""
+        return self._tuner_model_for(self._prompt_tuner_bot())
 
     def _tuner_clean(self, text: str) -> bool:
         """The exclusion check dreaming uses (`Dreamer._read`): False for a text that may not leave the computer.
@@ -1826,6 +1860,7 @@ def _outcome(session: Session) -> tuple[str, str, str]:
 
 NARRATOR_NO_TASK = "The Narrator reads replies aloud; it does not take tasks."
 TUNER_NO_TASK = "SkillTuner works only while ZenBot dreams and takes no task."
+PROMPT_TUNER_NO_TASK = "PromptTuner works only while ZenBot dreams and takes no task."
 MAX_PICTURES = 4
 TOO_MANY_PICTURES = "At most 4 pictures a message."
 
@@ -2145,7 +2180,8 @@ def create_app(h: Harness) -> FastAPI:
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
-                   briefing_router(h.briefing), upload_router(h), skilltuner_router(h), phones_router(h),
+                   briefing_router(h.briefing), upload_router(h), skilltuner_router(h),
+                   prompttuner_router(h, persist_bot=_persist), phones_router(h),
                    tailscale_router(h.tailscale), retire_router(h)]
 
     @asynccontextmanager
@@ -2424,7 +2460,8 @@ def create_app(h: Harness) -> FastAPI:
         if bot.closed and body.mcps is not None and list(body.mcps) != list(bot.mcps):
             raise HTTPException(422, "This bot's tools are fixed in its file.")
         if bot.asked_directly and body.mcps:  # its file would no longer load with any
-            raise HTTPException(422, f"{'The Narrator' if bot.narrates else 'SkillTuner'} has no tool groups.")
+            who = "The Narrator" if bot.narrates else ("SkillTuner" if bot.tunes_skills else "PromptTuner")
+            raise HTTPException(422, f"{who} has no tool groups.")
         if body.name is not None:
             bot.name = body.name
         if body.role is not None:
@@ -2578,7 +2615,7 @@ def create_app(h: Harness) -> FastAPI:
     async def start_task(bot_id: str, body: TaskIn) -> dict[str, Any]:
         bot = _bot(h, bot_id)
         if bot.asked_directly:
-            raise HTTPException(409, NARRATOR_NO_TASK if bot.narrates else TUNER_NO_TASK)
+            raise HTTPException(409, NARRATOR_NO_TASK if bot.narrates else (TUNER_NO_TASK if bot.tunes_skills else PROMPT_TUNER_NO_TASK))
         if not body.task.strip() and not body.uploads:
             raise HTTPException(422, "task is empty")
         if not h.bound:
@@ -2796,7 +2833,7 @@ def _persist(h: Harness, bot: Bot) -> None:
             old = None
         except (OSError, ValueError, yaml.YAMLError):
             old, stood_in = None, True
-        if not (bot.narrates or bot.tunes_skills):  # neither may list skills: a kept ref would make the file not load
+        if not bot.asked_directly:  # neither may list skills: a kept ref would make the file not load
             for ref in (old.skills or []) if old is not None and not stood_in else []:
                 if ref not in skills and h.catalog.skill(ref) is None:
                     skills.append(ref)
@@ -2804,7 +2841,7 @@ def _persist(h: Harness, bot: Bot) -> None:
             kept = target.with_name(f"{target.name}.replaced-{int(time.time())}")
             os.replace(target, kept)  # not *.md, so never loaded as a bot
             h.ledger.append(Kind.bots, bot.id, "", event="replaced", kept=kept.name)
-    p = save_bot_prompt(h.config.bots_write_dir, BotPrompt(id=bot.id, name=bot.name, role=bot.role, instructions=bot.instructions, skills=skills, mcps=list(bot.mcps) or None, studio=bot.studio, places=list(bot.places), closed=bot.closed, narrates=bot.narrates, tunes_skills=bot.tunes_skills, always_skills=list(bot.always_skills)), taken)
+    p = save_bot_prompt(h.config.bots_write_dir, BotPrompt(id=bot.id, name=bot.name, role=bot.role, instructions=bot.instructions, skills=skills, mcps=list(bot.mcps) or None, studio=bot.studio, places=list(bot.places), closed=bot.closed, narrates=bot.narrates, tunes_skills=bot.tunes_skills, tunes_prompts=bot.tunes_prompts, always_skills=list(bot.always_skills)), taken)
     bot.id = p.id
 
 

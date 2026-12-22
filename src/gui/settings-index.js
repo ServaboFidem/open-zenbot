@@ -147,6 +147,10 @@ export const SECTIONS = [
     PRIVACY,
     'Dreaming model', 'Start after', 'minutes idle', 'Dream now', 'What was learned', 'Forget', 'learn', 'idle', 'conversations', 'local model',
   ]),
+  section('memory', 'Prompt refinements', [
+    'PromptTuner', 'Propose bot prompt refinements while ZenBot dreams', 'Pending prompt tweaks',
+    'Approve & apply', 'Reject', 'Check now', 'approval', 'bot prompt',
+  ]),
   onNotifications('briefing', 'Spoken briefing', [
     'briefing', 'morning briefing', 'spoken', 'Sonos', 'speakers', 'joke', 'greeting', 'Play now', 'wake the computer',
     'Start ZenBot when I sign in to this computer', BRIEFING_LINE, SAYS_LINE,

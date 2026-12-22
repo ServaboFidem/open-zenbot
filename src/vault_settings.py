@@ -19,6 +19,7 @@ BOTS_SUFFIX = "-bots"
 SKILLS_SUFFIX = "-skills"
 MODELS_SUFFIX = "-models"
 TUNER_SUFFIX = "-skilltuner"
+PROMPT_TUNER_SUFFIX = "-prompttuner"
 OLD = "settings"  # where settings lived inside the vault before
 
 
@@ -83,3 +84,9 @@ def tuner_dir(vault_root: Path) -> Path:
     """SkillTuner's suggestions waiting for approval, beside the vault: bots must not reach or replace them."""
     vault_root = Path(vault_root)
     return vault_root.parent / f"{vault_root.name}{TUNER_SUFFIX}"
+
+
+def prompt_tuner_dir(vault_root: Path) -> Path:
+    """PromptTuner's proposed bot prompt tweaks waiting for approval, beside the vault: bots must not reach them."""
+    vault_root = Path(vault_root)
+    return vault_root.parent / f"{vault_root.name}{PROMPT_TUNER_SUFFIX}"
