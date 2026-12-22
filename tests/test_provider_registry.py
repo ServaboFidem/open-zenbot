@@ -65,6 +65,8 @@ def test_no_module_outside_providers_imports_a_provider_client():
             continue
         if path.relative_to(REPO / "src").as_posix() == "harness/media.py":  # fetch files and media, not an LLM provider
             continue
+        if path.relative_to(REPO / "src").as_posix() == "harness/user_mcps.py":  # probes user-added remote MCP endpoints, not an LLM provider
+            continue
         if "music" in path.relative_to(REPO / "src").parts[:1]:  # music web APIs (Discogs, MusicBrainz), not LLM providers
             continue
         if "events" in path.relative_to(REPO / "src").parts[:1]:  # the Google Calendar API, not an LLM provider

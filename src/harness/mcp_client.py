@@ -64,9 +64,13 @@ class ServerConfig:
     requires: list[Requirement] = field(default_factory=list)  # host binaries it needs before it is spawned
     arg_vars: list[str] = field(default_factory=list)  # the ${VAR}s its args name: a change to one reconnects it
     guard: str = ""  # the harness gate every call goes through first (McpRegistry guards); none named: none run
+    transport_kind: str = ""  # optional explicit remote transport: "streamable_http" | "sse"
+    user_defined: bool = False  # True for user-added remote MCP servers stored in vault-settings/user_mcps.json
 
     @property
     def transport(self) -> str:
+        if self.transport_kind:
+            return self.transport_kind
         return "http" if self.url else "stdio"
 
 
@@ -252,6 +256,29 @@ class McpRegistry:
                 await self._start(s)
                 self._register_safely(s)
 
+    async def remove(self, name: str) -> bool:
+        """Close and unregister a server (used when removing a user-added remote MCP server)."""
+        async with self._reconnecting.setdefault(name, asyncio.Lock()):
+            old = self._servers.pop(name, None)
+            if old is None:
+                return False
+            await self._close_one(old)
+            if self._catalog is not None:
+                self._catalog.remove_mcp(name)
+            return True
+
+    def set_use(self, name: str, use: str) -> bool:
+        """Update a server's routing usage hint in-place (both config and catalog) without reconnecting."""
+        s = self._servers.get(name)
+        if s is None:
+            return False
+        s.config.use = use
+        s.use = use or f"Tools from the {name} MCP server."
+        if s.state == "connected" and self._catalog is not None:
+            self._catalog.remove_mcp(name)
+            self._catalog.add_mcp(CatalogEntry(kind="mcp", name=name, use=s.use, inputs=list(s.tools), ref=name))
+        return True
+
     async def _start(self, s: _Server) -> None:
         """Open `s` in a task of its own and wait until it is connected or has failed. The MCP library's stdio
         and HTTP clients hold anyio cancel scopes, which must be exited by the task that entered them: closed from
@@ -330,11 +357,16 @@ class McpRegistry:
         s.stack = AsyncExitStack()
         await s.stack.__aenter__()
         if c.url:
-            from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+            if c.transport == "sse":
+                from mcp.client.sse import sse_client
 
-            client = create_mcp_http_client(headers=c.headers or None)
-            streams = await s.stack.enter_async_context(streamable_http_client(c.url, http_client=client))
-            read, write = streams[0], streams[1]
+                read, write = await s.stack.enter_async_context(sse_client(c.url, headers=c.headers or None))
+            else:
+                from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+
+                client = create_mcp_http_client(headers=c.headers or None)
+                streams = await s.stack.enter_async_context(streamable_http_client(c.url, http_client=client))
+                read, write = streams[0], streams[1]
         else:
             from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -407,7 +439,7 @@ class McpRegistry:
     def status(self) -> dict[str, dict[str, Any]]:
         return {
             n: {"state": s.state, "transport": s.config.transport, "tools": list(s.tools), "error": s.error, "use": s.use or s.config.use,
-                "key_vars": list(s.config.keys), "deps": list(s.deps),
+                "key_vars": list(s.config.keys), "deps": list(s.deps), "user_defined": s.config.user_defined,
                 "target": s.config.url or " ".join([s.config.command or "", *s.config.args]).strip()}
             for n, s in self._servers.items()
         }
