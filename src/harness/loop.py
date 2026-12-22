@@ -26,6 +26,7 @@ from src.skills.loader import Skill
 from .approvals import ApprovalState, ApprovalStore, needs_approval
 from .bot import Bot
 from .pause import PauseController
+from .stop_diagnosis import CallRecord
 from .stubs import InjectAllSelector, NoRecall, Recall, Selection, SkillSelector
 from .telemetry import span
 from .tools import ToolRunner, current_call
@@ -70,6 +71,12 @@ class Session:
     nudges: int = 0
     halts: int = 0
     scope_pending: dict[str, Any] | None = None  # a scope change waiting for the user
+    calls: list[CallRecord] = field(default_factory=list)  # every tool call run; kept out of compaction
+    supervision: dict[str, float] | None = None  # the supervisor's last reading: looping, stuck, progressing, repeating, step
+    halted: bool = False  # the current pause is a supervisor halt
+    cut_short: str = ""  # why the answer is partial, in plain words; empty when it is whole
+    wrap_up: bool = True  # whether the step limit gets a wrap-up turn; routines set it False
+    wrap_up_requested: bool = False  # the user asked for the best answer while halted
     context: str = ""  # this task's recalled facts and skills; kept out of compaction, not serialised
     conversation_id: str = ""  # the conversation this session belongs to; empty outside conversations
     conversation_owner: str = ""  # the conversation's owner bot id; empty outside conversations
@@ -101,6 +108,8 @@ class Session:
             "compactions": self.compactions,
             "nudges": self.nudges,
             "halts": self.halts,
+            "halted": self.halted,
+            "cut_short": self.cut_short,
             "scope_pending": self.scope_pending,
             "room_id": self.room_id,
             "conversation_id": self.conversation_id,
