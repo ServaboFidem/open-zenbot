@@ -1,4 +1,5 @@
 import re
+import ssl
 from pathlib import Path
 
 import httpx
@@ -145,6 +146,7 @@ async def test_read_stops_at_max_pages(fake_site):
 
 @pytest.mark.parametrize("outcome, kind", [(429, "refused"), (403, "refused"), (500, "provider"), (404, "provider"),
                                            (httpx.ConnectError("x"), "network"), (httpx.ReadTimeout("x"), "network"),
+                                           (ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac"), "network"),
                                            (httpx.Response(200, text="<html>challenge</html>"), "source_changed")])
 async def test_first_page_failure_raises(fake_site, outcome, kind):
     fake_site.fail[("this", 1)] = outcome
@@ -227,6 +229,7 @@ async def test_image_never_asks_another_address(fake_site, url):
     httpx.Response(404, content=PNG),
     httpx.Response(302, headers={"location": "https://evil.example/a.png"}, content=PNG),
     httpx.ConnectError("x"),
+    ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac"),
 ])
 async def test_image_only_pictures(fake_site, response):
     fake_site.images[IMG] = response

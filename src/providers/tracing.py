@@ -108,11 +108,13 @@ def check_keys(public_key: str, secret_key: str, base_url: str, *, transport: An
     """Ask the server whether the keys work (what the SDK's auth_check asks). None if they do, else why not."""
     import httpx
 
+    from src.providers.http_failures import HTTP_FAILURES
+
     url = (base_url or "https://cloud.langfuse.com").rstrip("/") + "/api/public/projects"
     try:
         with httpx.Client(timeout=10, transport=transport) as c:
             r = c.get(url, auth=(public_key, secret_key))
-    except httpx.HTTPError as e:
+    except HTTP_FAILURES as e:
         return f"could not reach {base_url or 'Langfuse Cloud'}: {type(e).__name__}"
     if r.status_code in (401, 403):
         return "the server refused these keys"

@@ -1,6 +1,7 @@
 """The AgentMail client against the stand-in: shapes, errors, caps, quoting. No network."""
 
 import json
+import ssl
 
 import httpx
 import pytest
@@ -66,6 +67,7 @@ async def test_create_invalid(fake_mail):
     (httpx.Response(404, json={"code": "not_found"}), "not_found"),
     (httpx.ConnectError("refused"), "network"),
     (httpx.ReadTimeout("slow"), "network"),
+    (ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac"), "network"),
 ])
 async def test_status_kinds(fake_mail, answer, kind):
     fake_mail.fail["GET /inboxes"] = answer

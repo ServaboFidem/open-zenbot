@@ -1,3 +1,5 @@
+import ssl
+
 import httpx
 import pytest
 
@@ -172,7 +174,8 @@ def test_an_unmapped_category_has_no_tag():
 
 @pytest.mark.parametrize("outcome,kind", [(401, "key"), (429, "refused"), (302, "source_changed"),
                                           (400, "provider"), (503, "provider"),
-                                          (httpx.ConnectError("x"), "network")])
+                                          (httpx.ConnectError("x"), "network"),
+                                          (ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac"), "network")])
 async def test_a_failure_on_the_first_call_has_its_kind(fake_findlocal, outcome, kind):
     fake_findlocal.fail = {1: outcome}
     assert await kind_of(fake_findlocal) == kind

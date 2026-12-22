@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
+
 SOURCE_FACTS_TOKENS = 2048  # source facts of every observation in one recall: half the recall's own 4096
 
 
@@ -62,7 +64,7 @@ class HindsightHTTP:
             )
         except httpx.TimeoutException as exc:
             raise HindsightTimeout(f"{method} {path} timed out: {exc}") from exc
-        except httpx.HTTPError as exc:
+        except HTTP_FAILURES as exc:
             raise HindsightError(f"{method} {path} failed: {exc}") from exc
         if resp.is_success or (ok_404 and resp.status_code == 404):
             return resp

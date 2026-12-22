@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import httpx
 
 from src.events.eventbrite import SourceError, _body
+from src.providers.http_failures import HTTP_FAILURES
 from src.skilltuner.repos import OWNER, REPO, SEGMENT
 
 API = "https://api.github.com"
@@ -114,7 +115,7 @@ class GitHub:
                             if ctype != "application/json":
                                 raise _fail("source_changed", status)
                         body = await _body(response, limit)
-            except (httpx.HTTPError, TimeoutError):
+            except (*HTTP_FAILURES, TimeoutError):
                 raise _fail("network") from None
         if body is None:
             raise _fail("too_large", 200)

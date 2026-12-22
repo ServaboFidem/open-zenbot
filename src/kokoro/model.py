@@ -24,6 +24,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
 from src.vault_settings import models_dir
 
 log = logging.getLogger(__name__)
@@ -153,10 +154,10 @@ class KokoroModel:
             await self._fetch_all()
         except ModelError as e:
             error = e.kind
+        except HTTP_FAILURES:  # first: a raw ssl.SSLError is an OSError too, and must not read as a full disk
+            error = "network"
         except OSError:
             error = "disk"
-        except httpx.HTTPError:
-            error = "network"
         except Exception as e:  # noqa: BLE001 - never raise; class name only, the frames may hold more
             log.warning("kokoro download failed: %s", type(e).__name__)
             error = "provider"

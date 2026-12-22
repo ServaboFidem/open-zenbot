@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import ssl
 import urllib.parse
 
 import httpx
@@ -66,6 +67,17 @@ async def test_revoke_swallows_errors(fake, google):
 async def test_network_error_is_network():
     def boom(request):
         raise httpx.ConnectError("down")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(boom)) as http:
+        g = Google(http, lambda: CalendarKeys(client_id="c", client_secret="s", refresh_token="r"))
+        with pytest.raises(GoogleError) as e:
+            await g.calendar_list()
+    assert e.value.kind == "network"
+
+
+async def test_a_broken_tls_record_is_network():
+    def boom(request):
+        raise ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(boom)) as http:
         g = Google(http, lambda: CalendarKeys(client_id="c", client_secret="s", refresh_token="r"))

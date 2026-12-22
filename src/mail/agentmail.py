@@ -20,6 +20,7 @@ from urllib.parse import quote
 import httpx
 
 from src.events.eventbrite import _body
+from src.providers.http_failures import HTTP_FAILURES
 
 BASE = "https://api.agentmail.to/v0"
 TIMEOUT_S = 30.0
@@ -153,7 +154,7 @@ class AgentMail:
                 data = await _body(response, PAGE_LIMIT)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
             raise MailError("network", before_request=True) from None
-        except httpx.HTTPError:
+        except HTTP_FAILURES:
             raise MailError("network") from None
         if data is None:
             raise MailError("provider")

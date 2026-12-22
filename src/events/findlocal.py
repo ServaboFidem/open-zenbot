@@ -26,6 +26,7 @@ from src.events.eventbrite import (
     NAME_MAX, PLACE_MAX, SUMMARY_MAX, TIMEOUT_S, VENUE_ADDRESS_MAX, GAP_S, PAGE_LIMIT, ReadResult, SourceError,
     _body, _clean, _day, _time,
 )
+from src.providers.http_failures import HTTP_FAILURES
 
 API_URL = "https://findlocal.community/api/events"
 MAX_CALLS = 10
@@ -160,7 +161,7 @@ class FindLocal:
                 if status != 200:
                     raise SourceError("provider")
                 body = await _body(response, PAGE_LIMIT)
-        except httpx.HTTPError:
+        except HTTP_FAILURES:
             raise SourceError("network") from None
         if body is None:
             raise SourceError("provider")

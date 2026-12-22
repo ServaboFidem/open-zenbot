@@ -1,4 +1,5 @@
 import json
+import ssl
 from pathlib import Path
 
 import httpx
@@ -54,6 +55,17 @@ async def test_collection_errors_map_to_kinds(status, kind):
 async def test_connect_error_is_network():
     def boom(req):
         raise httpx.ConnectError("down")
+    async with client(boom) as c:
+        d = Discogs("collector", client=c, sleep=Sleeps())
+        with pytest.raises(DiscogsError) as e:
+            async for _ in d.collection_pages():
+                pass
+    assert e.value.kind == "network"
+
+
+async def test_a_broken_tls_record_is_network():
+    def boom(req):
+        raise ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
     async with client(boom) as c:
         d = Discogs("collector", client=c, sleep=Sleeps())
         with pytest.raises(DiscogsError) as e:
@@ -201,6 +213,13 @@ async def test_mb_failure_is_soft():
         mb = MusicBrainz(client=c, sleep=Sleeps())
         assert await mb.artist_by_discogs(1) is None
         assert await mb.release_groups("x") == []
+
+
+async def test_mb_broken_tls_record_is_soft():
+    def boom(req):
+        raise ssl.SSLError(1, "[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
+    async with client(boom) as c:
+        assert await MusicBrainz(client=c, sleep=Sleeps()).artist_by_discogs(1) is None
 
 
 def test_ytm_soft_fails():

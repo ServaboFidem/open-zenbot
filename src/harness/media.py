@@ -23,6 +23,8 @@ from urllib.parse import urljoin, urlsplit
 import httpcore
 import httpx
 
+from src.providers.http_failures import HTTP_FAILURES
+
 from . import thumbnails
 
 # Where the museum server's (open-museum-mcp) pictures live: each collection's own image host, never a page or an API
@@ -226,7 +228,7 @@ class MediaProxy:
                 response = await self.client.send(self.client.build_request("GET", url, headers=headers), stream=True)
             except _PrivateAddress:
                 raise MediaRefused(403, "refused: that host is not a public address") from None
-            except httpx.HTTPError as e:
+            except HTTP_FAILURES as e:
                 raise MediaRefused(502, f"the host did not answer ({type(e).__name__})") from None
             if response.is_redirect:
                 await response.aclose()
@@ -302,7 +304,7 @@ class MediaProxy:
                 data += chunk
                 if len(data) > thumbnails.MAX_SOURCE:
                     raise MediaRefused(413, "too large to preview")
-        except httpx.HTTPError as e:
+        except HTTP_FAILURES as e:
             raise MediaRefused(502, f"the host did not answer ({type(e).__name__})") from None
         finally:
             await stream.close()
