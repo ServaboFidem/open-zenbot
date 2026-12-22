@@ -205,6 +205,17 @@ async def test_remote_mcp_routes_add_list_and_delete(tmp_path: Path, monkeypatch
         assert "my-remote" in UserMcps.load(vault).servers
         assert McpKeys.load(vault).for_server("my-remote") == {TOKEN_VAR: "tok-super-secret-9876"}
 
+        # Edit usage hint in-place without dropping the token
+        u = await client.patch("/mcps/remote/my-remote", json={"use": "Updated ticket routing hint."})
+        assert u.status_code == 200
+        assert u.json()["my-remote"]["use"] == "Updated ticket routing hint."
+        assert UserMcps.load(vault).servers["my-remote"].use == "Updated ticket routing hint."
+        assert McpKeys.load(vault).for_server("my-remote") == {TOKEN_VAR: "tok-super-secret-9876"}
+
+        # Editing unknown/shipped server answers 404
+        u404 = await client.patch("/mcps/remote/nonexistent", json={"use": "nope"})
+        assert u404.status_code == 404
+
         # Delete removes both config and key
         d = await client.delete("/mcps/remote/my-remote")
         assert d.status_code == 200

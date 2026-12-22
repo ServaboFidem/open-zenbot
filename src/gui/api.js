@@ -321,6 +321,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     clearMcpKey: (name, key) => del(`/mcps/${encodeURIComponent(name)}/keys/${encodeURIComponent(key)}`),
     probeRemoteMcp: body => post('/mcps/remote/probe', body),
     addRemoteMcp: body => post('/mcps/remote', body),
+    updateRemoteMcp: (name, body) => patch(`/mcps/remote/${encodeURIComponent(name)}`, body),
     removeRemoteMcp: name => del(`/mcps/remote/${encodeURIComponent(name)}`),
     suggestFit: slug => post(`/skills/${enc(slug)}/fit`),
     fits: state => get('/fits', { state }),

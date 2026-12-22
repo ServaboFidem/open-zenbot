@@ -267,6 +267,17 @@ class McpRegistry:
                 self._catalog.remove_mcp(name)
             return True
 
+    def set_use(self, name: str, use: str) -> bool:
+        """Update a server's routing usage hint in-place (both config and catalog) without reconnecting."""
+        s = self._servers.get(name)
+        if s is None:
+            return False
+        s.config.use = use
+        s.use = use or f"Tools from the {name} MCP server."
+        if s.state == "connected" and self._catalog is not None:
+            self._catalog.add_mcp(CatalogEntry(kind="mcp", name=name, use=s.use, inputs=list(s.tools), ref=name))
+        return True
+
     async def _start(self, s: _Server) -> None:
         """Open `s` in a task of its own and wait until it is connected or has failed. The MCP library's stdio
         and HTTP clients hold anyio cancel scopes, which must be exited by the task that entered them: closed from

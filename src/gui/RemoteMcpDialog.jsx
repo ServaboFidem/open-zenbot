@@ -301,3 +301,62 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
     </Dialog>
   );
 }
+
+/**
+ * Inline editor for a user-added remote MCP server's routing usage hint.
+ */
+export function RemoteMcpUseEditor({ server, ctx, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(server.use || '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!editing) setDraft(server.use || '');
+  }, [server.use, editing]);
+
+  async function save(e) {
+    e.preventDefault();
+    setSaving(true);
+    const updated = await ctx.guard(() => ctx.api.updateRemoteMcp(server.name, { use: draft.trim() }));
+    setSaving(false);
+    if (!updated) return;
+    onSaved(updated);
+    setEditing(false);
+    ctx.notify(`Updated usage hint for ${server.name}`);
+  }
+
+  if (!editing) {
+    return (
+      <div className="od-row">
+        <p className="od-fill">{server.use || 'No description.'}</p>
+        <Button appearance="subtle" size="small" disabled={!ctx.online} onClick={() => setEditing(true)}>
+          Edit hint
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <form className="od-stack" onSubmit={save}>
+      <Field label="When to use" hint="One sentence helping ZenBot route tasks to this server.">
+        <Textarea
+          rows={2}
+          resize="vertical"
+          autoFocus
+          value={draft}
+          disabled={saving}
+          onChange={(e, v) => setDraft(v.value)}
+          placeholder="Query project tickets and issues."
+        />
+      </Field>
+      <div className="od-row">
+        <Button appearance="primary" size="small" type="submit" disabled={!ctx.online || saving}>
+          {saving ? 'Saving…' : 'Save hint'}
+        </Button>
+        <Button appearance="secondary" size="small" disabled={saving} onClick={() => { setDraft(server.use || ''); setEditing(false); }}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}

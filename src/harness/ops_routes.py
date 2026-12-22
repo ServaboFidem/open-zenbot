@@ -51,6 +51,10 @@ class RemoteMcpCreateIn(BaseModel):
     use: str = ""
 
 
+class RemoteMcpPatchIn(BaseModel):
+    use: str = ""
+
+
 class FolderIn(BaseModel):
     path: str  # an absolute folder path, typed or from the desktop app's folder picker
     access: Literal["full", "read_only"] = "full"  # Full Access (read and write) or Read-Only
@@ -203,6 +207,26 @@ def ops_router(
         )
         if h.mcps is not None:
             await reconnect_mcp(name)
+        return mcps_out()
+
+    @r.patch("/mcps/remote/{name}")
+    async def update_remote_mcp(name: str, body: RemoteMcpPatchIn) -> dict[str, Any]:
+        store = UserMcps.load(h.config.vault_root)
+        cur = store.servers.get(name)
+        if cur is None:
+            raise HTTPException(404, f"no user remote MCP server named {name}")
+        use = body.use.strip()
+        updated = RemoteMcpEntry(
+            name=cur.name,
+            url=cur.url,
+            transport=cur.transport,
+            auth_required=cur.auth_required,
+            use=use,
+        )
+        store.with_server(updated).save(h.config.vault_root)
+        if h.mcps is not None:
+            h.mcps.set_use(name, use)
+        h.ledger.append(Kind.settings, "", "", event="remote_mcp_updated", server=name)
         return mcps_out()
 
     @r.delete("/mcps/remote/{name}")
