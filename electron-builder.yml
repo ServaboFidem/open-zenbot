@@ -70,6 +70,9 @@ extraResources:
   - from: src/providers
     to: harness/src/providers
     filter: *python
+  - from: src/prompttuner
+    to: harness/src/prompttuner
+    filter: *python
   - from: src/rooms
     to: harness/src/rooms
     filter: *python

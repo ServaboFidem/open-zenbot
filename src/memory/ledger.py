@@ -63,6 +63,7 @@ class Kind(StrEnum):
     delegate = "delegate"
     design_part = "design_part"
     design_edit = "design_edit"
+    prompttuner = "prompttuner"
     calendar = "calendar"
     dream = "dream"
     mail = "mail"

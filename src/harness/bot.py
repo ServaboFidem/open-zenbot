@@ -47,6 +47,7 @@ class Bot:
     closed: bool = False  # the bot file's `closed`: only the tools of `mcps`, whatever the router or a skill adds
     narrates: bool = False  # the bot file's `narrates`: the Narrator, asked directly to rewrite replies for speech; takes no task
     tunes_skills: bool = False  # the bot file's `tunes_skills`: SkillTuner, asked directly while ZenBot dreams; takes no task
+    tunes_prompts: bool = False  # the bot file's `tunes_prompts`: PromptTuner, asked directly while ZenBot dreams; takes no task
     always_skills: list[str] = field(default_factory=list)  # the bot file's `always_skills`: slugs loaded on every task, not routed
 
     @property
@@ -57,7 +58,7 @@ class Bot:
     @property
     def asked_directly(self) -> bool:
         """Takes no task, no room turn and no skills: the harness asks it one question at a time."""
-        return self.narrates or self.tunes_skills
+        return self.narrates or self.tunes_skills or self.tunes_prompts
 
     def attach_skill(self, skill: Skill, max_per_bot: int = 250) -> tuple[SkillState, Reason | None]:
         if self.asked_directly:  # the Narrator and SkillTuner have no skills: its file would no longer load with one
@@ -120,5 +121,6 @@ class Bot:
             "closed": self.closed,
             "narrates": self.narrates,
             "tunes_skills": self.tunes_skills,
+            "tunes_prompts": self.tunes_prompts,
             "always_skills": list(self.always_skills),
         }

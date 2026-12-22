@@ -97,7 +97,7 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
         h.bind_saved_key()
     prompts = _bot_prompts(config, ledger)
     for p in prompts:
-        bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []), studio=p.studio, places=list(p.places), closed=p.closed, narrates=p.narrates, tunes_skills=p.tunes_skills, always_skills=list(p.always_skills))
+        bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []), studio=p.studio, places=list(p.places), closed=p.closed, narrates=p.narrates, tunes_skills=p.tunes_skills, tunes_prompts=p.tunes_prompts, always_skills=list(p.always_skills))
         wanted = catalog.skills() if p.skills is None else [s for s in (catalog.skill(ref) for ref in p.skills) if s is not None]
         for s in wanted:
             bot.attach_skill(s, config.max_skills_per_bot)

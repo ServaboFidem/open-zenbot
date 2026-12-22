@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { promptTunerApi, promptTunerErrorLine, promptTunerStatusLine } from '../../src/gui/prompttuner.js';
+import { offeredBots } from '../../src/gui/skilltuner.js';
+
+const read = name => readFileSync(new URL(`../../src/gui/${name}`, import.meta.url), 'utf8');
+
+test('promptTunerStatusLine and promptTunerErrorLine format status cleanly', () => {
+  assert.equal(promptTunerStatusLine({ enabled: false }), 'Off.');
+  assert.equal(promptTunerStatusLine({ enabled: true, why_not: 'Switch on dreaming first.' }), 'Switch on dreaming first.');
+  assert.match(promptTunerStatusLine({ enabled: true, pending: 2, waiting: 1 }), /2 suggestions waiting for your approval/);
+  assert.match(promptTunerErrorLine({ error: 'unreachable' }), /could not be reached/);
+  assert.equal(promptTunerErrorLine({ error: '' }), '');
+});
+
+test('promptTunerApi calls the expected /prompttuner routes with body as 3rd argument (matching api.js)', async () => {
+  const calls = [];
+  const api = promptTunerApi((method, path, body, params) => {
+    calls.push({ method, path, body, params });
+    return Promise.resolve({});
+  });
+  await api.status();
+  await api.saveSettings({ enabled: true });
+  await api.runNow();
+  await api.suggestions();
+  await api.approve('abc123', '- Be concise.');
+  await api.reject('abc123');
+  assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), [
+    'GET /prompttuner/status',
+    'PUT /prompttuner/settings',
+    'POST /prompttuner/run',
+    'GET /prompttuner/suggestions',
+    'POST /prompttuner/suggestions/abc123/approve',
+    'POST /prompttuner/suggestions/abc123/reject',
+  ]);
+  assert.deepEqual(calls[1].body, { enabled: true });
+  assert.equal(calls[1].params, undefined);
+  assert.deepEqual(calls[2].body, {});
+  assert.deepEqual(calls[4].body, { addition: '- Be concise.' });
+  assert.deepEqual(calls[5].body, {});
+});
+
+test('offeredBots excludes PromptTuner bots from SkillTuner skill attachment', () => {
+  const bots = [
+    { id: 'writer', name: 'Writer' },
+    { id: 'prompt-tuner', name: 'PromptTuner', tunes_prompts: true },
+    { id: 'skill-tuner', name: 'SkillTuner', tunes_skills: true },
+  ];
+  assert.deepEqual(offeredBots(bots).map(b => b.id), ['writer']);
+});
+
+test('PromptTunerSection is mounted under Settings > Memory and app.jsx guards tunes_prompts bots', () => {
+  const app = read('app.jsx');
+  assert.ok(app.includes('<PromptTunerSection'));
+  assert.ok(app.includes('bot.tunes_prompts'));
+  const sec = read('PromptTunerSection.jsx');
+  assert.ok(sec.includes('Approve & apply'));
+  assert.ok(sec.includes('Reject'));
+  assert.ok(sec.includes('Preview current vs. updated instructions'));
+});

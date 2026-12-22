@@ -1,0 +1,263 @@
+"""Tests for approval-gated PromptTuner idle dreaming refinements."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+
+from src.harness.allowed_folders import private_folders
+from src.harness.api import Harness, create_app
+from src.harness.bot import Bot
+from src.harness.bot_prompts import parse as parse_bot_prompt
+from src.harness.config import HarnessConfig
+from src.harness.conversations import Conversation, Exchange
+from src.memory.dream import DreamSettings
+from src.memory.ledger import Ledger
+from src.prompttuner.store import (
+    PromptSuggestionStore,
+    PromptTunerSettings,
+    PromptTunerState,
+    append_addition,
+    clean_suggestions,
+    fingerprint,
+)
+from src.prompttuner.tuner import PromptTuner
+from src.providers.interface import Completion, Message
+from src.skills.catalog import Catalog
+from src.vault_settings import prompt_tuner_dir, user_bots_dir
+
+from .conftest import TEST_TOKEN
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+class _FakeProvider:
+    def __init__(self, payload: str) -> None:
+        self.payload = payload
+        self.calls: list[list] = []
+
+    async def complete(self, messages, *, tools=None, model=None, session_id=None):
+        self.calls.append(messages)
+        return Completion(message=Message(role="assistant", content=self.payload), finish_reason="stop", model=model or "test-model")
+
+
+def _quiet_conv(conv_id: str, bot_id: str, texts: list[str]) -> Conversation:
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
+    return Conversation(
+        id=conv_id,
+        kind="bot",
+        owner=bot_id,
+        title=texts[0][:40],
+        created_at=old,
+        updated_at=old,
+        exchanges=[Exchange(user=t, reply="ok", outcome="done", at=old, session_id=f"s-{i}") for i, t in enumerate(texts)],
+    )
+
+
+def test_shipped_prompt_tuner_bot_parses_and_is_asked_directly():
+    raw = (REPO / "bot-prompts" / "prompt-tuner.md").read_text(encoding="utf-8")
+    bp = parse_bot_prompt(raw, "prompt-tuner")
+    assert bp.tunes_prompts is True
+    assert bp.skills == []
+    bot = Bot(bp.name, bp.role, bp.instructions, id=bp.id, tunes_prompts=bp.tunes_prompts)
+    assert bot.asked_directly is True
+
+    with pytest.raises(ValueError, match="no skills"):
+        parse_bot_prompt("---\nname: Bad\nrole: Bad\ntunes_prompts: true\nskills: [foo]\n---\nBody\n", "bad")
+
+
+def test_prompt_tuner_dir_is_private_and_outside_vault(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    d = prompt_tuner_dir(vault)
+    assert d.parent == vault.parent
+    assert not d.is_relative_to(vault)
+    assert d in private_folders(vault)
+
+
+def test_clean_suggestions_and_append_addition():
+    cleaned = clean_suggestions({
+        "suggestions": [
+            {"title": "Keep summaries brief", "reason": "User asked for bullets twice.", "addition": "- Use 3 concise bullets."},
+            {"title": "Duplicate", "reason": "Dup.", "addition": "-   use 3 concise bullets."},
+            {"title": "", "reason": "Missing title", "addition": "Ignored."},
+        ]
+    })
+    assert len(cleaned) == 1
+    assert cleaned[0]["title"] == "Keep summaries brief"
+    assert append_addition("Be helpful.", "- Use 3 concise bullets.") == "Be helpful.\n\n- Use 3 concise bullets."
+    # Idempotent: appending the same addition twice does not duplicate it
+    assert append_addition("Be helpful.\n\n- Use 3 concise bullets.", "- Use 3 concise bullets.") == "Be helpful.\n\n- Use 3 concise bullets."
+
+
+async def test_prompt_tuner_filters_confidential_instructions_and_rechecks_may_go(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    bot = Bot("Secret Bot", "Private", "Always use SECRET_API_KEY.", id="secret-bot")
+    pt_bot = Bot("PromptTuner", "Tunes prompts", "Return JSON.", id="prompt-tuner", tunes_prompts=True)
+    conv = _quiet_conv("c-sec", "secret-bot", ["Please keep answers short."])
+
+    go = True
+
+    class _ToggleProvider:
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        async def complete(self, messages, *, tools=None, model=None, session_id=None):
+            nonlocal go
+            self.prompts.append(messages[1].content)
+            go = False  # owner disabled PromptTuner while call was in flight
+            return Completion(
+                message=Message(
+                    role="assistant",
+                    content=json.dumps({
+                        "suggestions": [{"title": "Short", "reason": "Asked for short.", "addition": "- Keep answers short."}]
+                    }),
+                ),
+                finish_reason="stop",
+                model="test-model",
+            )
+
+    provider = _ToggleProvider()
+    tuner = PromptTuner(
+        vault_root=vault,
+        state=PromptTunerState(tmp_path / "vault-ledger" / "prompttuner.json"),
+        store=PromptSuggestionStore(vault),
+        conversations=lambda: [conv],
+        bots=lambda: {"secret-bot": bot, "prompt-tuner": pt_bot},
+        tuner_bot=lambda: pt_bot,
+        model=lambda: (provider, "test-model"),
+        clean=lambda text: "SECRET" not in text,
+        ledger=Ledger(vault),
+    )
+    PromptTunerSettings(enabled=True).save(vault)
+    counts = await tuner.tune(may_go=lambda: go, guarded=lambda coro: coro)
+    assert len(provider.prompts) == 1
+    assert "SECRET_API_KEY" not in provider.prompts[0]
+    assert "(omitted by exclusion filter)" in provider.prompts[0]
+    # Because may_go became False before commit, nothing was queued and mark did not advance
+    assert counts["suggested"] == 0
+    assert tuner.store.list() == []
+    assert tuner.state.mark("c-sec") == 0
+
+
+async def test_prompt_tuner_pass_queues_approval_gated_suggestions_without_modifying_bot(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    bot = Bot("Research Partner", "Deep research", "Verify sources carefully.", id="research-partner")
+    pt_bot = Bot("PromptTuner", "Tunes prompts", "Return JSON.", id="prompt-tuner", tunes_prompts=True)
+    conv = _quiet_conv("c1", "research-partner", ["Please always give me a 3-bullet executive summary first."])
+    provider = _FakeProvider(json.dumps({
+        "suggestions": [{
+            "title": "Lead with 3-bullet summary",
+            "reason": "The owner requested a brief 3-bullet executive summary up front.",
+            "addition": "- Start every research answer with a 3-bullet executive summary.",
+        }]
+    }))
+    state = PromptTunerState(tmp_path / "vault-ledger" / "prompttuner.json")
+    store = PromptSuggestionStore(vault)
+    ledger = Ledger(vault)
+    tuner = PromptTuner(
+        vault_root=vault,
+        state=state,
+        store=store,
+        conversations=lambda: [conv],
+        bots=lambda: {"research-partner": bot, "prompt-tuner": pt_bot},
+        tuner_bot=lambda: pt_bot,
+        model=lambda: (provider, "test-model"),
+        clean=lambda text: "SECRET" not in text,
+        ledger=ledger,
+    )
+    PromptTunerSettings(enabled=True).save(vault)
+    assert tuner.waiting() == 1
+
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["suggested"] == 1
+    assert len(provider.calls) == 1
+    # Bot instructions are NEVER modified before owner approval
+    assert bot.instructions == "Verify sources carefully."
+
+    pending = store.list()
+    assert len(pending) == 1
+    assert pending[0].bot_id == "research-partner"
+    assert "3-bullet executive summary" in pending[0].proposed_instructions
+
+    # Already marked as known/read: a second pass proposes nothing new
+    counts2 = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts2["suggested"] == 0
+
+
+async def test_prompt_tuner_routes_approve_reject_and_guard_bot_tasks(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    h = Harness(HarnessConfig(vault_root=vault, api_token=TEST_TOKEN), None, Ledger(vault), Catalog())
+    bot = Bot("Writer", "Drafts prose", "Write clearly.", id="writer")
+    pt_bot = Bot("PromptTuner", "Tunes prompts", "Return JSON.", id="prompt-tuner", tunes_prompts=True)
+    h.add_bot(bot)
+    h.add_bot(pt_bot)
+
+    app = create_app(h)
+    headers = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765", headers=headers) as client:
+        # PromptTuner bot refuses direct tasks
+        t = await client.post("/bots/prompt-tuner/tasks", json={"task": "hello"})
+        assert t.status_code == 409
+
+        # Cannot enable while dreaming is off
+        r_off = await client.put("/prompttuner/settings", json={"enabled": True})
+        assert r_off.status_code == 409
+
+        # Enable once dreaming is on
+        DreamSettings(enabled=True, idle_minutes=5).save(vault)
+        r_on = await client.put("/prompttuner/settings", json={"enabled": True})
+        assert r_on.status_code == 200
+        assert r_on.json()["enabled"] is True
+
+        # Seed two pending suggestions
+        s1 = h.prompt_suggestions.add(
+            bot_id="writer",
+            bot_name="Writer",
+            title="Use active voice",
+            reason="User repeatedly edited passive sentences.",
+            addition="- Prefer active voice.",
+            current_instructions=bot.instructions,
+            conversation_id="c1",
+        )
+        s2 = h.prompt_suggestions.add(
+            bot_id="writer",
+            bot_name="Writer",
+            title="Add emojis",
+            reason="Test rejection.",
+            addition="- Add emojis everywhere.",
+            current_instructions=bot.instructions,
+            conversation_id="c2",
+        )
+
+        listed = await client.get("/prompttuner/suggestions")
+        assert listed.status_code == 200
+        assert len(listed.json()) == 2
+
+        # Reject s2: removed and fingerprint recorded as rejected
+        rej = await client.post(f"/prompttuner/suggestions/{s2.id}/reject", json={})
+        assert rej.status_code == 200
+        assert h.prompt_tuner_state.known[fingerprint("writer", "- Add emojis everywhere.")] == "rejected"
+        assert h.prompt_suggestions.get(s2.id) is None
+
+        # Approve s1 with owner-edited addition: updates bot in memory and persists to <vault>-bots/writer.md
+        app_res = await client.post(
+            f"/prompttuner/suggestions/{s1.id}/approve",
+            json={"addition": "- Prefer crisp active voice."},
+        )
+        assert app_res.status_code == 200
+        assert "Prefer crisp active voice." in bot.instructions
+        saved_file = user_bots_dir(vault) / "writer.md"
+        assert saved_file.is_file()
+        assert "Prefer crisp active voice." in saved_file.read_text(encoding="utf-8")
+        assert h.prompt_suggestions.get(s1.id) is None
+        # Double approve answers 404
+        dup = await client.post(f"/prompttuner/suggestions/{s1.id}/approve", json={})
+        assert dup.status_code == 404

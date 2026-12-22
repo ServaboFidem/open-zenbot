@@ -39,6 +39,7 @@ class BotPrompt:
     closed: bool = False  # the bot gets only the tools of its own `mcps` (no built-ins, no routed servers); set only in the file
     narrates: bool = False  # the Narrator: asked directly to rewrite a reply for reading aloud, never given a task; set only in the file
     tunes_skills: bool = False  # SkillTuner: asked directly while ZenBot dreams, never given a task; set only in the file
+    tunes_prompts: bool = False  # PromptTuner: asked directly while ZenBot dreams to propose prompt tweaks; set only in the file
     always_skills: list[str] = field(default_factory=list)  # skill slugs loaded on every task, not routed; one the bot
     # does not list is kept and ignored, so removing a skill in the app never stops the bot loading
 
@@ -97,9 +98,18 @@ def parse(text: str, bot_id: str) -> BotPrompt:
         if skills or mcps or always_skills:
             raise ValueError("a skill-tuning bot has no skills and no mcps")
         skills = []
+    tunes_prompts = meta.get("tunes_prompts", False)
+    if not isinstance(tunes_prompts, bool):
+        raise ValueError("tunes_prompts must be true or false")
+    if tunes_prompts:
+        if studio or places or closed or narrates or tunes_skills:
+            raise ValueError("a prompt-tuning bot cannot combine with studio, places, closed, narrates or tunes_skills")
+        if skills or mcps or always_skills:
+            raise ValueError("a prompt-tuning bot has no skills and no mcps")
+        skills = []
     return BotPrompt(id=bot_id, name=name.strip(), role=role.strip(), instructions=body.strip(), skills=skills, mcps=mcps,
                      studio=studio, places=list(places), closed=closed, narrates=narrates, tunes_skills=tunes_skills,
-                     always_skills=list(always_skills))
+                     tunes_prompts=tunes_prompts, always_skills=list(always_skills))
 
 
 def render(p: BotPrompt) -> str:
@@ -120,6 +130,8 @@ def render(p: BotPrompt) -> str:
         meta["narrates"] = True
     if p.tunes_skills:
         meta["tunes_skills"] = True
+    if p.tunes_prompts:
+        meta["tunes_prompts"] = True
     head = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, default_flow_style=None).strip()
     return f"---\n{head}\n---\n{p.instructions.strip()}\n"
 

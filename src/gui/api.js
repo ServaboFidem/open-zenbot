@@ -12,6 +12,7 @@ import { createBriefingsApi } from './briefings-api.js';
 import { createSpeakersApi } from './speakers-api.js';
 import { createFrameParser, END_MISSING } from './speech.js';
 import { dreamApi } from './dream.js';
+import { promptTunerApi } from './prompttuner.js';
 import { tunerApi } from './skilltuner.js';
 import { readEvents } from './event-stream.js';
 import { setSigningKey, signUrl } from './url-sign.js';
@@ -178,6 +179,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     speakers: createSpeakersApi(call),
     dream: dreamApi(call),
     tuner: tunerApi(call),
+    promptTuner: promptTunerApi(call),
     morning: {
       agenda: () => get('/morning/agenda'),
       forecast: () => get('/morning/forecast'),
