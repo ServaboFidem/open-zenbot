@@ -101,13 +101,17 @@ def ops_router(
     async def reconnect_mcp(name: str) -> None:
         """Load this server's entry again (from mcp.json or user_mcps.json), with the keys now saved, and swap it in."""
         saved = McpKeys.load(h.config.vault_root).servers
+        mcp_json_err: ValueError | None = None
         try:
             servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=saved)
         except ValueError as e:
-            raise HTTPException(422, f"mcp.json: {e}") from None
+            servers = []
+            mcp_json_err = e
         shipped_names = {c.name for c in servers}
         user_configs = [c for c in UserMcps.load(h.config.vault_root).to_server_configs(saved) if c.name not in shipped_names]
         config = next((c for c in [*servers, *user_configs] if c.name == name), None)
+        if config is None and mcp_json_err is not None:
+            raise HTTPException(422, f"mcp.json: {mcp_json_err}") from None
         if config is None or h.mcps is None:
             raise HTTPException(404, f"no MCP server named {name}")
         await h.mcps.reconnect(config)
@@ -179,6 +183,10 @@ def ops_router(
     async def add_remote_mcp(body: RemoteMcpCreateIn) -> dict[str, Any]:
         saved_keys = McpKeys.load(h.config.vault_root)
         try:
+            existing_user = UserMcps.load(h.config.vault_root, strict=True)
+        except RemoteMcpError as e:
+            raise HTTPException(409, str(e)) from None
+        try:
             shipped = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=saved_keys.servers)
         except ValueError:
             shipped = []
@@ -188,6 +196,8 @@ def ops_router(
             url = validate_remote_url(body.url)
         except RemoteMcpError as e:
             raise HTTPException(422, str(e)) from None
+        if name in existing_user.servers:
+            raise HTTPException(409, f"A custom remote MCP server named {name!r} already exists. Remove it first to replace it.")
         token = (body.token or "").strip()
         if token and any(ch.isspace() or ord(ch) < 32 for ch in token):
             raise HTTPException(422, "Token must not contain spaces or line breaks.")
@@ -198,9 +208,13 @@ def ops_router(
             auth_required=bool(body.auth_required or token),
             use=body.use.strip(),
         )
-        UserMcps.load(h.config.vault_root).with_server(entry).save(h.config.vault_root)
+        existing_user.with_server(entry).save(h.config.vault_root)
         if token:
-            saved_keys.with_keys(name, {REMOTE_TOKEN_VAR: token}).save(h.config.vault_root)
+            try:
+                saved_keys.with_keys(name, {REMOTE_TOKEN_VAR: token}).save(h.config.vault_root)
+            except Exception:
+                existing_user.save(h.config.vault_root)
+                raise
         h.ledger.append(
             Kind.settings, "", "", event="remote_mcp_added", server=name,
             transport=entry.transport, auth_required=entry.auth_required,
@@ -211,7 +225,10 @@ def ops_router(
 
     @r.patch("/mcps/remote/{name}")
     async def update_remote_mcp(name: str, body: RemoteMcpPatchIn) -> dict[str, Any]:
-        store = UserMcps.load(h.config.vault_root)
+        try:
+            store = UserMcps.load(h.config.vault_root, strict=True)
+        except RemoteMcpError as e:
+            raise HTTPException(409, str(e)) from None
         cur = store.servers.get(name)
         if cur is None:
             raise HTTPException(404, f"no user remote MCP server named {name}")
@@ -231,11 +248,18 @@ def ops_router(
 
     @r.delete("/mcps/remote/{name}")
     async def delete_remote_mcp(name: str) -> dict[str, Any]:
-        store = UserMcps.load(h.config.vault_root)
+        try:
+            store = UserMcps.load(h.config.vault_root, strict=True)
+        except RemoteMcpError as e:
+            raise HTTPException(409, str(e)) from None
         if name not in store.servers:
             raise HTTPException(404, f"no user remote MCP server named {name}")
         store.without_server(name).save(h.config.vault_root)
-        McpKeys.load(h.config.vault_root).without_key(name, REMOTE_TOKEN_VAR).save(h.config.vault_root)
+        try:
+            McpKeys.load(h.config.vault_root).without_key(name, REMOTE_TOKEN_VAR).save(h.config.vault_root)
+        except Exception:
+            store.save(h.config.vault_root)
+            raise
         if h.mcps is not None:
             await h.mcps.remove(name)
         h.ledger.append(Kind.settings, "", "", event="remote_mcp_removed", server=name)

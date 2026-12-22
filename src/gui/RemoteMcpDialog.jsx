@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -38,8 +38,10 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
   const [name, setName] = useState('');
   const [use, setUse] = useState('');
   const [error, setError] = useState('');
+  const reqSeq = useRef(0);
 
   useEffect(() => {
+    reqSeq.current += 1;
     if (!open) return;
     setUrl('');
     setProbing(false);
@@ -58,11 +60,13 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
     if (e) e.preventDefault();
     const trimmed = url.trim();
     if (!trimmed) { setError('Enter a remote MCP server URL.'); return; }
+    const seq = ++reqSeq.current;
     setError('');
     setProbing(true);
     setTested(null);
     try {
       const res = await api.probeRemoteMcp({ url: trimmed, transport: 'auto', test: false });
+      if (reqSeq.current !== seq) return;
       setProbe(res);
       if (res.transport) setTransport(res.transport);
       if (res.suggested_name && !name) setName(res.suggested_name);
@@ -71,14 +75,16 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
         // No auth required: run a live handshake/list_tools check so the user sees discovered tools right away.
         try {
           const check = await api.probeRemoteMcp({ url: trimmed, transport: res.transport || 'streamable_http', test: true });
+          if (reqSeq.current !== seq) return;
           setTested(check);
         } catch { /* initial probe already succeeded */ }
       }
     } catch (err) {
+      if (reqSeq.current !== seq) return;
       setProbe(null);
       setError(err?.message || 'Could not probe that URL.');
     } finally {
-      setProbing(false);
+      if (reqSeq.current === seq) setProbing(false);
     }
   }
 
@@ -89,29 +95,33 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
       setError('Enter your bearer token before testing the connection.');
       return;
     }
+    const seq = ++reqSeq.current;
     setError('');
     setTesting(true);
     try {
       const res = await api.probeRemoteMcp({
         url: trimmed,
-        token: token.trim() || null,
+        token: probe?.auth_required ? (token.trim() || null) : null,
         transport,
         test: true,
       });
+      if (reqSeq.current !== seq) return;
       setTested(res);
       if (!res.ok) setError(res.error || 'Connection test failed.');
     } catch (err) {
+      if (reqSeq.current !== seq) return;
       setTested({ ok: false, error: err?.message || 'Connection test failed.', tools: [] });
       setError(err?.message || 'Connection test failed.');
     } finally {
-      setTesting(false);
+      if (reqSeq.current === seq) setTesting(false);
     }
   }
 
   async function handleSave() {
     const cleanName = name.trim().toLowerCase();
     if (!cleanName) { setError('Enter a server name.'); return; }
-    if (probe?.auth_required && !token.trim()) {
+    const needsAuth = Boolean(probe?.auth_required);
+    if (needsAuth && !token.trim()) {
       setError('This server requires authentication. Enter your token first.');
       return;
     }
@@ -122,8 +132,8 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
         name: cleanName,
         url: url.trim(),
         transport,
-        auth_required: Boolean(probe?.auth_required || token.trim()),
-        token: token.trim() || null,
+        auth_required: needsAuth,
+        token: needsAuth ? (token.trim() || null) : null,
         use: use.trim(),
       });
       onAdded(updated, cleanName);
@@ -167,7 +177,9 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
                       value={url}
                       disabled={probing || testing || saving}
                       onChange={(e, v) => {
+                        reqSeq.current += 1;
                         setUrl(v.value);
+                        setToken('');
                         setProbe(null);
                         setTested(null);
                         setError('');
@@ -213,7 +225,7 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
                       aria-label="Transport"
                       value={transport}
                       disabled={testing || saving}
-                      onChange={e => { setTransport(e.target.value); setTested(null); }}
+                      onChange={e => { reqSeq.current += 1; setTransport(e.target.value); setTested(null); }}
                     >
                       <option value="streamable_http">Streamable HTTP</option>
                       <option value="sse">HTTP+SSE</option>
@@ -234,7 +246,7 @@ export default function RemoteMcpDialog({ open, api, online, onAdded, onClose })
                           placeholder="Paste your access token"
                           value={token}
                           disabled={testing || saving}
-                          onChange={(e, v) => { setToken(v.value); setTested(null); setError(''); }}
+                          onChange={(e, v) => { reqSeq.current += 1; setToken(v.value); setTested(null); setError(''); }}
                         />
                         <Button
                           appearance="secondary"

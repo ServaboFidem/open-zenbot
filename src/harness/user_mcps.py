@@ -30,6 +30,7 @@ TOKEN_VAR = "AUTH_TOKEN"
 TRANSPORTS = ("streamable_http", "sse")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 PROBE_TIMEOUT = 10.0
+MAX_PROBE_BYTES = 65_536
 
 _INIT_PAYLOAD: dict[str, Any] = {
     "jsonrpc": "2.0",
@@ -64,12 +65,18 @@ def validate_remote_url(url: str) -> str:
         raise RemoteMcpError("Enter a remote MCP server URL.")
     if any(ch.isspace() or ord(ch) < 32 for ch in raw):
         raise RemoteMcpError("URL must not contain spaces or control characters.")
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+        hostname = parsed.hostname
+        username = parsed.username
+        password = parsed.password
+    except ValueError as e:
+        raise RemoteMcpError(f"Invalid URL: {e}") from None
     if parsed.scheme not in ("http", "https"):
         raise RemoteMcpError("Only remote http:// or https:// MCP server URLs are supported.")
-    if not parsed.hostname:
+    if not hostname:
         raise RemoteMcpError("Enter a valid http:// or https:// URL with a host name.")
-    if parsed.username or parsed.password:
+    if username or password:
         raise RemoteMcpError("Do not put credentials in the URL; enter your token separately.")
     return raw
 
@@ -96,13 +103,26 @@ class UserMcps:
     servers: dict[str, RemoteMcpEntry] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, vault_root: Path) -> "UserMcps":
+    def load(cls, vault_root: Path, *, strict: bool = False) -> "UserMcps":
+        path = settings_dir(vault_root) / FILE
         try:
-            raw = json.loads((settings_dir(vault_root) / FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return cls()
+        except OSError as e:
+            if strict:
+                raise RemoteMcpError(f"Could not read {FILE}: {e}") from None
+            return cls()
+        try:
+            raw = json.loads(text)
+        except ValueError as e:
+            if strict:
+                raise RemoteMcpError(f"{FILE} is not valid JSON ({e}); fix or remove it before saving changes.") from None
             return cls()
         servers = raw.get("servers") if isinstance(raw, dict) else None
         if not isinstance(servers, dict):
+            if strict:
+                raise RemoteMcpError(f"{FILE} has an unexpected structure; fix or remove it before saving changes.")
             return cls()
         out: dict[str, RemoteMcpEntry] = {}
         for name, spec in servers.items():
@@ -197,35 +217,52 @@ def _parse_init_json(text: str) -> dict[str, Any] | None:
     return None
 
 
+async def _read_bounded(r: httpx.Response, limit: int = MAX_PROBE_BYTES) -> str:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in r.aiter_bytes():
+        if not chunk:
+            continue
+        remaining = limit - total
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        total += min(len(chunk), remaining)
+        if total >= limit:
+            break
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
 async def _probe_streamable_http(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> dict[str, Any]:
     req_headers = {
         **headers,
         "Accept": "application/json, text/event-stream",
         "Content-Type": "application/json",
     }
-    r = await client.post(url, json=_INIT_PAYLOAD, headers=req_headers)
-    if r.status_code in (401, 403):
-        return {
-            "status": "auth_required",
-            "transport": "streamable_http",
-            "http_status": r.status_code,
-        }
-    if r.status_code in (404, 405):
-        return {"status": "not_supported", "http_status": r.status_code}
-    if r.status_code >= 400:
-        return {"status": "error", "http_status": r.status_code, "error": f"Server returned HTTP {r.status_code}."}
-    ctype = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if ctype in ("application/json", "text/event-stream"):
-        parsed = _parse_init_json(r.text)
-        if parsed and ("result" in parsed or "jsonrpc" in parsed):
-            result = parsed.get("result") if isinstance(parsed.get("result"), dict) else {}
-            info = result.get("serverInfo") if isinstance(result.get("serverInfo"), dict) else {}
+    async with client.stream("POST", url, json=_INIT_PAYLOAD, headers=req_headers) as r:
+        if r.status_code in (401, 403):
             return {
-                "status": "ok",
+                "status": "auth_required",
                 "transport": "streamable_http",
-                "server_info": str(info.get("name") or ""),
+                "http_status": r.status_code,
             }
-    return {"status": "not_supported", "http_status": r.status_code}
+        if r.status_code in (404, 405):
+            return {"status": "not_supported", "http_status": r.status_code}
+        if r.status_code >= 400:
+            return {"status": "error", "http_status": r.status_code, "error": f"Server returned HTTP {r.status_code}."}
+        ctype = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if ctype in ("application/json", "text/event-stream"):
+            body = await _read_bounded(r)
+            parsed = _parse_init_json(body)
+            if parsed and "result" in parsed and "error" not in parsed:
+                result = parsed.get("result") if isinstance(parsed.get("result"), dict) else {}
+                info = result.get("serverInfo") if isinstance(result.get("serverInfo"), dict) else {}
+                return {
+                    "status": "ok",
+                    "transport": "streamable_http",
+                    "server_info": str(info.get("name") or ""),
+                }
+        return {"status": "not_supported", "http_status": r.status_code}
 
 
 async def _probe_sse(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> dict[str, Any]:
@@ -247,9 +284,11 @@ async def _probe_sse(client: httpx.AsyncClient, url: str, headers: dict[str, str
                         return True
                 return False
 
-            await asyncio.wait_for(_first_event(), timeout=3.0)
+            got_event = await asyncio.wait_for(_first_event(), timeout=3.0)
         except asyncio.TimeoutError:
-            pass
+            got_event = False
+        if not got_event:
+            return {"status": "not_supported", "http_status": r.status_code}
         return {"status": "ok", "transport": "sse", "server_info": ""}
 
 
@@ -298,8 +337,19 @@ async def probe_remote_mcp(
         detected: dict[str, Any] | None = None
         if transport in ("auto", "streamable_http"):
             res = await _probe_streamable_http(client, clean_url, headers)
-            if res["status"] in ("ok", "auth_required"):
+            if res["status"] == "ok":
                 detected = res
+            elif res["status"] == "auth_required":
+                detected = res
+                if transport == "auto":
+                    # An HTTP+SSE endpoint behind auth middleware can reject POST with 401/403 too;
+                    # probe GET SSE so an unauthenticated SSE endpoint or /sse path isn't misclassified.
+                    sse_res = await _probe_sse(client, clean_url, headers)
+                    if sse_res["status"] == "ok" or (
+                        sse_res["status"] == "auth_required"
+                        and urlparse(clean_url).path.rstrip("/").endswith("/sse")
+                    ):
+                        detected = sse_res
             elif transport == "streamable_http":
                 return {
                     "ok": False,
@@ -370,7 +420,10 @@ async def probe_remote_mcp(
 
 def suggest_name(url: str) -> str:
     """Derive a clean default server slug from a remote URL's hostname."""
-    host = (urlparse(url).hostname or "remote-mcp").lower()
+    try:
+        host = (urlparse(url).hostname or "remote-mcp").lower()
+    except ValueError:
+        host = "remote-mcp"
     host = re.sub(r"^www\.", "", host)
     stem = host.split(".")[0] or "remote-mcp"
     slug = re.sub(r"[^a-z0-9_-]+", "-", stem).strip("-_")

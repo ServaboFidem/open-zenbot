@@ -7,9 +7,10 @@ const read = name => readFileSync(new URL(`../../src/gui/${name}`, import.meta.u
 test('Settings > MCP servers shows a prominent Add remote MCP server button in the upper right header', () => {
   const app = read('app.jsx');
   assert.ok(app.includes("settingsTab === 'mcps' && <Button appearance=\"primary\" size=\"large\""));
-  assert.ok(app.includes('>Add remote MCP server</Button>'));
+  assert.ok(app.includes('onClick={() => setRemoteMcpOpen(true)}>Add remote MCP server</Button>'));
   assert.ok(app.includes('<RemoteMcpDialog'));
   assert.ok(app.includes('api.removeRemoteMcp(m.name)'));
+  assert.ok(app.includes('prev[m.name] && updated[m.name]'));
 });
 
 test('api.js exposes probe, add, update, and remove remote MCP endpoints', () => {
@@ -34,4 +35,6 @@ test('RemoteMcpDialog supports URL probing, Streamable HTTP / HTTP+SSE, bearer t
   assert.ok(dlg.includes('Edit hint'));
   assert.ok(dlg.includes('Save hint'));
   assert.ok(dlg.includes('ctx.api.updateRemoteMcp'));
+  assert.ok(dlg.includes("setToken('')"));
+  assert.ok(dlg.includes('reqSeq.current'));
 });

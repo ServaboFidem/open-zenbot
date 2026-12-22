@@ -12,8 +12,9 @@ import pytest
 
 from src.harness.api import Harness, create_app
 from src.harness.config import HarnessConfig
-from src.harness.mcp_client import McpRegistry
+from src.harness.mcp_client import McpRegistry, ServerConfig
 from src.harness.mcp_keys import McpKeys
+from src.harness.tools import ToolRunner
 from src.harness.user_mcps import (
     FILE as USER_MCPS_FILE,
     TOKEN_VAR,
@@ -38,7 +39,15 @@ from .conftest import TEST_TOKEN
 def test_validate_remote_url_allows_only_clean_http_https():
     assert validate_remote_url("https://mcp.example.com/mcp") == "https://mcp.example.com/mcp"
     assert validate_remote_url("http://127.0.0.1:9000/sse") == "http://127.0.0.1:9000/sse"
-    for bad in ("", "file:///etc/passwd", "stdio://foo", "ftp://example.com/mcp", "https://user:pass@example.com/mcp", "https://bad url/mcp"):
+    for bad in (
+        "",
+        "file:///etc/passwd",
+        "stdio://foo",
+        "ftp://example.com/mcp",
+        "https://user:pass@example.com/mcp",
+        "https://bad url/mcp",
+        "http://[::1",
+    ):
         with pytest.raises(RemoteMcpError):
             validate_remote_url(bad)
 
@@ -147,6 +156,87 @@ async def test_probe_handles_ssl_failure_via_http_failures():
     assert "SSLError" in res["error"]
 
 
+async def test_probe_rejects_jsonrpc_error_and_empty_sse():
+    def err_handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "Invalid"}})
+        return httpx.Response(200, content=b"", headers={"content-type": "text/event-stream"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as client:
+        res = await probe_remote_mcp("https://broken.example.com/mcp", http_client=client)
+    assert res["ok"] is False
+    assert res["transport"] is None
+
+
+async def test_probe_falls_back_to_sse_when_post_returns_401():
+    def auth_sse_handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(401)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(auth_sse_handler)) as client:
+        res = await probe_remote_mcp("https://sse.example.com/sse", http_client=client)
+    assert res["ok"] is False
+    assert res["auth_required"] is True
+    assert res["transport"] == "sse"
+
+    def open_sse_handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
+            return httpx.Response(403)
+        return httpx.Response(
+            200,
+            content=b"event: endpoint\ndata: /messages\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(open_sse_handler)) as client:
+        res2 = await probe_remote_mcp("https://sse.example.com/events", http_client=client)
+    assert res2["ok"] is True
+    assert res2["transport"] == "sse"
+    assert res2["auth_required"] is False
+
+
+def test_user_mcps_strict_load_refuses_corrupt_json(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    path = settings_dir(vault) / USER_MCPS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not valid json", encoding="utf-8")
+
+    # Non-strict startup load degrades gracefully; strict write-path load raises
+    assert UserMcps.load(vault).servers == {}
+    with pytest.raises(RemoteMcpError):
+        UserMcps.load(vault, strict=True)
+
+
+async def test_mcp_registry_set_use_replaces_catalog_and_remove_unregisters():
+    cfg = ServerConfig(
+        name="custom-remote",
+        url="https://mcp.example.com/mcp",
+        use="Original hint.",
+        transport_kind="streamable_http",
+        user_defined=True,
+    )
+    reg = McpRegistry([cfg])
+    tools = ToolRunner()
+    catalog = Catalog()
+    reg._tools, reg._catalog = tools, catalog
+    srv = reg._servers["custom-remote"]
+    srv.state = "connected"
+    srv.tools = ["ping"]
+    srv.listed = [type("_Tool", (), {"name": "ping", "description": "Ping", "input_schema": {"type": "object", "properties": {}}})()]
+    reg._register_safely(srv)
+
+    assert "custom-remote.ping" in tools.names()
+    assert [e.use for e in catalog.mcps() if e.ref == "custom-remote"] == ["Original hint."]
+
+    assert reg.set_use("custom-remote", "Updated routing hint.") is True
+    assert [e.use for e in catalog.mcps() if e.ref == "custom-remote"] == ["Updated routing hint."]
+
+    assert await reg.remove("custom-remote") is True
+    assert "custom-remote" not in reg.status()
+    assert "custom-remote.ping" not in tools.names()
+    assert [e for e in catalog.mcps() if e.ref == "custom-remote"] == []
+
+
 # -- HTTP routes ----------------------------------------------------------
 
 
@@ -203,6 +293,20 @@ async def test_remote_mcp_routes_add_list_and_delete(tmp_path: Path, monkeypatch
 
         # Persisted in vault-settings/user_mcps.json (no secret) + mcp_keys.json (secret)
         assert "my-remote" in UserMcps.load(vault).servers
+        assert McpKeys.load(vault).for_server("my-remote") == {TOKEN_VAR: "tok-super-secret-9876"}
+
+        # Reusing an existing custom server name is rejected (409) without overwriting token/URL
+        dup = await client.post(
+            "/mcps/remote",
+            json={
+                "name": "my-remote",
+                "url": "https://other.example.com/mcp",
+                "transport": "streamable_http",
+                "auth_required": False,
+            },
+        )
+        assert dup.status_code == 409
+        assert UserMcps.load(vault).servers["my-remote"].url == "https://mcp.example.com/mcp"
         assert McpKeys.load(vault).for_server("my-remote") == {TOKEN_VAR: "tok-super-secret-9876"}
 
         # Edit usage hint in-place without dropping the token

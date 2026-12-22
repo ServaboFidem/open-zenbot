@@ -275,6 +275,7 @@ class McpRegistry:
         s.config.use = use
         s.use = use or f"Tools from the {name} MCP server."
         if s.state == "connected" and self._catalog is not None:
+            self._catalog.remove_mcp(name)
             self._catalog.add_mcp(CatalogEntry(kind="mcp", name=name, use=s.use, inputs=list(s.tools), ref=name))
         return True
 
