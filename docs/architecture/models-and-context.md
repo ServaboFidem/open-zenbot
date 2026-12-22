@@ -551,3 +551,17 @@ The user's own Stop stays `stopped` with no wrap-up. Every new POST takes a requ
 network. Tests: `tests/test_stop_diagnosis.py`, `tests/test_stop_routes.py`, the cut-short cases in
 `tests/test_task_loop.py`, `test_supervisor.py`, `test_conversations.py`, `test_scheduler.py`, `test_rooms.py`,
 `test_studio_helpers.py` and `test_turn_notes.py`; GUI `tests/gui/actions.test.mjs` and `api.test.mjs`.
+
+## Token streaming, parallel tools & token-calibrated compaction
+
+- **Provider SSE streaming.** `OpenRouterProvider.complete_stream()` streams assistant text deltas over SSE while
+  accumulating tool calls and usage. `TaskLoop` publishes ephemeral token events on the session's live event stream so
+  the GUI renders replies live as they arrive without writing partial tokens to the durable ledger. Providers without
+  `complete_stream` fall back transparently to `complete()`.
+- **Bounded parallel tool execution.** When a model turn emits multiple independent tool calls, `TaskLoop` runs
+  non-approval-gated calls concurrently under a bounded semaphore (preserving deterministic result order matching the
+  model's tool-call IDs), while approval-gated calls pause and serialize cleanly.
+- **Provider-calibrated token compaction.** `src/context/compaction.py` tracks token budgets calibrated from the
+  provider's reported `usage.prompt_tokens` (falling back to character-based estimates before the first usage report)
+  so long tasks compact reliably before hitting the model's context ceiling. Tests: `tests/test_streaming_and_parallel.py`,
+  `tests/test_compaction_budget.py`.

@@ -140,3 +140,36 @@ runtime) declares it in its `mcp.json` entry as `requires`, a list of objects.
 - macOS and Windows install paths are untested on a real host.
 - Tests: `tests/test_host_deps.py`, `tests/test_mcp_client_requires.py`,
   `tests/test_tool_paths.py`.
+
+## User-added remote MCP servers
+
+In addition to `mcp.json`, the owner can add remote HTTP(S) MCP servers directly from **Settings > MCP servers**
+without editing `mcp.json` or restarting the harness (`src/harness/user_mcps.py`, `src/harness/ops_routes.py`,
+`src/gui/RemoteMcpDialog.jsx`). Local stdio commands are never accepted through this flow.
+
+- **Where things live.** Non-secret server metadata (`url`, `transport`: `"streamable_http"` or `"sse"`,
+  `auth_required`, and routing hint `use`) lives in `vault-settings/user_mcps.json` (`UserMcps`, tmp-then-replace).
+  Bearer tokens live in owner-only `vault-settings/mcp_keys.json` under the server's name and key `AUTH_TOKEN`
+  (`TOKEN_VAR`), registered with the exclusion filter, never written to `user_mcps.json`, and never returned to the GUI.
+  Write routes (`POST`/`PATCH`/`DELETE /mcps/remote`) load with `strict=True` (returning 409 on corrupt JSON rather
+  than overwriting) and roll back `user_mcps.json` if `McpKeys.save()` fails.
+- **Probing & LAN/Tailscale HTTP.** `POST /mcps/remote/probe` validates `http://` or `https://` URLs (rejecting
+  credentials in URLs, control chars, and malformed bracketed hosts), streams Streamable HTTP `initialize` responses
+  with a 64 KiB cap (`MAX_PROBE_BYTES`) requiring `"result" in parsed and "error" not in parsed`, falls back to GET
+  HTTP+SSE (verifying an `event:`/`data:` line arrives before timeout, and checking GET SSE when POST returns 401/403
+  in `auto` mode), and optionally runs a live `initialize` + `list_tools` check (`verify_tools=True`). Plain `http://`
+  and private/Tailscale addresses are intentionally allowed so self-hosted MCP servers on LAN or Tailscale work out of
+  the box.
+- **Live lifecycle & routing hints.**
+  - `POST /mcps/remote` rejects shipped names (422) and duplicate custom names (409, preventing token reuse across
+    URLs), saves metadata + token, and connects live via `reconnect_mcp` (which falls back to user servers even if
+    `mcp.json` fails to parse).
+  - `PATCH /mcps/remote/{name}` updates `use` on disk and calls `McpRegistry.set_use()`, which removes and re-adds the
+    server's catalog entry so the decider immediately routes with the new hint without reconnecting.
+  - `DELETE /mcps/remote/{name}` removes config, clears `AUTH_TOKEN` from `mcp_keys.json`, and calls
+    `McpRegistry.remove()` to close the session and unregister tools and catalog entries.
+- **GUI.** `RemoteMcpDialog.jsx` guides URL probe -> transport/auth detection -> bearer token + live connection test ->
+  save, clearing `token` on URL change and guarding async requests with a monotonic `reqSeq` ref. `RemoteMcpUseEditor`
+  edits `use` inline and merges only the updated server entry into `mcps` state.
+- **Tests:** `tests/test_user_remote_mcps.py`, `tests/test_provider_registry.py` (`harness/user_mcps.py` allowlisted
+  as a non-LLM `httpx` caller), and `tests/gui/remote-mcp.test.mjs`.

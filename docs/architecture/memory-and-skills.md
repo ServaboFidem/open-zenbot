@@ -506,3 +506,47 @@ Tests: `tests/skilltuner/` (`test_settings.py`, `test_casemark.py`, `test_repos.
 the SkillTuner cases in `tests/test_dream.py`, `tests/test_skill_folders.py`, `tests/test_bot_prompts.py`,
 `tests/test_rooms.py`, `tests/test_orchestrator.py`, `tests/test_recorder.py`, `tests/test_allowed_folders.py` and
 `tests/test_provider_registry.py`; GUI `tests/gui/skilltuner.test.mjs` and `settings-index.test.mjs`.
+
+## PromptTuner
+
+While ZenBot dreams (or on demand via **Check now**), PromptTuner reviews quiet one-to-one bot conversations and
+proposes concise, approval-gated additions to a bot's instructions (`src/prompttuner/`, bot prompt
+`bot-prompts/prompt-tuner.md`). No bot prompt is ever modified until the owner explicitly reviews and approves a
+suggestion in Settings > Memory > Prompt refinements.
+
+- **The bot flag.** `tunes_prompts: true` is set only in `bot-prompts/prompt-tuner.md` (`BotPrompt.tunes_prompts`,
+  `Bot.tunes_prompts`). `bot_prompts.parse` refuses combining it with `studio`, `places`, `closed`, `narrates`,
+  `tunes_skills`, `skills`, `mcps`, or `always_skills`. `Bot.asked_directly` (`narrates or tunes_skills or
+  tunes_prompts`) prevents it from taking tasks (409), joining rooms, running routines, or being offered skills
+  (including in SkillTuner's `offeredBots` UI filter). It appears on the Bots page so the owner can assign it a model
+  of its own; otherwise it uses the dreaming model without `response_format` (never the chat model).
+- **Where things live.**
+  - Switch: `vault-settings/prompttuner.json` (`PromptTunerSettings`: `enabled`, default `false`).
+  - State: `<vault>-ledger/prompttuner.json` (`PromptTunerState`, tmp-then-replace; damaged files move to `.bad`):
+    per-conversation read marks, daily batch/suggestion counts, daily pause date, last pass timestamp/error, and
+    `known` fingerprints (`sha256(bot_id + normalized addition)`) marked `suggested`, `approved`, or `rejected` so
+    rejected or already-applied tweaks are never re-proposed.
+  - Suggestions: `<vault>-prompttuner/<id>.json` (`PromptSuggestionStore`, `vault_settings.prompt_tuner_dir`, listed
+    in `allowed_folders.private_folders` so no bot can read or forge suggestions). At most 20 pending (`PENDING_MAX`).
+- **When and how it runs.** Runs as a third job in `Dreamer.dream()` (after fact extraction and SkillTuner on
+  automatic passes when not interrupted and not systemic), or on demand via `POST /prompttuner/run` (`Dreamer.start_prompt_tuner()`).
+  Requires both `Dreamer.ready()` and `PromptTuner.ready()`. Reads quiet (`QUIET_S`) one-to-one bot conversations
+  (`conv.kind == "bot"`, skipping `asked_directly` bots), using only `Exchange.user` (filtered through `_tuner_clean`)
+  plus the target bot's current instructions (also checked through `_tuner_clean` and omitted if refused) and high-level
+  failure/cut-short counts. Caps: `BATCHES_PER_PASS = 3`, `BATCHES_PER_DAY = 3`, `SUGGESTIONS_PER_DAY = 3`,
+  `MAX_PER_BATCH = 2`. Rechecks `may_go()` immediately after the guarded model call before queuing proposals, checks
+  existing pending fingerprints on restart, and only advances the conversation mark on malformed JSON (`ValueError`),
+  leaving transient model timeouts/errors unadvanced for retry.
+- **Deterministic approval.** Suggestions store `title` (<=100 chars), `reason` (<=300 chars), and `addition` (<=1000
+  chars). Approving (`POST /prompttuner/suggestions/{id}/approve`, with optional owner edit to `addition`) appends the
+  addition deterministically (`append_addition`, idempotent so retries never duplicate it) without deleting existing
+  instructions, persists the bot to `<vault>-bots/<bot_id>.md` (rolling back `bot.instructions` if persistence fails),
+  deletes the pending suggestion, and records the fingerprint as `approved`. Shipped `bot-prompts/` stays read-only.
+- **Routes & GUI.** `src/prompttuner/routes.py` under `/prompttuner` (`GET /status`, `PUT /settings`, `POST /run`,
+  `GET /suggestions`, `POST /suggestions/{id}/approve`, `POST /suggestions/{id}/reject`; every POST takes a required
+  JSON body). `PromptTunerSection.jsx` + `prompttuner.js` render under Settings > Memory > Prompt refinements with
+  `createLatest()` polling guards, editable proposed additions, Current vs. After approval previews, and Approve/Reject
+  controls. Ledger entries use `Kind.prompttuner` with IDs/counts only (never message or prompt text).
+- **Packaging & tests.** `src/prompttuner` is shipped in `electron-builder.yml` `extraResources`. Tests:
+  `tests/test_prompttuner.py`, `tests/test_allowed_folders.py`, GUI `tests/gui/prompttuner.test.mjs` and
+  `tests/gui/packaging.test.mjs`.
