@@ -43,9 +43,20 @@ CONTINUE_TEXT = "Continue the protected task. The summary above covers the earli
 RETRY_WAITS = (300.0, 900.0, 1800.0)  # seconds before the next try, after the 1st, 2nd and 3rd or later failure in a row
 
 
+def _env_float(name: str, default: float, lo: float = 0.2, hi: float = 0.95) -> float:
+    try:
+        v = float(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return max(lo, min(hi, v))
+
+
 @dataclass
 class CompactionConfig:
     budget_chars: int = field(default_factory=lambda: int(os.environ.get("ZEN_CONTEXT_BUDGET_CHARS", "120000")))
+    # optional explicit token ceiling (0: derive from the active model's context window * budget_ratio, else fall back to budget_chars)
+    budget_tokens: int = field(default_factory=lambda: int(os.environ.get("ZEN_CONTEXT_BUDGET_TOKENS", "0")))
+    budget_ratio: float = field(default_factory=lambda: _env_float("ZEN_CONTEXT_BUDGET_RATIO", 0.75))
     keep_recent_turns: int = field(default_factory=lambda: int(os.environ.get("ZEN_KEEP_RECENT_TURNS", "6")))
     # a conversation's history (summary plus exchanges) past this folds into its summary, all but the last `keep` exchanges
     conversation_budget_chars: int = field(default_factory=lambda: int(os.environ.get("ZEN_CONVERSATION_BUDGET_CHARS", "60000")))
@@ -65,8 +76,11 @@ def is_summary(m: Message) -> bool:
     return m.role == "system" and m.content.startswith(SUMMARY_HEADER)
 
 
+IMAGE_CHAR_EQUIV = 4000  # ~1,000 tokens per attached image when estimating prompt size
+
+
 def message_chars(m: Message) -> int:
-    n = len(m.content)
+    n = len(m.content) + len(m.images) * IMAGE_CHAR_EQUIV
     for c in m.tool_calls:
         n += len(c.name) + len(json.dumps(c.arguments))
     return n
@@ -74,6 +88,18 @@ def message_chars(m: Message) -> int:
 
 def context_chars(messages: list[Message]) -> int:
     return sum(message_chars(m) for m in messages)
+
+
+def estimate_tokens(messages: list[Message], *, last_prompt_tokens: int = 0, last_prompt_chars: int = 0) -> int:
+    """Calibrated token estimate for `messages` using the provider's last observed `prompt_tokens` and char count.
+    Returns 0 when no observed token count is available (callers fall back to `budget_chars`)."""
+    if last_prompt_tokens <= 0 or last_prompt_chars <= 0:
+        return 0
+    current = context_chars(messages)
+    chars_per_token = max(0.5, min(6.0, last_prompt_chars / last_prompt_tokens))
+    if current >= last_prompt_chars:
+        return last_prompt_tokens + int((current - last_prompt_chars) / chars_per_token)
+    return max(1, int(current / chars_per_token))
 
 
 def cut_index(messages: list[Message], keep: int, start: int) -> int:
@@ -121,9 +147,15 @@ class Compactor:
         bot_id: str,
         session_id: str,
         summary: str = "",
+        prompt_tokens: int = 0,
+        token_budget: int = 0,
+        reserved_chars: int = 0,
     ) -> CompactResult:
         size = context_chars(messages)
-        if size <= self.config.budget_chars:
+        effective_token_budget = token_budget if token_budget > 0 else self.config.budget_tokens
+        over_tokens = effective_token_budget > 0 and prompt_tokens > effective_token_budget
+        over_chars = size > self.config.budget_chars
+        if not over_tokens and not over_chars:
             return CompactResult(messages, summary, compacted=False)
 
         head = messages[:1] if messages and messages[0].role == "system" and not is_pinned(messages[0]) else []
@@ -133,8 +165,17 @@ class Compactor:
         fixed = head + [Message("system", block.render()), Message("system", SUMMARY_HEADER + "\n" + summary), Message("user", CONTINUE_TEXT)]
         keep = max(1, self.config.keep_recent_turns)
         cut = cut_index(messages, keep, body_start)
+        char_cap = self.config.budget_chars
+        if effective_token_budget > 0 and prompt_tokens > 0:
+            total_chars = size + max(0, reserved_chars)
+            chars_per_token = max(0.5, min(6.0, total_chars / prompt_tokens))
+            char_cap = min(char_cap, max(0, int(effective_token_budget * chars_per_token) - max(0, reserved_chars)))
+        # Reserve room for the new summary on the first compaction (when `summary` is empty)
+        # for real budgets (>= 8k chars), without perturbing tiny synthetic budgets.
+        summary_reserve = max(len(summary), 2000 if char_cap >= 8000 else 0)
+        fixed_chars = context_chars(fixed) - len(summary) + summary_reserve
         # shrink the kept window until the result fits; one whole turn is the floor
-        while keep > 1 and context_chars(fixed) + context_chars(messages[cut:]) > self.config.budget_chars:
+        while keep > 1 and fixed_chars + context_chars(messages[cut:]) > char_cap:
             keep -= 1
             cut = cut_index(messages, keep, body_start)
         old = [m for m in messages[body_start:cut] if not is_pinned(m) and not is_summary(m)]
@@ -166,9 +207,11 @@ class Compactor:
         if messages[cut].role != "user":
             out.append(Message("user", CONTINUE_TEXT))  # chat backends expect a user turn before the first assistant turn
         out += messages[cut:]
+        token_meta = {"prompt_tokens": prompt_tokens, "token_budget": effective_token_budget} if over_tokens else {}
         self.ledger.append(
             "compaction", bot_id, session_id, ok=True, before=len(messages), after=len(out), chars=size,
             chars_after=context_chars(out), summary_chars=len(new_summary), folded=fitted.folded, kept_turns=keep,
+            **token_meta,
             **fit_fields(fitted),
         )
         notify(self.on_success)

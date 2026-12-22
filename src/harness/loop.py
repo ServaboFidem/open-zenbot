@@ -16,7 +16,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from src.context.compaction import context_chars, is_summary
+from src.context.compaction import context_chars, estimate_tokens, is_summary
 from src.context.protected import ProtectedBlock
 from src.memory.ledger import Kind, Ledger
 from src.providers import tracing
@@ -95,6 +95,8 @@ class Session:
     pinned_skills: list[str] = field(default_factory=list)  # skill slugs a routine forces; the selector is skipped
     design: str = ""  # the conversation's design system block, appended to the context after the note
     note: str = ""  # the bot's turn note from its last turn in this conversation: read into the context and the route
+    last_prompt_tokens: int = 0  # provider-reported prompt_tokens from the last completion (for token-based compaction)
+    last_prompt_chars: int = 0  # char size of session.messages when last_prompt_tokens was recorded
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
     def to_dict(self, redact=None) -> dict[str, Any]:
@@ -151,6 +153,7 @@ class TaskLoop:
         on_provider_error: "Callable[[Bot, ProviderError], None] | None" = None,
         max_parallel_tools: int = 8,
         on_delta: "Callable[[str, str, str], None] | None" = None,
+        context_window_for: "Callable[[Bot], int | None] | None" = None,
     ) -> None:
         self.provider = provider
         self.model_for = model_for  # a bot's own provider and model (Edit bot); None or (provider, None): the chat model
@@ -171,6 +174,7 @@ class TaskLoop:
         self.on_provider_error = on_provider_error  # told of each failed request (a model OpenRouter dropped may show here)
         self.max_parallel_tools = max(1, max_parallel_tools)
         self.on_delta = on_delta  # (session_id, bot_id, text_delta) for streaming completions
+        self.context_window_for = context_window_for  # active model's context window (tokens) for token-based compaction
 
     async def run(
         self,
@@ -299,6 +303,9 @@ class TaskLoop:
                     if m.images else m for m in session.messages]
                 self.ledger.append(Kind.upload, bot.id, session.id, event="images_refused")
             session.steps += 1
+            if completion.usage.prompt_tokens > 0:
+                session.last_prompt_tokens = completion.usage.prompt_tokens
+                session.last_prompt_chars = context_chars(session.messages)
             msg = completion.message
             session.messages.append(msg)
             self.ledger.append(
@@ -462,13 +469,36 @@ class TaskLoop:
         ctx = Message("user", session.context) if session.context else None
         messages = [m for m in session.messages if not (ctx and m.role == "user" and m.content == session.context)]
         size = context_chars(messages)
-        budget = getattr(getattr(self.compactor, "config", None), "budget_chars", None)
-        if budget is not None and size <= budget:  # under budget: nothing to do, nothing to trace
+        ctx_chars = context_chars([ctx]) if ctx else 0
+        cfg = getattr(self.compactor, "config", None)
+        budget = getattr(cfg, "budget_chars", None)
+        # Estimate tokens against the complete prompt (including `ctx`), matching `last_prompt_chars`
+        est_tokens = estimate_tokens(
+            session.messages,
+            last_prompt_tokens=session.last_prompt_tokens,
+            last_prompt_chars=session.last_prompt_chars,
+        )
+        token_budget = getattr(cfg, "budget_tokens", 0) or 0
+        if token_budget <= 0 and self.context_window_for is not None:
+            ctx_win = self.context_window_for(bot)
+            if ctx_win and ctx_win > 0:
+                ratio = getattr(cfg, "budget_ratio", 0.75)
+                token_budget = int(ctx_win * ratio)
+        over_tokens = token_budget > 0 and est_tokens > token_budget
+        over_chars = budget is None or size > budget
+        if not over_tokens and not over_chars:  # under both budgets: nothing to do, nothing to trace
             return
-        with tracing.observe("compact-context", input={"messages": len(messages), "chars": size},
-                             metadata={"budget_chars": budget}) as obs, \
+        extra_kw = (
+            {"prompt_tokens": est_tokens, "token_budget": token_budget, "reserved_chars": ctx_chars}
+            if (token_budget > 0 and est_tokens > 0)
+            else {}
+        )
+        with tracing.observe("compact-context", input={"messages": len(messages), "chars": size, "est_tokens": est_tokens},
+                             metadata={"budget_chars": budget, "token_budget": token_budget}) as obs, \
                 tracing.llm_step("summarize-context"):
-            res = await self.compactor.maybe_compact(messages, block, bot_id=bot.id, session_id=session.id, summary=session.summary)
+            res = await self.compactor.maybe_compact(
+                messages, block, bot_id=bot.id, session_id=session.id, summary=session.summary, **extra_kw
+            )
             obs.update(output={"compacted": res.compacted, "messages": len(res.messages), "chars": context_chars(res.messages)})
         if res.compacted:
             out = res.messages
@@ -476,6 +506,7 @@ class TaskLoop:
                 at = next((i for i, m in enumerate(out) if is_summary(m)), len(out) - 1) + 1
                 out = out[:at] + [ctx] + out[at:]
             session.messages, session.summary = out, res.summary
+            session.last_prompt_tokens, session.last_prompt_chars = 0, 0
             session.compactions += 1
 
     async def _run_call(self, bot: Bot, session: Session, skills: list[Skill], call) -> str:

@@ -13,9 +13,12 @@ import inspect
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from src.providers.interface import ToolCall, ToolSpec
+
+if TYPE_CHECKING:
+    from .sandbox import ShellSandbox
 
 ToolFn = Callable[..., Awaitable[str] | str]
 
@@ -60,9 +63,10 @@ def scrubbed_env() -> dict[str, str]:
 
 
 class ToolRunner:
-    def __init__(self, cwd: Path | None = None, timeout: float = 60.0) -> None:
+    def __init__(self, cwd: Path | None = None, timeout: float = 60.0, sandbox: "ShellSandbox | None" = None) -> None:
         self.cwd = Path(cwd or ".").resolve()
         self.timeout = timeout
+        self.sandbox = sandbox
         self._tools: dict[str, _Tool] = {}
         self.register(
             "shell",
@@ -132,6 +136,13 @@ class ToolRunner:
             return ToolResult(call.name, "", ok=False, error=f"{type(e).__name__}: {e}")
 
     async def _shell(self, command: str) -> str:
+        if self.sandbox is not None:
+            text, returncode = await self.sandbox.run(
+                command, cwd=self.cwd, env=scrubbed_env(), timeout=self.timeout
+            )
+            if returncode:
+                text += f"\n[exit {returncode}]"
+            return text
         proc = await asyncio.create_subprocess_shell(
             command,
             cwd=self.cwd,
@@ -141,8 +152,9 @@ class ToolRunner:
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, asyncio.CancelledError):
             proc.kill()
+            await proc.wait()
             raise
         text = out.decode("utf-8", errors="replace")
         if proc.returncode:

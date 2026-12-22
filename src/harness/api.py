@@ -88,6 +88,7 @@ from .allowed_folders import AllowedFolders
 from .magick_guard import Folders as GuardFolders, MagickGuard, MagickRunner
 from .ocr_guard import OcrGuard
 from .write_guard import ShellWriteCheck
+from .sandbox import ShellSandbox
 from . import (design_images, design_sites, design_parts, design_studio, design_systems, studio_help,
                studio_helpers, tool_paths)
 from .studio_helpers import PartTurn
@@ -320,6 +321,25 @@ class Harness:
         if not subs:
             self._token_subs.pop(session_id, None)
 
+    def _context_window_for(self, bot: Bot) -> int | None:
+        """The active chat model's context length (in tokens) for `bot`, using the same validated fallback
+        as `_model_for` so compaction tracks the model that will actually run."""
+        if self.provider_store is None:
+            return None
+        choice = (self.bot_models or {}).get(bot.id)
+        if choice is not None:
+            try:
+                check_choice(self.provider_store, choice, "text", f"{bot.name}'s model")
+            except ProviderStoreError:
+                choice = None
+        choice = choice or self.model_roles().chat
+        if choice is None:
+            return None
+        entry = self.provider_store.entries.get(choice.provider)
+        info = entry.model(choice.model) if entry is not None else None
+        ctx = getattr(info, "context_length", None)
+        return ctx if isinstance(ctx, int) and ctx > 0 else None
+
     def __post_init__(self) -> None:
         c = self.config
         if self.auth is None:
@@ -346,7 +366,7 @@ class Harness:
         summaries = self.summary_provider or self.provider
         if self.tools is None:
             c.shell_cwd.mkdir(parents=True, exist_ok=True)  # <vault>/workspace by default: the bots' working folder
-            self.tools = ToolRunner(c.shell_cwd, c.shell_timeout)
+            self.tools = ToolRunner(c.shell_cwd, c.shell_timeout, sandbox=ShellSandbox(self.reach))
         self.pause = self.pause or PauseController(self.ledger, self.provider)
         self.media = self.media or MediaProxy(trusted_hosts())
         if self.scorer is not None:
@@ -402,7 +422,7 @@ class Harness:
             compactor=self.compactor, supervisor=self.supervisor, recall=self.recall, model_for=self._model_for,
             write_check=ShellWriteCheck(lambda: self.scorer, self.reach, self.tools.cwd, self.ledger, c.shell_write_pass),
             delegate_check=self.delegator.needs_approval, on_provider_error=self._provider_error,
-            on_delta=self.emit_token,
+            on_delta=self.emit_token, context_window_for=self._context_window_for,
         )
         self.interviews = self.interviews or Interviewer(self.provider, self.memory, self.ledger, model=c.model,
                                                        profile=self.profile, extract_queue=self.extract_queue)
@@ -2296,6 +2316,7 @@ def create_app(h: Harness) -> FastAPI:
             "compaction": h.compactor is not None, "bots": len(h.bots), "sessions": len(h.sessions),
             "memory": h.memory.kind, "recall": h.recall.kind, "mcps": len(h.mcps.connected()) if h.mcps else 0,
             "warmup": h.warmup.state,
+            "shell_sandbox": h.tools.sandbox.status() if h.tools and h.tools.sandbox else None,
         }
 
     # bots
