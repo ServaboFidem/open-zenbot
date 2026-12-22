@@ -157,3 +157,26 @@ test('a chat task waits while the picker is switching the conversation of its bo
   assert.equal(waitsForSwitch(switching, 'personal-assistant'), false);  // another bot's switch
   assert.equal(waitsForSwitch(null, 'designer'), false);
 });
+
+test('a cut-short exchange has its note and label', () => {
+  const { stopNote, outcomeLabel, STOP_NOTE_HEADING } = actions;
+  assert.equal(stopNote({ outcome: 'cut_short', stop_note: 'Ran out.' }), 'Ran out.');
+  assert.equal(stopNote({ outcome: 'done', stop_note: 'x' }), '');
+  assert.equal(outcomeLabel('cut_short'), 'cut short');
+  assert.equal(outcomeLabel('done'), 'done');
+  assert.equal(STOP_NOTE_HEADING, 'Why this stopped');
+});
+
+test('only a halt gets the two buttons', () => {
+  const { haltActions } = actions;
+  assert.equal(haltActions({ state: 'paused', halted: true }), true);
+  assert.equal(haltActions({ state: 'paused', halted: false }), false);
+  assert.equal(haltActions({ state: 'running', halted: true }), false);
+  assert.equal(haltActions(undefined), false);
+});
+
+test('the activity feed words a cut-short entry, never its code', () => {
+  const [row] = actions.activityFeed([{ kind: 'session', data: { event: 'cut_short', steps: 50 } }]);
+  assert.equal(row.title, 'Cut short');
+  assert.equal(row.detail, '50 steps');
+});

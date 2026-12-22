@@ -292,6 +292,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     session: id => get(`/sessions/${enc(id)}`),
     stopSession: id => post(`/sessions/${enc(id)}/stop`),
     resumeSession: id => post(`/sessions/${enc(id)}/resume`),
+    wrapUpSession: id => post(`/sessions/${enc(id)}/wrap-up`),
     retrySession: id => post(`/sessions/${enc(id)}/retry`),
     events: (sessionId, onEvent) => stream(`/sessions/${enc(sessionId)}/events`, onEvent),
     // onboarding

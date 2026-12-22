@@ -73,3 +73,5 @@
 .conversation-layout:has(>.design-pane.open):has(>.activity-side:not(.open)){grid-template-columns:minmax(320px,1fr) minmax(0,1.25fr) auto}
 @media(max-width:1200px){.conversation-layout:has(>.activity-side:not(.open)){grid-template-columns:minmax(0,1fr) auto}.conversation-layout:has(>.design-pane):has(>.activity-side:not(.open)){grid-template-columns:minmax(0,1fr) auto auto}.conversation-layout:has(>.design-pane.open):has(>.activity-side:not(.open)){grid-template-columns:minmax(300px,1fr) minmax(0,1.2fr) auto}}
 @media(max-width:1023px){.task-panel.activity-side:not(.open){display:none}}
+
+.message>.inline-note,.message>.od-row{margin-top:var(--s3)}

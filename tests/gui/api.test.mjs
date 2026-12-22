@@ -594,3 +594,11 @@ test('designSlots asks for one page and startTask sends design_page only when gi
   await api.startTask('des', 'hi', { designPage: 'bio.html' }); await api.startTask('des', 'hi');
   assert.equal(calls[2].body.design_page, 'bio.html'); assert.equal('design_page' in calls[3].body, false);
 });
+
+test('a halted task is asked for its best answer with a JSON body', async () => {
+  const { fetch, calls } = fakeFetch();
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', fetch });
+  await api.wrapUpSession('s1');
+  assert.equal(`${calls[0].method} ${new URL(calls[0].url).pathname}`, 'POST /sessions/s1/wrap-up');
+  assert.deepEqual(calls[0].body, {});
+});
