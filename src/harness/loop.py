@@ -280,11 +280,7 @@ class TaskLoop:
                     s.set_data("completion_tokens", completion.usage.completion_tokens)
                     s.set_data("cached_tokens", completion.usage.cached_tokens)
             except ProviderError as e:
-                if self.on_provider_error is not None:
-                    try:
-                        self.on_provider_error(bot, e)
-                    except Exception:
-                        pass  # a hint only: never changes how the step is held and retried
+                self._hint(bot, e)
                 if not await self.pause.hold(session, e):
                     session.state = SessionState.stopped
                     return
@@ -336,6 +332,12 @@ class TaskLoop:
         done with that answer and `cut_short` saying why it is partial, or failed with the explanation as the error.
         A failed request falls back at once; it never pauses."""
         diagnosis = diagnose(session, cause=cause, limit=self.max_steps, bot_name=bot.name)
+        if self.compactor:
+            with span("context.compact"):
+                await self._compact(bot, session)
+            if session.stop_requested:
+                session.state = SessionState.stopped
+                return
         session.messages.append(Message("user", WRAP_UP_TEXT.format(limit=self.max_steps)))
         completion, salvage = None, ""
         try:
@@ -348,8 +350,10 @@ class TaskLoop:
                 s.set_data("completion_tokens", completion.usage.completion_tokens)
                 s.set_data("cached_tokens", completion.usage.cached_tokens)
             salvage = (completion.message.content or "").strip()
-        except Exception:  # noqa: BLE001 - the explanation is the fallback for any failure
-            pass
+        except Exception as e:  # noqa: BLE001 - the explanation is the fallback for any failure
+            self.ledger.append(Kind.error, bot.id, session.id, where="wrap_up", error=type(e).__name__)
+            if isinstance(e, ProviderError):
+                self._hint(bot, e)
         if session.stop_requested:
             session.state = SessionState.stopped
             return
@@ -371,6 +375,13 @@ class TaskLoop:
             session.state = SessionState.failed
         self.ledger.append(Kind.session, bot.id, session.id, event="cut_short", cause=cause,
                            salvaged=bool(salvage), **diagnosis.counts)
+
+    def _hint(self, bot: Bot, error: ProviderError) -> None:
+        if self.on_provider_error is not None:
+            try:
+                self.on_provider_error(bot, error)
+            except Exception:
+                pass  # a hint only: never changes what happens to the request that failed
 
     async def _compact(self, bot: Bot, session: Session) -> None:
         block = ProtectedBlock(**session.protected) if session.protected else ProtectedBlock(task=session.task)

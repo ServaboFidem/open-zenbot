@@ -154,8 +154,14 @@ async def test_the_step_limit_gives_a_best_answer_and_why(bot: Bot, ledger: Ledg
 
 
 async def test_a_failed_wrap_up_keeps_the_explanation_and_never_pauses(bot: Bot, ledger: Ledger, tmp_path: Path):
-    provider = ScriptedProvider(LOOP + [ProviderUnavailable("down")])
-    s = await make_loop(provider, ledger, tmp_path).run(bot, "loop forever")
+    down = ProviderUnavailable("down")
+    hinted = []
+    loop = make_loop(ScriptedProvider(LOOP + [down]), ledger, tmp_path)
+    loop.on_provider_error = lambda b, e: hinted.append((b.id, e))
+    s = await loop.run(bot, "loop forever")
+    assert hinted == [(bot.id, down)]
+    [error] = ledger.tail(kind="error", session_id=s.id)
+    assert error.data == {"where": "wrap_up", "error": "ProviderUnavailable"}
     assert s.state == SessionState.failed and s.error == s.cut_short and s.error.startswith(EXPLAINED)
     assert s.pause_reason is None and s.result is None
     assert not ledger.tail(kind="pause", session_id=s.id)
@@ -227,6 +233,34 @@ async def test_a_stop_before_the_wrap_up_makes_no_request(bot: Bot, ledger: Ledg
     loop.tools.run = stop_during_the_last_tool
     s = await loop.run(bot, "loop forever", session)
     assert s.state == SessionState.stopped and len(provider.calls) == 10
+
+
+class RecordsCompaction:
+    """Compacts nothing; notes how many requests had gone out at each pass, and may ask for a stop at the last."""
+
+    def __init__(self, provider: ScriptedProvider, session: Session, stop: bool = False):
+        self.provider, self.session, self.stop, self.passes = provider, session, stop, []
+
+    async def maybe_compact(self, messages, block, *, bot_id, session_id, summary):
+        self.passes.append(len(self.provider.calls))
+        if self.stop and len(self.provider.calls) == 10:
+            self.session.stop_requested = True
+        return SimpleNamespace(compacted=False, messages=messages, summary=summary)
+
+
+@pytest.mark.parametrize("stop", [False, True])
+async def test_the_wrap_up_gets_the_usual_compaction_pass(bot: Bot, ledger: Ledger, tmp_path: Path, stop: bool):
+    session = Session(bot_id=bot.id, task="loop forever")
+    provider = ScriptedProvider(LOOP + [completion("Answer.")])
+    compactor = RecordsCompaction(provider, session, stop)
+    loop = TaskLoop(provider, ledger, ApprovalStore(), ToolRunner(tmp_path, timeout=10), max_steps=10,
+                    compactor=compactor)
+    s = await loop.run(bot, "loop forever", session)
+    assert compactor.passes == list(range(11))  # one before each step, and one before the wrap-up
+    if stop:
+        assert s.state == SessionState.stopped and len(provider.calls) == 10 and not s.cut_short
+    else:
+        assert s.state == SessionState.done and "cannot use tools" in provider.calls[-1][-1].content
 
 
 async def test_compaction_does_not_lose_the_count(bot: Bot, ledger: Ledger, tmp_path: Path):
