@@ -40,7 +40,7 @@ from src.decider.router import CatalogRouter, RouterConfig
 from src.memory.dream import DreamMarks, Dreamer, Interrupted
 from src.skilltuner.casemark import CaseMark, new_client as casemark_client
 from src.skilltuner.github import GitHub, new_client as github_client
-from src.skilltuner.github_source import GitHubSkills, github_wide
+from src.skilltuner.github_source import GitHubSkills
 from src.skilltuner.repos import RepoEntry, RepoStore
 from src.skilltuner.settings import TunerState
 from src.skilltuner.suggestions import SuggestionStore
