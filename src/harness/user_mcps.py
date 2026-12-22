@@ -39,7 +39,7 @@ _INIT_PAYLOAD: dict[str, Any] = {
     "params": {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
-        "clientInfo": {"name": "open-zenbot", "version": "0.6.0"},
+        "clientInfo": {"name": "open-zenbot", "version": "1.0.0"},
     },
 }
 

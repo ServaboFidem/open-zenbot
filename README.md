@@ -12,7 +12,7 @@
 
 **An open-source, local-first AI agent harness for your desktop** — self-learning, approval-gated, bring-your-own-models, and built to be genuinely useful in daily life.
 
-> **Just want to run it?** [Download the 0.6.0 beta installer](https://github.com/ServaboFidem/open-zenbot/releases/tag/v0.6.0) for Windows (`.exe`) or Ubuntu/Debian (`.deb`) — no Python, Node.js, or developer tools required. To run from source, see [Run from source](#run-from-source).
+> **Just want to run it?** [Download the 1.0.0 installer](https://github.com/ServaboFidem/open-zenbot/releases/tag/v1.0.0) for Windows (`.exe`) or Ubuntu/Debian (`.deb`) — no Python, Node.js, or developer tools required. To run from source, see [Run from source](#run-from-source).
 >
 > **On Android?** Pair with [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile) over your own [Tailscale](https://tailscale.com) tailnet.
 >
@@ -75,7 +75,7 @@ Each subsystem has a detailed engineering guide in [`docs/architecture/`](docs/a
 
 1. Download the `.exe` (Windows) or `.deb` (Ubuntu/Debian) from [Releases](https://github.com/ServaboFidem/open-zenbot/releases).
 2. Run the installer (`OpenZenBot-Setup-<version>.exe` on Windows, or `sudo apt install ./OpenZenBot_<version>_amd64.deb` on Ubuntu/Debian).
-3. On first launch, OpenZenBot automatically sets up its isolated Python + Node runtime (~5 GB free disk space required) and prompts for an [OpenRouter](https://openrouter.ai/) key (used for the decider; your bots can use OpenRouter, NVIDIA NIM, or any local OpenAI-compatible server).
+3. On first launch, OpenZenBot automatically sets up its isolated Python + Node runtime (about 5 GB of free disk space required) and prompts for an [OpenRouter](https://openrouter.ai/) key (used for the decider; your bots can use OpenRouter, NVIDIA NIM, or any local OpenAI-compatible server).
 
 ### Run from Source
 
