@@ -1,0 +1,296 @@
+"""MCP servers, Allowed Folders, and Routines routes."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from src.memory.ledger import Kind
+
+from . import allowed_folders, mcp_keys
+from .allowed_folders import AllowedFolders
+from .mcp_client import load_config as load_mcp_config
+from .mcp_keys import McpKeys
+from .scheduler import Routine, RoutineError, RoutineStore, Schedule, Scheduler, next_run, parse_schedule
+
+
+class McpKeysIn(BaseModel):
+    keys: dict[str, str]  # variable name -> key; a blank one keeps what is saved
+
+
+class FolderIn(BaseModel):
+    path: str  # an absolute folder path, typed or from the desktop app's folder picker
+    access: Literal["full", "read_only"] = "full"  # Full Access (read and write) or Read-Only
+
+
+class ScheduleIn(BaseModel):
+    kind: Literal["weekly", "daily", "interval"]
+    days: list[int] = []  # 0=Mon .. 6=Sun
+    time: str = "09:00"
+    hours: int = 0
+
+
+class RoutineIn(BaseModel):
+    name: str
+    bot: str
+    skill: str  # a skill slug
+    enabled: bool = True
+    schedule: ScheduleIn
+    managed_by: str = ""
+
+
+class RoutineImportIn(BaseModel):
+    routines: list[dict[str, Any]]  # the GUI's localStorage routines: name, bot, skill, schedule (a string), enabled
+
+
+def ops_router(
+    h: Any,
+    *,
+    mcp_vars: Callable[[], dict[str, Any]],
+    routines: RoutineStore,
+    scheduler: Scheduler,
+    refresh_windows_path: Callable[[], Any],
+) -> tuple[APIRouter, Callable[[str], Awaitable[None]]]:
+    """Returns `(router, reconnect_mcp)` so sibling routers can reconnect MCP servers on program changes."""
+    r = APIRouter()
+
+    def mcps_out() -> dict[str, Any]:
+        st = h.mcps.status() if h.mcps else {}
+        saved = McpKeys.load(h.config.vault_root)
+        for name, s in st.items():
+            s["keys"] = mcp_keys.public(s.pop("key_vars", []), saved.for_server(name))
+        return st
+
+    async def reconnect_mcp(name: str) -> None:
+        """Load this server's entry again, with the keys now saved, and swap it in."""
+        try:
+            servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=McpKeys.load(h.config.vault_root).servers)
+        except ValueError as e:
+            raise HTTPException(422, f"mcp.json: {e}") from None
+        config = next((c for c in servers if c.name == name), None)
+        if config is None or h.mcps is None:
+            raise HTTPException(404, f"no MCP server named {name}")
+        await h.mcps.reconnect(config)
+        st = h.mcps.status()[name]
+        h.ledger.append(Kind.mcp, "", "", event=st["state"], server=name, transport=st["transport"], tools=st["tools"], error=st["error"])
+
+    def mcp_key_vars(name: str) -> list[str]:
+        st = (h.mcps.status() if h.mcps else {}).get(name)
+        if st is None:
+            raise HTTPException(404, f"no MCP server named {name}")
+        return st["key_vars"]
+
+    @r.get("/mcps")
+    async def list_mcps() -> dict[str, Any]:
+        return mcps_out()
+
+    @r.post("/mcps/{name}/recheck")
+    async def recheck_mcp(name: str) -> dict[str, Any]:
+        """Probe the server's host requirements again (after an install) and reconnect it."""
+        refresh_windows_path()
+        await reconnect_mcp(name)
+        return mcps_out()
+
+    @r.put("/mcps/{name}/keys")
+    async def set_mcp_keys(name: str, body: McpKeysIn) -> dict[str, Any]:
+        allowed = mcp_key_vars(name)
+        unknown = [k for k in body.keys if k not in allowed]
+        if unknown:
+            raise HTTPException(422, f"{name} does not take {', '.join(unknown)}; its mcp.json entry names {', '.join(allowed) or 'no keys'}")
+        given = {k: v.strip() for k, v in body.keys.items() if v.strip()}
+        if not given:
+            raise HTTPException(422, "enter a key")
+        if any(any(ch.isspace() or ord(ch) < 32 for ch in v) for v in given.values()):
+            raise HTTPException(422, "a key has no spaces or line breaks")
+        McpKeys.load(h.config.vault_root).with_keys(name, given).save(h.config.vault_root)
+        h.ledger.append(Kind.settings, "", "", event="mcp_keys", server=name, saved=sorted(given))  # names, never values
+        await reconnect_mcp(name)
+        return mcps_out()
+
+    @r.delete("/mcps/{name}/keys/{var}")
+    async def clear_mcp_key(name: str, var: str) -> dict[str, Any]:
+        if var not in mcp_key_vars(name):
+            raise HTTPException(404, f"{name} does not take {var}")
+        McpKeys.load(h.config.vault_root).without_key(name, var).save(h.config.vault_root)
+        h.ledger.append(Kind.settings, "", "", event="mcp_keys", server=name, cleared=[var])
+        await reconnect_mcp(name)
+        return mcps_out()
+
+    # allowed folders (Settings > Allowed Folders): what the files MCP server may read and write, beyond the vault
+
+    def folders_out() -> dict[str, Any]:
+        return allowed_folders.public(AllowedFolders.load(h.config.vault_root), h.config.vault_root)
+
+    async def reconnect_folder_servers() -> None:
+        """Every server whose args take the allowed folders (either list) gets the new lists now."""
+        st = h.mcps.status() if h.mcps else {}
+        try:
+            servers = load_mcp_config(h.config.mcp_config, vars=mcp_vars(), saved=McpKeys.load(h.config.vault_root).servers)
+        except ValueError as e:
+            raise HTTPException(422, f"mcp.json: {e}") from None
+        for c in servers:
+            if any(v in c.arg_vars for v in allowed_folders.VARS) and c.name in st:
+                await reconnect_mcp(c.name)
+
+    def full_access_roots() -> list[Path]:
+        """What the files server always gets with Full Access: the vault, and ZEN_FS_ROOT when set."""
+        return allowed_folders.full_access_roots(h.config.vault_root)
+
+    def folder_error(e: allowed_folders.FolderRefused) -> HTTPException:
+        return HTTPException(409 if isinstance(e, allowed_folders.FolderConflict) else 422, str(e))
+
+    @r.get("/settings/folders")
+    async def get_folders() -> dict[str, Any]:
+        return folders_out()
+
+    @r.post("/settings/folders")
+    async def add_folder(body: FolderIn) -> dict[str, Any]:
+        try:
+            p = allowed_folders.check(body.path, private=allowed_folders.private_folders(h.config.vault_root))
+            new = AllowedFolders.load(h.config.vault_root).place(p, body.access, full_access_roots())
+        except allowed_folders.FolderRefused as e:
+            raise folder_error(e) from None
+        new.save(h.config.vault_root)
+        h.ledger.append(Kind.settings, "", "", event="allowed_folders", added=str(p), access=body.access)
+        await reconnect_folder_servers()
+        return folders_out()
+
+    @r.patch("/settings/folders")
+    async def set_folder_access(body: FolderIn) -> dict[str, Any]:
+        """Switch a folder between Full Access and Read-Only; the files server restarts with it."""
+        cur = AllowedFolders.load(h.config.vault_root)
+        if cur.get(body.path) is None:
+            raise HTTPException(404, f"{body.path} is not an allowed folder")
+        try:
+            new = cur.with_access(body.path, body.access, full_access_roots())
+        except allowed_folders.FolderRefused as e:
+            raise folder_error(e) from None
+        if new.folders != cur.folders:
+            new.save(h.config.vault_root)
+            h.ledger.append(Kind.settings, "", "", event="allowed_folders", path=body.path, access=body.access)
+            await reconnect_folder_servers()
+        return folders_out()
+
+    @r.delete("/settings/folders")
+    async def remove_folder(path: str) -> dict[str, Any]:
+        cur = AllowedFolders.load(h.config.vault_root)
+        nxt = cur.without(path)
+        if nxt.folders == cur.folders:
+            raise HTTPException(404, f"{path} is not an allowed folder")
+        nxt.save(h.config.vault_root)
+        h.ledger.append(Kind.settings, "", "", event="allowed_folders", removed=path)
+        await reconnect_folder_servers()
+        return folders_out()
+
+    # routines
+
+    def routine_out(rt: Routine) -> dict[str, Any]:
+        nxt, error = None, ""
+        if rt.enabled:
+            try:
+                nxt = next_run(rt.schedule, scheduler.clock())
+            except ValueError as e:  # a routines.json edited by hand: still listed, so it can be fixed or deleted
+                error = str(e)
+        return {**asdict(rt), "next_run": nxt.isoformat() if nxt else None, "error": error}
+
+    def unattached(bot_id: str, skill: str) -> str:
+        """Why a routine cannot pin this skill (a run pins only a skill attached to its bot), or ""."""
+        bot = h.bots.get(bot_id)
+        return "" if bot and any(sk.slug == skill for sk in bot.skills) else f"Skill '{skill}' is not attached to {bot_id}"
+
+    def routine_from(rid: str, body: RoutineIn, old: Routine | None = None) -> Routine:
+        sc = body.schedule
+        if not (body.name.strip() and body.bot.strip() and body.skill.strip()):
+            raise HTTPException(422, "name, bot and skill are required")
+        if sc.kind == "weekly" and not sc.days:
+            raise HTTPException(422, "a weekly routine needs at least one day")
+        if sc.kind != "interval" and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", sc.time):
+            raise HTTPException(422, "time must be HH:MM, 24-hour")
+        if sc.kind == "interval" and sc.hours < 1:
+            raise HTTPException(422, "an interval routine needs hours of 1 or more")
+        if any(d < 0 or d > 6 for d in sc.days):
+            raise HTTPException(422, "days are 0 (Monday) to 6 (Sunday)")
+        if problem := unattached(body.bot, body.skill):
+            raise HTTPException(422, problem)
+        return Routine(rid, body.name.strip(), body.bot, body.skill, body.enabled,
+                       Schedule(sc.kind, sorted(set(sc.days)), sc.time, sc.hours), old.last_run if old else None,
+                       body.managed_by, old.last_skip if old else None)
+
+    def writable() -> None:
+        if routines.read_only:
+            raise HTTPException(409, routines.errors[0] if routines.errors else "routines are read-only")
+
+    @r.get("/routines")
+    async def list_routines() -> list[dict[str, Any]]:
+        return [routine_out(rt) for rt in routines.all()]
+
+    @r.get("/routines/store")
+    async def routines_store() -> dict[str, Any]:
+        """What the load could not read: `read_only` when routines.json could not be read at all (nothing is saved)."""
+        return {"read_only": routines.read_only, "errors": list(routines.errors)}
+
+    @r.post("/routines", status_code=201)
+    async def create_routine(body: RoutineIn) -> dict[str, Any]:
+        writable()
+        rt = routines.upsert(routine_from(uuid4().hex[:10], body))
+        routines.save()
+        return routine_out(rt)
+
+    @r.put("/routines/{rid}")
+    async def update_routine(rid: str, body: RoutineIn) -> dict[str, Any]:
+        writable()
+        old = routines.get(rid)
+        if old is None:
+            raise HTTPException(404, f"no routine {rid}")
+        rt = routines.upsert(routine_from(rid, body, old))
+        routines.save()
+        return routine_out(rt)
+
+    @r.delete("/routines/{rid}", status_code=204)
+    async def delete_routine(rid: str) -> None:
+        writable()
+        if not routines.delete(rid):
+            raise HTTPException(404, f"no routine {rid}")
+        routines.save()
+
+    @r.post("/routines/{rid}/run")
+    async def run_routine(rid: str) -> dict[str, Any]:
+        try:
+            session = await scheduler.run_now(rid)
+        except KeyError:
+            raise HTTPException(404, f"no routine {rid}") from None
+        except RoutineError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"session_id": session.id, "routine": routine_out(routines.get(rid))}
+
+    @r.post("/routines/import")
+    async def import_routines(body: RoutineImportIn) -> dict[str, Any]:
+        """Take the GUI's old localStorage routines. One that matches a saved routine by name and bot is left as
+        it is (`existing`: the user made it again here); one whose schedule string parses is kept, paused (it never
+        ran before, and turning it on silently would start paid model runs); the rest come back as `unparsed`."""
+        writable()  # a 409 keeps them in the browser for the next load
+        imported, existing, unparsed = [], [], []
+        for item in body.routines:
+            name, bot, skill = (str(item.get(k) or "").strip() for k in ("name", "bot", "skill"))
+            if name and bot and any(rt.name == name and rt.bot == bot for rt in routines.all()):
+                existing.append(name)
+                continue
+            sch = parse_schedule(str(item.get("schedule", "")))
+            if sch is None or not (name and bot and skill):
+                unparsed.append(item)
+            else:
+                rt = routines.upsert(Routine(uuid4().hex[:10], name, bot, skill, False, sch))
+                problem = unattached(bot, skill)  # kept, paused, so the user can attach the skill or edit it
+                imported.append({**routine_out(rt), **({"note": f"{problem}: attach it or edit the routine before turning it on."}
+                                                       if problem else {})})
+        routines.save()
+        return {"imported": imported, "existing": existing, "unparsed": unparsed}
+
+    return r, reconnect_mcp
