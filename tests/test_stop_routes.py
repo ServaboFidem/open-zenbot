@@ -93,3 +93,51 @@ async def test_wrap_up_route_unknown_session(client, harness: Harness):
     assert (await client.post("/sessions/nope/wrap-up", json={})).status_code == 404
     with pytest.raises(KeyError):
         harness.wrap_up("nope")
+
+
+# -- where a cut-short result lands ----------------------------------------------
+
+
+def _cap(h: Harness, *script) -> None:
+    """A step limit of 3, with no supervisor verdict in the way."""
+    h.loop.max_steps = 3
+    h.supervisor.config.check_every = 100
+    h.provider.script = list(script)
+
+
+async def _run(client, h: Harness, **body) -> str:
+    r = await client.post("/bots/bot1/tasks", json={"task": "look it up", **body})
+    assert r.status_code == 202, r.text
+    sid = r.json()["session_id"]
+    await asyncio.wait_for(h.tasks[sid], 5)
+    return sid
+
+
+async def test_a_cut_short_task_lands_in_the_chat(client, harness: Harness):
+    _cap(harness, _step(), _step(), _step(), completion("Best so far."))
+    sid = await _run(client, harness)
+    conv_id = harness.sessions[sid].conversation_id
+    ex = (await client.get(f"/conversations/{conv_id}")).json()["exchanges"][-1]
+    assert ex["outcome"] == "cut_short" and ex["reply"] == "Best so far."
+    assert ex["stop_note"].startswith("Research partner used all 3 of its steps")
+
+
+async def test_a_cut_short_answer_is_not_cached(client, harness: Harness):
+    _cap(harness, _step(), _step(), _step(), completion("Best so far."))
+    sid = await _run(client, harness)
+    assert harness.sessions[sid].result == "Best so far." and harness.cache.facts(sid) == []
+
+
+async def test_a_task_without_a_conversation_gets_no_wrap_up(client, harness: Harness):
+    _cap(harness, _step(), _step(), _step(), completion("Best so far."))
+    sid = await _run(client, harness, conversation=False)
+    s = harness.sessions[sid]
+    assert s.state == SessionState.failed
+    assert s.error.startswith("Research partner used all 3 of its steps")
+    assert len(harness.provider.calls) == 3
+
+
+async def test_a_cut_short_reply_goes_with_a_new_room(client, harness: Harness):
+    _cap(harness, _step(), _step(), _step(), completion("Best so far."))
+    await _run(client, harness)
+    assert harness.recent_exchange("bot1").endswith("Research partner: Best so far.")

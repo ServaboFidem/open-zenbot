@@ -555,3 +555,13 @@ def test_a_skill_tuner_cannot_be_a_room_member(ledger: Ledger, tmp_path: Path):
     svc, bs = make(ScriptedProvider(), ledger, tmp_path)
     bs["critic"].tunes_skills = True
     assert svc.joinable(bs["writer"]) and not svc.joinable(bs["critic"])
+
+
+async def test_a_cut_short_turn_posts_its_best_answer(ledger: Ledger, tmp_path: Path):
+    step = completion(calls=[("c1", "no_such_tool", {})])
+    provider = ScriptedProvider([step] * 5 + [completion("Best so far.")])
+    svc, _ = make(provider, ledger, tmp_path)  # max_steps=5
+    room = svc.create("r", ["lead", "writer"])
+    await svc.post(room.id, "user", "@lead go")
+    await svc.settle(room.id)
+    assert [(p.author, p.text) for p in room.posts[1:]] == [("lead", "Best so far.")]

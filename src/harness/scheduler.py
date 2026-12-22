@@ -290,7 +290,7 @@ class Scheduler:
         else:
             verify = self.verifiers.get(r.managed_by) if r.managed_by else None
             if s.state == SessionState.done:
-                reason = verify(s) if verify else ""
+                reason = (verify(s) if verify else "") or s.cut_short  # a partial result is no good run
             else:
                 reason = s.error or (verify(s) if verify else "") or f"the run {s.state.value}"
             outcome = "failed" if reason else "ok"

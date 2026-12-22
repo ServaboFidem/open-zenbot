@@ -329,3 +329,10 @@ async def test_a_stopped_one_to_one_task_still_leaves_a_note(harness):
     assert s.state == SessionState.stopped
     assert h.conversations.get(s.conversation_id).note == "Found: a.jpg.\nLeft: everything else."
     assert h.ledger.tail(kind="turn_note", session_id=s.id)[0].data["outcome"] == "stopped"
+
+
+def test_outcome_of_a_cut_short_turn():
+    s = Session(bot_id="b", task="t")
+    s.state, s.result, s.cut_short = SessionState.done, "Partial.", "It used all its steps."
+    assert outcome_of(s) == "cut short: It used all its steps."
+    assert outcome_of(s, deadline_s=600) == "deadline after 600 s"

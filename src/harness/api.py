@@ -1117,7 +1117,7 @@ class Harness:
         conv = self.conversations.current(bot_id)
         exchanges = conv.exchanges if conv else []
         last_routed = max((i for i, e in enumerate(exchanges) if e.outcome == "routed"), default=-1)
-        done = [e for e in exchanges[last_routed + 1:] if e.outcome == "done" and e.reply]
+        done = [e for e in exchanges[last_routed + 1:] if e.outcome in ("done", "cut_short") and e.reply]
         if bot is None or not done:
             return ""
         ex = done[-1]
@@ -1384,6 +1384,10 @@ class Harness:
         if turn is None:
             self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", refused="no turn state")
             return "", None
+        if session.cut_short:  # a partial turn's changes may be half of an edit: none of them is applied
+            self.ledger.append(Kind.design_part, bot.id, session.id, event="apply", ids=sorted(turn.changes),
+                               version=turn.version, page=turn.page, site_version=turn.version, refused="cut short")
+            return CUT_SHORT_DESIGN, None
         if session.state != SessionState.done or not turn.changes:
             return "", None  # a task that failed, was stopped or placed nothing writes nothing
         ids = sorted(turn.changes)
@@ -1596,7 +1600,8 @@ class Harness:
         if file_lines:
             joined = "\n".join(file_lines)
             task = f"{task}\n\n{joined}" if task else joined
-        session = Session(bot_id=bot.id, task=task, pinned_skills=list(pinned_skills or []))
+        # with no conversation there is no chat to show a best answer in, so no wrap-up turn at the step limit
+        session = Session(bot_id=bot.id, task=task, pinned_skills=list(pinned_skills or []), wrap_up=in_conversation)
         conv = None
         helper = owner is not None and owner.id != bot.id
         if in_conversation:
@@ -1681,8 +1686,9 @@ class Harness:
                     session.state, session.error = SessionState.failed, f"{type(e).__name__}: {e}"
                     self.ledger.append(Kind.error, bot.id, session.id, error=session.error)
                     return session
-                # tier 3: the result is a session fact, no model call. Not for a closed bot: it reads untrusted listing text
-                if session.state == SessionState.done and session.result and not bot.closed:
+                # tier 3: the result is a session fact, no model call. Not for a closed bot: it reads untrusted listing text.
+                # Nor a cut-short answer: it is partial
+                if session.state == SessionState.done and session.result and not session.cut_short and not bot.closed:
                     self.cache.add(session.id, bot.id, session.result)
                 return session
             finally:  # also on a stop that cancels the task, so the next message knows how this one ended
@@ -1700,12 +1706,13 @@ class Harness:
                 if applied is not None:
                     self._log_apply(bot, session, applied, attached)
                 if conv is not None:
-                    outcome, reply = _outcome(session)
+                    outcome, reply, stop_note = _outcome(session)
                     if note:  # the helper's changes were refused: the user reads why under its reply
                         reply = f"{reply}\n\n{note}" if reply else note
                         if session.state == SessionState.done:
                             session.result = reply
-                    self.conversations.finish(conv.id, session.id, outcome, reply, attachments=attached)
+                    self.conversations.finish(conv.id, session.id, outcome, reply, attachments=attached,
+                                              stop_note=stop_note)
 
         link = telemetry.trace_link()  # now, while the starting request's span is still open
 
@@ -1747,6 +1754,7 @@ class Harness:
 
 
 _ENDED = (SessionState.done, SessionState.failed, SessionState.stopped)
+CUT_SHORT_DESIGN = "I ran out of steps, so I did not change the design."
 
 
 def _route_window() -> timedelta:
@@ -1758,13 +1766,15 @@ def _route_window() -> timedelta:
     return timedelta(minutes=minutes)
 
 
-def _outcome(session: Session) -> tuple[str, str]:
-    """How a task ended, for its conversation exchange: (outcome, reply)."""
+def _outcome(session: Session) -> tuple[str, str, str]:
+    """How a task ended, for its conversation exchange: (outcome, reply, stop_note)."""
     if session.state == SessionState.done:
-        return "done", session.result or ""
+        if session.cut_short:
+            return "cut_short", session.result or "", session.cut_short
+        return "done", session.result or "", ""
     if session.state == SessionState.failed:
-        return "failed", session.error or ""
-    return "stopped", ""
+        return "failed", session.error or "", ""
+    return "stopped", "", ""
 
 
 # -- request models -------------------------------------------------------

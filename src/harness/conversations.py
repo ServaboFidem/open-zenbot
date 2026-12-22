@@ -57,7 +57,7 @@ class Exchange:
     user: str
     session_id: str = ""
     reply: str = ""
-    outcome: str = "pending"  # pending|done|failed|stopped|interrupted|routed|edit (a version the user made in the design pane: user is empty, reply says what changed)
+    outcome: str = "pending"  # pending|done|cut_short|failed|stopped|interrupted|routed|edit (a version the user made in the design pane: user is empty, reply says what changed)
     at: str = field(default_factory=_now)
     attachments: list[dict[str, str]] = field(default_factory=list)  # {id, title, path}: files the bot attached; path never leaves the harness
     comments: list[dict[str, str]] = field(default_factory=list)  # the user's design comments, as the chat shows them
@@ -67,6 +67,7 @@ class Exchange:
     answers_to: str = ""  # the session id of the reply whose question form this message answers
     files: list[dict[str, str]] = field(default_factory=list)  # {id, name, kind, path}: files the user sent with the message; path (vault-relative) never leaves the harness
     context_overrun: bool = False  # the summary model's context was too small while this exchange ran: the chat says so, once
+    stop_note: str = ""  # outcome cut_short: why the reply is partial, in plain words
 
 
 def _attached_name(a: dict[str, Any]) -> str:
@@ -107,6 +108,8 @@ def _reply_text(ex: Exchange) -> str:
         return EDIT_ACK
     if ex.outcome in ("done", "routed"):
         return ex.reply
+    if ex.outcome == "cut_short":
+        return f"{ex.reply}\n\n(This answer was cut short: {ex.stop_note})"
     if ex.outcome == "failed":
         return f"(This task failed: {ex.reply})"
     if ex.outcome == "stopped":
@@ -298,13 +301,13 @@ class Conversations:
         return c, ex
 
     def finish(self, conv_id: str, session_id: str, outcome: str, reply: str,
-               attachments: list[dict[str, str]] | None = None) -> None:
+               attachments: list[dict[str, str]] | None = None, stop_note: str = "") -> None:
         c = self._by_id.get(conv_id)
         if c is None or not session_id:  # an empty id would match an exchange recorded without a session
             return
         for ex in reversed(c.exchanges):
             if ex.session_id == session_id:
-                ex.outcome, ex.reply = outcome, reply
+                ex.outcome, ex.reply, ex.stop_note = outcome, reply, stop_note
                 if attachments:
                     ex.attachments = list(attachments)
                 self._touch(c)
