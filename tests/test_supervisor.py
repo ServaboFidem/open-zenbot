@@ -213,6 +213,10 @@ async def test_asking_for_the_best_answer_from_a_halt(bot: Bot, ledger: Ledger, 
     assert s.state == SessionState.done and s.result == "here is what I found" and not s.halted
     assert "asked for its best answer" in s.cut_short
     assert len(provider.calls) == 6 and provider.tools[-1] == []
+    asked = provider.calls[-1][-1]
+    assert asked.role == "user" and asked.content.startswith("The user has asked you to stop now")
+    assert "cannot use tools" in asked.content and "could not finish or find" in asked.content
+    assert "of your steps" not in asked.content
     entry = [e for e in ledger.tail(kind="session", session_id=s.id) if e.data["event"] == "cut_short"]
     assert [e.data["cause"] for e in entry] == ["halt_wrap_up"]
     assert ledger.tail(kind="resume", session_id=s.id)[0].data["reason"] == "wrap_up"

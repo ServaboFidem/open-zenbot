@@ -186,3 +186,20 @@ test('a failed reply is plain text: its explanation quotes what a tool was asked
   for (const outcome of ['done', 'cut_short', 'stopped', 'interrupted', 'pending']) assert.equal(actions.plainReply({ outcome }), false, outcome);
   assert.equal(actions.plainReply(undefined), false);
 });
+
+test('a cut-short session is never labelled done', () => {
+  assert.deepEqual(actions.sessionBadge({ state: 'done', cut_short: 'Why' }, 'success'), { label: 'cut short', color: 'warning' });
+  assert.deepEqual(actions.sessionBadge({ state: 'done', cut_short: '' }, 'success'), { label: 'done', color: 'success' });
+  assert.deepEqual(actions.sessionBadge({ state: 'failed', cut_short: 'Why' }, 'danger'), { label: 'failed', color: 'danger' });
+  assert.deepEqual(actions.sessionBadge({ state: 'waiting_approval' }, 'warning'), { label: 'waiting approval', color: 'warning' });
+});
+
+test('a halt button reads the sessions again even when the request is refused', async () => {
+  let reloads = 0;
+  const reload = async () => { reloads += 1; };
+  assert.equal(await actions.askThenReload(async () => {}, reload), '');
+  assert.equal(await actions.askThenReload(async () => { throw new Error('This task is not paused.'); }, reload), 'This task is not paused.');
+  assert.equal(reloads, 2);
+  assert.equal(await actions.askThenReload(async () => { throw new Error('first'); }, async () => { throw new Error('second'); }), 'first');
+  assert.equal(await actions.askThenReload(async () => {}, async () => { throw {}; }), 'Something went wrong.');
+});

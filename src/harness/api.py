@@ -101,7 +101,7 @@ from src.vault_settings import discovered_skills_dir, settings_dir, tuner_dir
 from src.providers import tracing as llm_tracing
 from .onboarding import ASSISTANT_ID, NEW_TOPICS, TOPICS, Interviewer
 from .config import HarnessConfig
-from .conversations import Conversation, ConversationStore, Conversations
+from .conversations import Conversation, ConversationStore, Conversations, cut_short_marker
 from .dream_routes import dream_router
 from .model_retire import retire_router
 from .upload_routes import upload_router
@@ -1126,7 +1126,8 @@ class Harness:
             return ""
         if self._last_routed_at is not None and self._last_routed_at > at:
             return ""
-        return f"User: {ex.user[:500]}\n{bot.name}: {ex.reply[:1500]}"
+        marker = cut_short_marker(ex.stop_note) if ex.outcome == "cut_short" else ""
+        return f"User: {ex.user[:500]}\n{bot.name}: {ex.reply[:1500]}{marker}"
 
     def recent_files(self, bot_id: str) -> list[str]:
         """Every file in the bot's current conversation from the last ZEN_ROUTE_CONTEXT_MINUTES, whatever was routed

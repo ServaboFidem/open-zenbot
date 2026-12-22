@@ -427,3 +427,17 @@ async def test_a_cut_short_run_is_failed_with_the_explanation(vault, ny):
     s2.state, s2.cut_short = SessionState.done, "Why"
     await rig.sched.tick()
     assert rig.store.get("r1").last_run["reason"] == "no digest saved"
+
+
+@pytest.mark.parametrize(("verdict", "reason"), [("no digest saved", "no digest saved"), ("", "Why")])
+async def test_a_run_stopped_at_the_step_limit_still_answers_to_its_verifier(vault, ny, verdict, reason):
+    rig = Rig(vault, [routine(enabled=False, managed_by="music")])
+    asked = []
+    rig.sched.verifiers["music"] = lambda s: asked.append(s.id) or verdict
+    rig.now = at(2026, 11, 13, 12)
+    s = await rig.sched.run_now("r1")
+    s.state, s.error, s.cut_short = SessionState.failed, "Why", "Why"  # no wrap-up for a routine
+    await rig.sched.tick()
+    run = rig.store.get("r1").last_run
+    assert (run["outcome"], run["reason"]) == ("failed", reason)
+    assert asked == [s.id]

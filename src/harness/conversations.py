@@ -76,6 +76,11 @@ def _attached_name(a: dict[str, Any]) -> str:
     return f"{a['title']} ({Path(a['path']).name})"
 
 
+def cut_short_marker(stop_note: str) -> str:
+    """What follows a partial answer wherever a model reads it, so it is never taken for a whole one."""
+    return f"\n\n(This answer was cut short: {stop_note})"
+
+
 def reply_text(ex: Exchange) -> str:
     text = _reply_text(ex)
     if ex.attachments:  # the bot knows, next turn, which files the user already has
@@ -109,7 +114,7 @@ def _reply_text(ex: Exchange) -> str:
     if ex.outcome in ("done", "routed"):
         return ex.reply
     if ex.outcome == "cut_short":
-        return f"{ex.reply}\n\n(This answer was cut short: {ex.stop_note})"
+        return ex.reply + cut_short_marker(ex.stop_note)
     if ex.outcome == "failed":
         return f"(This task failed: {ex.reply})"
     if ex.outcome == "stopped":

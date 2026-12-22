@@ -120,6 +120,8 @@ async def test_a_cut_short_task_lands_in_the_chat(client, harness: Harness):
     ex = (await client.get(f"/conversations/{conv_id}")).json()["exchanges"][-1]
     assert ex["outcome"] == "cut_short" and ex["reply"] == "Best so far."
     assert ex["stop_note"].startswith("Research partner used all 3 of its steps")
+    [brief] = (await client.get("/sessions")).json()  # what the Activity panel reads
+    assert brief["state"] == "done" and brief["cut_short"] == ex["stop_note"]
 
 
 async def test_a_cut_short_answer_is_not_cached(client, harness: Harness):
@@ -140,4 +142,5 @@ async def test_a_task_without_a_conversation_gets_no_wrap_up(client, harness: Ha
 async def test_a_cut_short_reply_goes_with_a_new_room(client, harness: Harness):
     _cap(harness, _step(), _step(), _step(), completion("Best so far."))
     await _run(client, harness)
-    assert harness.recent_exchange("bot1").endswith("Research partner: Best so far.")
+    carried = harness.recent_exchange("bot1")
+    assert "Research partner: Best so far.\n\n(This answer was cut short: Research partner used all 3" in carried

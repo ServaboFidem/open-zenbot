@@ -3755,12 +3755,15 @@ was done on).
   supervisor's halt (`src/decider/supervisor.py` `LoopSupervisor.after_step`, only with a decision model), which
   pauses the task with the explanation as its `pause_reason` and sets `Session.halted` while the pause lasts. A halt
   on the last step does not pause: the task goes straight to the step limit's wrap-up.
-- **The wrap-up** (`TaskLoop._wrap_up`). One more request to the bot's own model with `tools=None` and the fixed
-  `WRAP_UP_TEXT`, after the usual compaction. It is not counted against the step limit, and a tool it asks for is not
+- **The wrap-up** (`TaskLoop._wrap_up`). One more request to the bot's own model with `tools=None` and a fixed
+  instruction, after the usual compaction: `WRAP_UP_TEXT` at the step limit ("You have used all N of your steps...")
+  and `HALT_WRAP_UP_TEXT` when a halted task is asked for its best answer ("The user has asked you to stop now...",
+  since it may be far from the limit). It is not counted against the step limit, and a tool it asks for is not
   run. With an answer the session is `done`, `result` the answer and `cut_short` the explanation; with none (an empty
   answer or any failure) it is `failed` with the explanation as `error`. A provider error here never pauses the task:
   it writes an `error` entry (`where: wrap_up`). The user's own Stop wins over it, and ends the task `stopped` with no
-  answer.
+  answer. `cut_short` is set on a `failed` session too (a failed wrap-up, or none at all), which is how a studio helper
+  turn knows to apply nothing.
 - **No wrap-up without a conversation.** A routine run, and a task sent with `conversation: false`, fails at the step
   limit with the explanation and makes no extra model call (`Session.wrap_up` False). A halted one can still be asked
   for its best answer: the route does not refuse it, and that wrap-up is one extra call. A routine run so wrapped up
@@ -3782,10 +3785,12 @@ was done on).
     under it "Why this stopped" with the explanation as plain text. "Remember this" is not offered. A failed wrap-up is
     a `failed` exchange whose reply is the explanation. A failed exchange's reply is shown as plain text, never
     Markdown (`actions.js` `plainReply`), since the explanation can quote untrusted text.
-  - *Later turns* read the answer followed by "(This answer was cut short: ...)" (`conversations.py`), and the turn
-    note is told the turn was cut short. The answer is not put in the session cache.
+  - *Later turns* read the answer followed by "(This answer was cut short: ...)" (`conversations.py`
+    `cut_short_marker`), as does a new room that ZenBot's exchange is carried into (`api.py` `recent_exchange`), and
+    the turn note is told the turn was cut short. The answer is not put in the session cache.
   - *Routines:* the run is `failed` with the explanation as its reason; a managed routine's verifier wins when it
-    fails too.
+    fails too, whether the run ended `done` or, at the step limit, `failed`.
+  - *The Activity panel and Run history* label such a session "cut short", not "done" (`actions.js` `sessionBadge`).
   - *Rooms* post the best answer, not the explanation; the room turn's deadline covers the wrap-up too.
   - *Studio helpers:* a cut-short helper turn applies none of its changes, and its reply ends "I stopped before
     finishing, so I did not change the design." With nothing applied there is no Redo.
@@ -3793,7 +3798,10 @@ was done on).
   `steps`, `calls`, `distinct`, `repeated` and `nudges`. Numbers and codes only. The explanation itself, quotes
   included, does reach the private ledger where pause reasons, errors and routine reasons already go.
 - **Unverified.** No real model has written a wrap-up: the tests use a scripted provider and a mock scorer. The chat's
-  note, badge and two buttons have not been seen on screen or in Electron.
+  note, badge and two buttons have not been seen on screen or in Electron. The wrap-up request sends the history (tool
+  calls and results) with no tools defined; some providers (Anthropic's API, Bedrock) have refused such requests, and
+  whether OpenRouter accepts it for those models is not checked. A refusal ends the task `failed` with the
+  explanation, as before the wrap-up existed. A real wrap-up has not been run on a hosted model.
 
 Rules for contributors: at most one extra model call, with `tools=None`, on the bot's own provider and model, and none
 for a routine unless a person asks for the best answer of a halted one. Never run or record a tool call from the

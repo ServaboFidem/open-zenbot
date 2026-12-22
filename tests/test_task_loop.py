@@ -144,6 +144,7 @@ async def test_the_step_limit_gives_a_best_answer_and_why(bot: Bot, ledger: Ledg
     assert s.state == SessionState.done and s.result == "Here is what I found so far."
     assert s.cut_short.startswith(EXPLAINED)
     assert provider.tools[-1] == [] and "cannot use tools" in provider.calls[-1][-1].content
+    assert provider.calls[-1][-1].content.startswith("You have used all 10 of your steps")
     assert s.steps == 10 and len(s.calls) == 10
     assert s.messages[-1].role == "assistant" and s.messages[-1].content == "Here is what I found so far."
     entry = ledger.tail(kind="session", session_id=s.id)[-2]  # cut_short, then the session end entry

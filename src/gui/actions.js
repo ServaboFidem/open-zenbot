@@ -53,6 +53,17 @@ export const stopNote = ex => ex?.outcome === 'cut_short' ? ex.stop_note || '' :
 export const outcomeLabel = outcome => outcome === 'cut_short' ? 'cut short' : outcome;
 // Only a task paused for going in circles can keep trying or give its best answer; a provider pause cannot.
 export const haltActions = s => s?.state === 'paused' && !!s.halted;
+// A session's badge in the Activity panel and Run history: a cut-short one ends `done`, but is not a finished job.
+export const sessionBadge = (s, color) => s.state === 'done' && s.cut_short
+  ? { label: 'cut short', color: 'warning' } : { label: s.state.replace('_', ' '), color };
+// Ask, then read the sessions again either way: a refused request usually means the buttons are out of date.
+export async function askThenReload(ask, reload) {
+  let error = '';
+  const note = e => { error ||= e?.message || 'Something went wrong.'; };
+  try { await ask(); } catch (e) { note(e); }
+  try { await reload(); } catch (e) { note(e); }
+  return error;
+}
 
 // A failed reply is the harness's words, not the bot's, and may quote what a tool was asked for (untrusted page text):
 // shown as plain text, never Markdown.

@@ -45,6 +45,10 @@ WRAP_UP_TEXT = (
     "You have used all {limit} of your steps and cannot use tools any more. Answer the user now with your best "
     "answer from what you have found so far. Say plainly what you could not finish or find. Do not ask to continue."
 )
+HALT_WRAP_UP_TEXT = (  # a halted task may be far from its step limit, and the model tends to repeat what it was told
+    "The user has asked you to stop now, and you cannot use tools any more. Answer the user now with your best "
+    "answer from what you have found so far. Say plainly what you could not finish or find. Do not ask to continue."
+)
 
 
 class SessionState(StrEnum):
@@ -342,7 +346,8 @@ class TaskLoop:
             if session.stop_requested:
                 session.state = SessionState.stopped
                 return
-        session.messages.append(Message("user", WRAP_UP_TEXT.format(limit=self.max_steps)))
+        text = HALT_WRAP_UP_TEXT if cause == "halt_wrap_up" else WRAP_UP_TEXT.format(limit=self.max_steps)
+        session.messages.append(Message("user", text))
         completion, salvage = None, ""
         try:
             with span("llm.complete", step=session.steps, messages=len(session.messages)) as s:
