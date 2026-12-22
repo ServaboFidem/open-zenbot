@@ -6,7 +6,7 @@ import './styles.css';
 import KnowledgePanel from './KnowledgePanel';
 import Markdown from './Markdown';
 import { MediaGrid, MediaProvider } from './MediaCards';
-import { addChips, afterSend, blindLine, chipRefused, chipUploaded, DOCUMENT_SUFFIXES, holdLine, PICTURE_TYPES, removeChip, sendable, sentFiles, stillSendable, sizeLabel, toBase64, uploadName } from './chat-files.js';
+import { afterSend, blindLine, DOCUMENT_SUFFIXES, holdLine, PICTURE_TYPES, sendable, sentFiles, stillSendable, sizeLabel } from './chat-files.js';
 import { attachmentItem, previewFrameUrl } from './media.js';
 import ConversationPicker from './ConversationPicker';
 import { TodayCard } from './TodayCard';
@@ -14,8 +14,13 @@ import { MorningSettings } from './MorningSettings';
 import { todayChatKey } from './morning.js';
 import DesignSystemPicker from './DesignSystemPicker';
 import DesignPane, { PickChips, SentComments } from './DesignPane';
-import { clearsComposer, commentsFor, keepShownPage, pageFor, picksFor, picksSent, redoTarget, shownPageFor, siteVersions, startedFrom, withPicks, withShownPage } from './design.js';
-import { dropMissing, dropStale, EMPTY as NO_DESIGN_CHANGES, HOLD as HOLD_FOR_CHANGES, holdsSend, pendingFor, withPending } from './design-edits.js';
+import { clearsComposer, commentsFor, picksSent, redoTarget, startedFrom } from './design.js';
+import { HOLD as HOLD_FOR_CHANGES } from './design-edits.js';
+import { useSpeechReader } from './hooks/useSpeechReader';
+import { useDesignPaneState } from './hooks/useDesignPaneState';
+import { useChatUploads } from './hooks/useChatUploads';
+import { useApprovals } from './hooks/useApprovals';
+import { useStatusPolls } from './hooks/useStatusPolls';
 import { JobModels, ModelProvidersTab } from './ModelSettings';
 import { ModelsPage } from './ModelsPage';
 import { ToolCard, toolForm } from './ToolCard';
@@ -32,9 +37,7 @@ import { NotificationsPage } from './NotificationsPage';
 import { SonosSettings } from './SonosSettings';
 import { WifiSpeakers } from './WifiSpeakers';
 import SonosPage from './SonosPage';
-import { showsSonos } from './sonos-panel.js';
 import MailPage from './MailPage';
-import { showsNav } from './mail.js';
 import { SettingsHome } from './SettingsHome';
 import { PANELS, anchorId, liveSections, tabOf, LEARN_FROM_FILES, LEARN_FROM_FILES_HOW } from './settings-index';
 import { UpdateNotice, VersionSection } from './UpdateNotice';
@@ -47,19 +50,17 @@ import EventsArea from './events/EventsArea';
 import RoutineDialog from './RoutineSchedule';
 import BriefingsSection from './BriefingsSection.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
-import { createLatest, waitingCount, waitingLine } from './skilltuner.js';
-import { retiredMoves } from './retired-models.js';
+import { waitingLine } from './skilltuner.js';
 import { RetiredNotice } from './RetiredNotice';
 import ApprovalDialog from './ApprovalDialog';
 import SummaryContextDialog from './SummaryContextDialog';
 import { NOTICE, NOTICE_LINK } from './summary-context';
-import { applyDecided, botLabel, countLine, keepDeferred, nextApproval, readOrder } from './approval-dialog.js';
+import { applyDecided, botLabel, countLine } from './approval-dialog.js';
 import { importLegacyRoutines, persistWorkspace, dropLegacyRoutines, importNotice } from './routines-import.js';
 import { describeOutcome, formatWhen } from './routine-schedule.js';
-import { arrivalText, scheduleLabel, weeklyArrival } from './music/helpers.js';
+import { arrivalText, scheduleLabel } from './music/helpers.js';
 import { choiceKey, defaultModelLabel, enabledByKind, modelName, modelLabel, parseChoice } from './models.js';
 import { POLL_MS as SPEECH_POLL_MS, shouldPoll, withLocal } from './speech-settings.js';
-import { createPlayer, createReader, readSpeakOn, toSpeak, writeSpeakOn } from './speech.js';
 import { createApi, HarnessError, harnessUrl, harnessToken } from './api';
 import { startTelemetry } from './telemetry';
 import { recallAdapter } from './knowledge-adapter';
@@ -128,9 +129,6 @@ const stateColor = s => s === 'done' ? 'success' : s === 'failed' || s === 'stop
 const outcomeColor = o => o === 'routed' ? 'informative' : o === 'interrupted' || o === 'cut_short' ? 'warning' : stateColor(o);
 const short = (v, n = 160) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s && s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
-const TUNER_POLL_MS = 15000;  // how often the SkillTuner waiting count is read
-const RETIRED_POLL_MS = 60000;  // how often the models ZenBot moved off a retired model are read
-
 function App() {
   const [data, setData] = useState(load);
   const [page, setPage] = useState('Overview');
@@ -140,54 +138,37 @@ function App() {
   const [errors, setErrors] = useState({});
   const [query, setQuery] = useState('');
   const [composer, setComposer] = useState('');
-  // files added to the message (chat-files.js chips); every change goes through updateChips, so an upload that
-  // ends after another change still sees the chips as they now are
-  const [chips, setChips] = useState([]);
-  const chipsRef = useRef(chips);
-  const updateChips = fn => { chipsRef.current = fn(chipsRef.current); setChips(chipsRef.current); };
-  const fileInput = useRef(null);
+  const { chips, chipsRef, fileInput, fileHold, updateChips, addFiles, dropChip, discardChips, pasteFiles } = useChatUploads({ api });
   const [notice, setNotice] = useState('');
-  const [designSystems, setDesignSystems] = useState([]);   // for a studio bot's picker
   const [warm, setWarm] = useState(null);  // GET /warmup; null until the first answer
   const [mobileNav, setMobileNav] = useState(false);
   const [activityOpen, setActivityOpen] = useState(true);  // the activity side panel beside the chat; collapsed is a rail
   const [storageError, setStorageError] = useState(!storageAvailable);
   const [harness, setHarness] = useState({ status: 'connecting', settings: null, health: null });
+  const online = harness.status === 'online';
   const [signedOut, setSignedOut] = useState(signedOutNow);
   useEffect(() => { signedOutListener = () => setSignedOut(true); if (signedOutNow) setSignedOut(true); return () => { signedOutListener = null; }; }, []);
   const [bots, setBots] = useState([]);
   const [skills, setSkills] = useState([]);
-  const [approvals, setApprovals] = useState([]);
-  // list reads can answer out of order; an answer older than one already used, or sent before a decision, is dropped
-  const approvalReads = useRef(null);
-  if (!approvalReads.current) approvalReads.current = readOrder();
-  const readApprovals = () => { const n = approvalReads.current.start(); return api.approvals().then(list => { if (approvalReads.current.accept(n)) setApprovals(list); }); };
-  const [deferred, setDeferred] = useState([]);  // approval ids the user put off: not shown again until a reload
-  const [deciding, setDeciding] = useState(false);
-  const decidingRef = useRef(false);
   const [routines, setRoutines] = useState([]);  // GET /routines: the harness's scheduler owns them
   const [routineDialog, setRoutineDialog] = useState(null);  // { routine } to edit, {} to create
   const [routineBusy, setRoutineBusy] = useState('');
   const [routineStore, setRoutineStore] = useState(null);  // { read_only, errors }: what routines.json could not give
   const [importNote, setImportNote] = useState(null);  // what the routine import moved (paused) and could not read
-  const [arrival, setArrival] = useState(null);  // { id, count }: an unread weekly digest to tell the user about
-  const [arrivalDismissed, setArrivalDismissed] = useState([]);
-  const [musicKey, setMusicKey] = useState(0);  // a new key opens Music on This week
   const importTried = useRef(false);
-  const [mailStatus, setMailStatus] = useState(null);  // GET /agentmail/status: the AgentMail entry and page read it
-  const mailOn = showsNav(mailStatus);
-  const [sonosStatus, setSonosStatus] = useState(null);  // GET /sonos/status: the Music > Sonos entry shows while Sonos is on
-  const sonosOn = showsSonos(sonosStatus);
-  // AgentMail sits right below Conversations, only once a key is saved and an inbox chosen
+  const {
+    mailStatus, mailOn, refreshMail,
+    sonosStatus, sonosOn, refreshSonos,
+    musicStatus, arrival, musicKey, setMusicKey, refreshMusic, markArrivalRead,
+    tunerPending, refreshTuner,
+    retired, refreshRetired, dismissRetired,
+  } = useStatusPolls({ api, online, page, setPage, navigate });
   // AgentMail shows beneath Conversations once a key is saved and an inbox chosen; Sonos beneath Music while it is on
   const shownNav = useMemo(() => nav.map(([name, Icon, kids]) => {
     if (name === 'Music' && sonosOn) return [name, Icon, [['Sonos', Speaker224Regular]]];
     if (!kids) return [name, Icon];
     return [name, Icon, mailOn ? kids.flatMap(k => k[0] === 'Conversations' ? [k, ['AgentMail', Mail24Regular]] : [k]) : kids];
   }), [mailOn, sonosOn]);
-  useEffect(() => { if (page === 'AgentMail' && !mailOn) setPage('Overview'); }, [page, mailOn]);
-  useEffect(() => { if (page === 'Sonos' && sonosStatus && !sonosOn) setPage('Music'); }, [page, sonosStatus, sonosOn]);
-  const [musicStatus, setMusicStatus] = useState(null);  // GET /music/status: the Music badge and area read it
   const [fits, setFits] = useState([]);
   const [discoveredSkills, setDiscoveredSkills] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -210,10 +191,6 @@ function App() {
   const [skillsTab, setSkillsTab] = useState('main');            // Settings > Skills: 'main' or 'tuner'
   const [modelsTab, setModelsTab] = useState('jobs');            // Settings > Models: 'jobs' or 'providers'
   const [notificationsTab, setNotificationsTab] = useState('briefing');  // Settings > Notifications: 'briefing', 'digest' or 'texts'
-  const [tunerPending, setTunerPending] = useState(0);            // SkillTuner suggestions waiting for the owner
-  const tunerReads = useRef(createLatest()).current;              // the newest count read wins
-  const [retired, setRetired] = useState([]);                     // models ZenBot moved off, not yet dismissed
-  const retiredReads = useRef(createLatest()).current;            // the newest read wins
   const openSettings = (panel, anchor = '') => {
     const tab = tabOf(panel, anchor, tunerPending);
     if (panel === 'skills') setSkillsTab(tab);
@@ -260,64 +237,14 @@ function App() {
   const [switchingBot, setSwitchingBot] = useState('');  // the same, for the Send button
   const shownRecord = conv && conv.botId === bot?.id ? conv.record : null;
   const exchanges = shownRecord?.exchanges || [];
-  // the design's site versions, oldest first (design.js `siteVersions`): what the pane lists and frames
-  const revisions = useMemo(() => bot?.studio ? siteVersions(shownRecord) : [], [bot?.studio, shownRecord]);
-  const newestRev = revisions.at(-1);
-  const newestKey = newestRev?.key;  // design and number: picks, pending changes and the shown page hold for this version
-  // reading replies aloud (speech.js): the toggle, the sessions started while it was on, and one player
-  const [speakOn, setSpeakOn] = useState(() => { try { return readSpeakOn(localStorage); } catch { return false; } });
-  const speakOnRef = useRef(speakOn); speakOnRef.current = speakOn;
-  const speakWaiting = useRef(new Set());
-  const speakEpoch = useRef(0);  // turning the toggle off ends every message's chance to be read, even one still being sent
-  const [speechFailed, setSpeechFailed] = useState(null);  // { sessionId, message, played }: the reply that could not be read
-  const speech = useRef(null);  // a newer reply, a new message, the toggle off or a change of chat cancels a reading
-  if (speech.current === null) {
-    const player = typeof Audio === 'undefined' ? { enqueue() {}, stop() {}, playing: () => false, started: () => false } : createPlayer({ Audio, URL });
-    speech.current = createReader({ speak: (text, signal) => api.speak(text, signal), player, onError: (item, e, { played } = {}) => setSpeechFailed({ sessionId: item.sessionId, message: e?.message || '', played: !!played }) });
-  }
-  function toggleSpeak() {
-    const on = !speakOn; setSpeakOn(on);
-    try { writeSpeakOn(localStorage, on); } catch { /* no storage: this page only */ }
-    if (!on) { speakWaiting.current.clear(); speakEpoch.current++; speech.current.cancel(); }
-  }
-  useEffect(() => { speech.current.cancel(); }, [bot?.id, conv?.current, mode, roomId]);  // a room has no Read aloud button
-  useEffect(() => () => speech.current.cancel(), []);
-  useEffect(() => {
-    const next = toSpeak(exchanges, speakWaiting.current);
-    if (!next) return;
-    speakWaiting.current.delete(next.sessionId);
-    setSpeechFailed(null);
-    speech.current.read(next, () => speakOnRef.current);
-  }, [exchanges]);
-  const designConv = conv && conv.botId === bot?.id ? conv.record?.id || '' : '';  // the conversation `revisions` come from
-  // the user's picks on the newest design revision, sent as comments; kept per conversation (design.js `withPicks`), so
-  // opening Settings or another conversation and coming back shows them again with their notes, until a new revision
-  const [picksByConv, setPicksByConv] = useState({});
-  const picks = picksFor(picksByConv, designConv, newestKey);
-  const setPicks = next => setPicksByConv(m => withPicks(m, designConv, newestKey, next));
-  useEffect(() => { setPicksByConv(m => dropStale(m, designConv, newestKey)); }, [designConv, newestKey]);
-  // the page the design pane shows, per conversation (design.js `withShownPage`): a newer version opens on the page its
-  // bot attached, but the pane's own save, restore or catch-up keeps the page on screen when the new version has it
-  // (`keepShownPage`). `designPage` is the page the next message is about: the shown one, on the newest version.
-  const [designPageByConv, setDesignPageByConv] = useState({});
-  const paneDesignPage = shownPageFor(designPageByConv, designConv, newestKey, newestRev?.pages, newestRev?.by) ?? newestRev?.page;
-  const setPaneDesignPage = p => setDesignPageByConv(m => withShownPage(m, designConv, newestKey, p));
-  const keepPaneDesignPage = (design, version, p, by) => setDesignPageByConv(m => keepShownPage(m, designConv, design, version, p, by));
-  const designPage = newestRev ? pageFor(newestRev, paneDesignPage) : undefined;
-  // the design pane's unsaved edits and tweaks (design-edits.js), every page's, kept per conversation in this page's
-  // memory until that conversation gets a new version or they are discarded; a page the newest version no longer has
-  // drops its changes; a message waits while the shown conversation has any
-  const [designChangesByConv, setDesignChangesByConv] = useState({});
-  const changesHeld = pendingFor(designChangesByConv, designConv, newestKey);
-  const newestPages = newestRev?.pages;
-  const designChanges = useMemo(() => changesHeld === NO_DESIGN_CHANGES ? changesHeld : dropMissing(changesHeld, newestPages || []), [changesHeld, newestPages]);
-  const setDesignChanges = p => setDesignChangesByConv(m => withPending(m, designConv, newestKey, p));
-  useEffect(() => { setDesignChangesByConv(m => dropStale(m, designConv, newestKey)); }, [designConv, newestKey]);
-  const [revealDesign, setRevealDesign] = useState(0);  // bumped when a message is held, so a hidden pane shows its changes
-  const holdForChanges = () => { setNotice(HOLD_FOR_CHANGES); setRevealDesign(k => k + 1); };
-  const sendHeld = holdsSend(designChanges);
-  const fileHold = holdLine(chips);  // files still uploading, or more pictures than a message takes
-  const sendHeldRef = useRef(sendHeld); sendHeldRef.current = sendHeld;  // as it is now, for a send that awaited
+  const {
+    speakOn, speakOnRef, speakWaiting, speakEpoch, speechFailed, setSpeechFailed, speech, toggleSpeak,
+  } = useSpeechReader({ api, exchanges, botId: bot?.id, convCurrent: conv?.current, mode, roomId });
+  const {
+    designSystems, revisions, newestRev, newestKey, designConv,
+    picks, setPicks, paneDesignPage, setPaneDesignPage, keepPaneDesignPage, designPage,
+    designChanges, setDesignChanges, revealDesign, holdForChanges, sendHeld, sendHeldRef,
+  } = useDesignPaneState({ api, page, mode, bot, conv, online, setNotice });
   const shownConvRef = useRef(''); shownConvRef.current = conv?.record?.id || '';
   // a save or restore answers the conversation as it now is: show it, so the pane moves to the new version. Taking
   // it moves loadConversation's latest-only guard on, so a read that started before the save cannot put the older
@@ -330,10 +257,10 @@ function App() {
   const roomGroups = useMemo(() => sortRooms(rooms), [rooms]);
   const roomSession = room ? (room.open_turn?.task_session || room.last_session || '') : '';
   const roomSpeakerId = room?.open_turn?.bot_id || room?.active_speaker || '';
-  const pending = approvals.filter(a => a.state === 'pending');
-  // the approval the dialog asks about; the Approvals page has the same buttons on screen already
-  const asking = page === 'Approvals' ? null : nextApproval(approvals, deferred);
-  const online = harness.status === 'online';
+  const {
+    approvals, setApprovals, approvalReads, readApprovals,
+    deferred, setDeferred, deciding, setDeciding, decidingRef, pending, asking,
+  } = useApprovals({ api, page, harnessStatus: harness.status, online, guard });
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);  // "Not now" on the key screen, for this run only
   const bound = !!harness.settings?.key_set && harness.settings?.provider !== 'unbound';
   const assistant = bots.find(b => b.id === ASSISTANT_ID);
@@ -382,51 +309,6 @@ function App() {
       if (p.owner) setOwnerForm(f => f.name || f.also ? f : { name: p.owner.name || '', also: (p.owner.aliases || []).join(', ') });
     } catch { setProfile(null); }  // 503 on the local JSON backend: no graph, nothing to show
   }
-  async function refreshMail() {
-    try { const st = await api.mail.status(); setMailStatus(st); return st; } catch { setMailStatus(null); return null; }
-  }
-  async function refreshSonos() {
-    try { const st = await api.sonos.status(); setSonosStatus(st); return st; } catch { setSonosStatus(null); return null; }
-  }
-  // SkillTuner's waiting suggestions: one count for the Settings badge, the Skills tile, the SkillTuner tab and the
-  // Overview line, read every 15 s while online and after each Approve or Reject. 0 when offline or unreadable.
-  // Only the newest read counts, so a read sent before an Approve, a Reject or going offline cannot put an old count back.
-  async function refreshTuner() {
-    const t = tunerReads.start();
-    let n = 0;
-    try { n = waitingCount(await api.tuner.status()); } catch { n = 0; }
-    if (tunerReads.fresh(t)) setTunerPending(n);
-  }
-  useEffect(() => {
-    if (!online) { tunerReads.bump(); setTunerPending(0); return undefined; }
-    refreshTuner();
-    const t = setInterval(refreshTuner, TUNER_POLL_MS);
-    return () => clearInterval(t);
-  }, [online]);  // eslint-disable-line react-hooks/exhaustive-deps
-  // The moves off models OpenRouter no longer offers (GET /settings/models/retired), read when the harness comes
-  // online and every 60 s; a failed read keeps what is shown. Only the newest read counts, so one sent before a
-  // Dismiss cannot bring the notice back.
-  async function refreshRetired() {
-    const t = retiredReads.start();
-    let moves;
-    try { moves = retiredMoves(await api.retiredModels()); } catch { return; }
-    if (retiredReads.fresh(t)) setRetired(moves);
-  }
-  async function dismissRetired() {
-    retiredReads.bump();
-    setRetired([]);
-    try { await api.ackRetiredModels(); } catch { /* the next read shows it again */ }
-    refreshRetired();
-  }
-  useEffect(() => {
-    if (!online) { retiredReads.bump(); setRetired([]); return undefined; }
-    refreshRetired();
-    const t = setInterval(refreshRetired, RETIRED_POLL_MS);
-    return () => clearInterval(t);
-  }, [online]);  // eslint-disable-line react-hooks/exhaustive-deps
-  async function refreshMusic() {
-    try { const st = await api.music.status(); setMusicStatus(st); return st; } catch { return null; }
-  }
   async function refreshRoutines() {
     try { setRoutines(await api.routines()); } catch { /* keep what was shown */ }
     try { setRoutineStore(await api.routineStore()); } catch { /* keep what was shown */ }
@@ -472,14 +354,6 @@ function App() {
     const t = setInterval(async () => { if (!alive) return; const was = statusRef.current; if (await refreshHealth()) { if (was !== 'online') await refreshAll(); else refreshMusic(); } }, 5000);
     return () => { alive = false; clearInterval(t); };
   }, []);
-  // an approval can come from a routine, a room turn or another window, with no live stream here: look
-  // every 5 s so the dialog opens wherever the user is
-  useEffect(() => {
-    if (harness.status !== 'online') return;
-    const t = setInterval(() => { readApprovals().catch(() => {}); }, 5000);
-    return () => clearInterval(t);
-  }, [harness.status]);
-  useEffect(() => { setDeferred(d => keepDeferred(d, approvals)); }, [approvals]);
   // the routines this browser kept before the harness scheduled them move over once per load
   useEffect(() => {
     if (!online || importTried.current) return;
@@ -498,28 +372,6 @@ function App() {
     const t = setInterval(refreshRoutines, 15000);  // next and last run move on their own
     return () => clearInterval(t);
   }, [page, online]);
-  // an unread weekly digest tells the user once; an on-demand result never does
-  const unreadCount = musicStatus?.unread;
-  useEffect(() => {
-    if (!unreadCount) { setArrival(null); return undefined; }
-    let alive = true;
-    api.music.digests({ limit: 1 }).then(list => {
-      const a = weeklyArrival(list?.[0]);
-      if (alive) setArrival(a && !arrivalDismissed.includes(a.id) ? a : null);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [unreadCount, arrivalDismissed]);
-  async function markArrivalRead() {
-    const id = arrival?.id;
-    setArrivalDismissed(d => [...d, id]);
-    if (id) { try { await api.music.markRead(id); } catch { /* the banner stays dismissed for this load */ } refreshMusic(); }
-  }
-  // the desktop notice was clicked: open Music on This week
-  useEffect(() => {
-    const sub = window.openzenbot?.onOpenMusic;
-    if (typeof sub !== 'function') return undefined;
-    return sub(() => { setMusicKey(k => k + 1); navigate('Music'); });
-  }, []);
   useEffect(() => { if (online) refreshProfile(); }, [online, memoryKey, importJob?.state]);
   useEffect(() => {
     if (!online || !pollExtraction(profile?.extraction)) return;
@@ -529,7 +381,6 @@ function App() {
   useEffect(() => { if (memoryKey && online) guard(async () => setFacts(await api.memory('shared')), { quiet: true }); }, [memoryKey, online]);
   useEffect(() => { if (page === 'Settings' && settingsTab === 'ledger' && online) guard(async () => setLedger(await api.ledger({ n: 100, kind: ledgerKind || undefined })), { quiet: true }); }, [page, settingsTab, ledgerKind, online]);
   useEffect(() => { if (page === 'Settings' && online) { refreshTools(); refreshModels(); } }, [page, online]);
-  useEffect(() => { if (page === 'Approvals' && online) guard(() => readApprovals(), { quiet: true }); }, [page, online]);
   useEffect(() => {
     if (page !== 'Design' || !online) return;
     api.designs().then(r => setDesigns(r.designs || []), () => setDesigns([]));
@@ -551,7 +402,6 @@ function App() {
     loadConversation(bot.id);
     return () => { convLoads.current(); setConv(null); };
   }, [page, mode, bot?.id, online]);
-  useEffect(() => { if (page === 'Conversation' && mode === 'bot' && bot?.studio && online) api.designSystems().then(setDesignSystems, () => setDesignSystems([])); }, [page, mode, bot?.id, bot?.studio, online]);
   // the activity feed for a session this window is not streaming (a bot's latest, or the room's
   // current turn): finished ones load once, ones still running re-read the ledger every two seconds
   const trailId = mode === 'room' ? roomSession : (live?.sessionId === latest?.id ? '' : latest?.id || '');
@@ -574,40 +424,6 @@ function App() {
   // Settings > Calendar, from the Events page
   function openCalendarSettings() { navigate('Settings'); openSettings('calendar'); }
   function openBot(id) { setSelected(id); setMode('bot'); setComposer(''); discardChips(); navigate('Conversation'); }
-  // -- files with a message: each is uploaded as soon as it is picked, dropped or pasted, one request per file
-  function addFiles(list) {
-    const files = Array.from(list || []);
-    if (!files.length) return;
-    const before = chipsRef.current.length;
-    updateChips(c => addChips(c, files));
-    chipsRef.current.slice(before).forEach((chip, i) => { if (chip.state === 'uploading') uploadChip(chip.key, files[i]); });
-  }
-  async function uploadChip(key, file) {
-    let r;
-    try {
-      r = await api.upload(uploadName(file), toBase64(await file.arrayBuffer()));
-    } catch (e) {
-      updateChips(c => chipRefused(c, key, e instanceof HarnessError ? e.message : 'That file could not be read.'));
-      return;
-    }
-    // removed while it was on its way: the harness has it, so take it back
-    if (!chipsRef.current.some(c => c.key === key)) { api.removeUpload(r.id).catch(() => {}); return; }
-    updateChips(c => chipUploaded(c, key, r));
-  }
-  function dropChip(chip) {
-    updateChips(c => removeChip(c, chip.key));
-    if (chip.state === 'ready') api.removeUpload(chip.id).catch(() => {});
-  }
-  function discardChips() {
-    chipsRef.current.filter(c => c.state === 'ready').forEach(c => api.removeUpload(c.id).catch(() => {}));
-    updateChips(() => []);
-  }
-  function pasteFiles(e) {
-    const files = Array.from(e.clipboardData?.files || []).filter(f => Object.hasOwn(PICTURE_TYPES, f.type));
-    if (!files.length) return;  // text pastes as text
-    e.preventDefault();
-    addFiles(files);
-  }
   // Conversations page: open that bot with that conversation made its current one
   async function openConversation(botId, id) {
     openBot(botId);
