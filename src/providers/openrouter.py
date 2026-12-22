@@ -21,7 +21,7 @@ import binascii
 import json
 import re
 import ssl
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import replace
 from typing import Any
 
@@ -98,6 +98,48 @@ class OpenRouterHttp:
         if r.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json":
             raise ProviderError(f"{what} returned no audio: a JSON body")  # an error answered with 200
         return r.content
+
+    async def post_sse(self, path: str, payload: dict[str, Any], *, what: str = "openrouter") -> AsyncIterator[dict[str, Any]]:
+        """Stream an SSE JSON response (`data: {...}` lines ending in `data: [DONE]`), with the same failure
+        mapping as `_request`."""
+        try:
+            async with self._client.stream("POST", path, json=payload) as r:
+                if r.status_code >= 400:
+                    await r.aread()
+                    self._raise_for_status(r, what)
+                async for line in r.aiter_lines():
+                    line = line.strip()
+                    if not line or line.startswith(":"):
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    body = line[5:].strip()
+                    if body == "[DONE]":
+                        return
+                    try:
+                        chunk = json.loads(body)
+                    except ValueError:
+                        continue
+                    if isinstance(chunk, dict):
+                        yield chunk
+        except httpx.TimeoutException as e:
+            raise ProviderUnavailable(f"{what} unreachable: {type(e).__name__}", cause="timeout") from None
+        except (httpx.ConnectError, httpx.NetworkError, ssl.SSLError) as e:
+            raise ProviderUnavailable(f"{what} unreachable: {type(e).__name__}", cause="network") from None
+        except httpx.HTTPError as e:
+            raise ProviderError(f"{what} request failed: {type(e).__name__}") from None
+
+    @staticmethod
+    def _raise_for_status(r: httpx.Response, what: str) -> None:
+        if r.status_code in (401, 403):
+            raise ProviderAuthError(f"{what} rejected the key (HTTP {r.status_code})")
+        if r.status_code == 402:
+            raise ProviderAuthError(f"{what} reports insufficient credits (HTTP 402)")
+        if r.status_code == 429 or r.status_code >= 500:
+            raise ProviderUnavailable(f"{what} HTTP {r.status_code}", cause="rate_limit" if r.status_code == 429 else "server",
+                                      status=r.status_code)
+        if r.status_code >= 400:
+            raise ProviderError(f"{what} HTTP {r.status_code}: {_safe_error(r)}", status=r.status_code)
 
     async def _send(self, method: str, path: str, what: str, **kwargs: Any) -> dict[str, Any]:
         r = await self._request(method, path, what, **kwargs)
@@ -212,15 +254,16 @@ class OpenRouterProvider(Provider):
 
     # -- Provider ---------------------------------------------------------
 
-    async def complete(
+    def _build_payload(
         self,
         messages: list[Message],
+        names: ToolNames,
         *,
-        tools: list[ToolSpec] | None = None,
-        model: str | None = None,
-        session_id: str | None = None,
-    ) -> Completion:
-        names = ToolNames(t.name for t in tools or [])
+        tools: list[ToolSpec] | None,
+        model: str | None,
+        session_id: str | None,
+        stream: bool = False,
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model or self.model,
             "messages": [_to_openai(m, names) for m in messages],
@@ -234,6 +277,22 @@ class OpenRouterProvider(Provider):
                 {"type": "function", "function": {"name": names.wire(t.name), "description": t.description, "parameters": t.parameters}}
                 for t in tools
             ]
+        if stream:
+            payload["stream"] = True
+            if not self.openrouter_fields:
+                payload["stream_options"] = {"include_usage": True}
+        return payload
+
+    async def complete(
+        self,
+        messages: list[Message],
+        *,
+        tools: list[ToolSpec] | None = None,
+        model: str | None = None,
+        session_id: str | None = None,
+    ) -> Completion:
+        names = ToolNames(t.name for t in tools or [])
+        payload = self._build_payload(messages, names, tools=tools, model=model, session_id=session_id)
         meta = {"provider": self.kind, "tools": [t.name for t in tools or []]}
         with tracing.observe(tracing.step_name("generate-response"), as_type="generation", model=payload["model"],
                              input=_traced_messages(payload["messages"]), metadata=meta) as gen:
@@ -272,6 +331,123 @@ class OpenRouterProvider(Provider):
                        cost_details={"total": float(u.cost)} if isinstance(u.cost, (int, float)) else None,
                        metadata={**meta, "finish_reason": completion.finish_reason})
         return completion
+
+    async def complete_stream(
+        self,
+        messages: list[Message],
+        *,
+        tools: list[ToolSpec] | None = None,
+        model: str | None = None,
+        session_id: str | None = None,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> Completion:
+        """Stream a chat completion over SSE, calling `on_delta(text)` for each assistant text chunk and
+        returning the assembled `Completion`."""
+        names = ToolNames(t.name for t in tools or [])
+        payload = self._build_payload(messages, names, tools=tools, model=model, session_id=session_id, stream=True)
+        meta = {"provider": self.kind, "tools": [t.name for t in tools or []], "stream": True}
+        with tracing.observe(tracing.step_name("generate-response"), as_type="generation", model=payload["model"],
+                             input=_traced_messages(payload["messages"]), metadata=meta) as gen:
+            dropped = False
+            try:
+                raw, finish_reason, resp_model, usage = await self._consume_stream(payload, on_delta)
+            except ProviderError as e:
+                if e.status not in IMAGES_REFUSED or not any(m.images for m in messages):
+                    raise
+                dropped = True
+                payload = {**payload, "messages": [_to_openai(_without_images(m), names) for m in messages]}
+                raw, finish_reason, resp_model, usage = await self._consume_stream(payload, on_delta)
+            completion = Completion(
+                message=_from_openai(raw, names),
+                finish_reason=finish_reason,
+                model=resp_model or payload["model"],
+                usage=Usage(
+                    prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(usage.get("completion_tokens") or 0),
+                    cost=usage.get("cost"),
+                    cached_tokens=int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
+                ),
+                kind=self.kind,
+                reasoning=_reasoning(raw),
+                images_dropped=dropped,
+            )
+            u = completion.usage
+            gen.update(model=completion.model, output=_traced_output(raw, completion.reasoning, names),
+                       usage_details=tracing.usage_details(u.prompt_tokens, u.completion_tokens, u.cached_tokens),
+                       cost_details={"total": float(u.cost)} if isinstance(u.cost, (int, float)) else None,
+                       metadata={**meta, "finish_reason": completion.finish_reason})
+        return completion
+
+    async def _consume_stream(
+        self,
+        payload: dict[str, Any],
+        on_delta: Callable[[str], None] | None,
+    ) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
+        """Read SSE chunks into an OpenAI-shaped message dict, retrying without `extras`/`stream_options`
+        if the server refuses them before sending any chunks."""
+        attempts: list[dict[str, Any]] = []
+        if self.extras:
+            attempts.append({**payload, **self.extras})
+        attempts.append(payload)
+        if "stream_options" in payload:
+            attempts.append({k: v for k, v in payload.items() if k != "stream_options"})
+
+        last_err: ProviderError | None = None
+        for idx, body in enumerate(attempts):
+            content_parts: list[str] = []
+            reasoning_parts: list[str] = []
+            calls_by_idx: dict[int, dict[str, Any]] = {}
+            finish_reason = ""
+            resp_model = ""
+            usage: dict[str, Any] = {}
+            got_chunk = False
+            try:
+                async for chunk in self.http.post_sse(self.chat_path, body, what=self.kind):
+                    got_chunk = True
+                    if chunk.get("model"):
+                        resp_model = str(chunk["model"])
+                    if isinstance(chunk.get("usage"), dict):
+                        usage = chunk["usage"]
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    c0 = choices[0]
+                    if c0.get("finish_reason"):
+                        finish_reason = str(c0["finish_reason"])
+                    delta = c0.get("delta") or {}
+                    text = delta.get("content")
+                    if isinstance(text, str) and text:
+                        content_parts.append(text)
+                        if on_delta is not None:
+                            on_delta(text)
+                    for rk in ("reasoning", "reasoning_content"):
+                        rval = delta.get(rk)
+                        if isinstance(rval, str) and rval:
+                            reasoning_parts.append(rval)
+                            break
+                    for tc in delta.get("tool_calls") or []:
+                        tc_idx = int(tc.get("index", len(calls_by_idx)))
+                        acc = calls_by_idx.setdefault(tc_idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        if tc.get("id"):
+                            acc["id"] = str(tc["id"])
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            acc["function"]["name"] += str(fn["name"])
+                        if fn.get("arguments"):
+                            acc["function"]["arguments"] += str(fn["arguments"])
+            except ProviderError as e:
+                if not got_chunk and e.status in EXTRAS_REFUSED and idx + 1 < len(attempts):
+                    last_err = e
+                    continue
+                raise
+            raw: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
+            if reasoning_parts:
+                raw["reasoning"] = "".join(reasoning_parts)
+            if calls_by_idx:
+                raw["tool_calls"] = [calls_by_idx[i] for i in sorted(calls_by_idx)]
+            return raw, finish_reason, resp_model, usage
+        assert last_err is not None
+        raise last_err
 
     async def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The chat request, with the extras. A refusal of the request itself (`EXTRAS_REFUSED`) is taken as
