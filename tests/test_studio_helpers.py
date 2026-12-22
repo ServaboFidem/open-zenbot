@@ -393,8 +393,9 @@ async def test_a_cut_short_helper_changes_nothing(harness: Harness):
     assert s.state == "done" and s.cut_short
     _nothing_written(harness)
     assert design_sites.history(harness.config.vault_root, "site", conv)[-1].version == 1
-    ex = conv.exchanges[-1]  # still the newest exchange, the helper's, not set aside
+    ex = conv.exchanges[-1]  # the newest exchange, the helper's, not set aside, with no version attached
     assert ex.session_id == s.id and ex.bot == "copywriter" and not ex.set_aside and ex.attachments == []
+    assert CUT_SHORT_DESIGN == "I stopped before finishing, so I did not change the design."
     assert ex.outcome == "cut_short" and ex.reply == f"Best so far.\n\n{CUT_SHORT_DESIGN}"
     assert s.result == ex.reply
     assert {"event": "apply", "refused": "cut short", "ids": ["lede"]}.items() <= _parts(harness, s.id)[-1].items()

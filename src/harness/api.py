@@ -1754,7 +1754,7 @@ class Harness:
 
 
 _ENDED = (SessionState.done, SessionState.failed, SessionState.stopped)
-CUT_SHORT_DESIGN = "I ran out of steps, so I did not change the design."
+CUT_SHORT_DESIGN = "I stopped before finishing, so I did not change the design."
 
 
 def _route_window() -> timedelta:
