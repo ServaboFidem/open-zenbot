@@ -152,8 +152,9 @@ class ToolRunner:
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, asyncio.CancelledError):
             proc.kill()
+            await proc.wait()
             raise
         text = out.decode("utf-8", errors="replace")
         if proc.returncode:

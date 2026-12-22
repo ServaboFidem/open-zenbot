@@ -101,12 +101,24 @@ class OpenRouterHttp:
 
     async def post_sse(self, path: str, payload: dict[str, Any], *, what: str = "openrouter") -> AsyncIterator[dict[str, Any]]:
         """Stream an SSE JSON response (`data: {...}` lines ending in `data: [DONE]`), with the same failure
-        mapping as `_request`."""
+        mapping as `_request`. If a server ignores `stream: true` and replies with `application/json`, yield
+        a single synthetic SSE-compatible payload marked with `\"_non_stream\": True`."""
         try:
             async with self._client.stream("POST", path, json=payload) as r:
                 if r.status_code >= 400:
                     await r.aread()
                     self._raise_for_status(r, what)
+                ctype = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if ctype == "application/json":
+                    await r.aread()
+                    try:
+                        data = r.json()
+                    except ValueError:
+                        raise ProviderError(f"{what} returned non-JSON") from None
+                    if not isinstance(data, dict):
+                        raise ProviderError(f"{what} returned a non-object body")
+                    yield {"_non_stream": True, **data}
+                    return
                 async for line in r.aiter_lines():
                     line = line.strip()
                     if not line or line.startswith(":"):
@@ -404,6 +416,21 @@ class OpenRouterProvider(Provider):
             try:
                 async for chunk in self.http.post_sse(self.chat_path, body, what=self.kind):
                     got_chunk = True
+                    if chunk.get("_non_stream"):
+                        try:
+                            choice = chunk["choices"][0]
+                            raw_msg = choice["message"]
+                        except (KeyError, IndexError, TypeError) as e:
+                            raise ProviderError(f"malformed completion: {type(e).__name__}") from None
+                        text = raw_msg.get("content")
+                        if isinstance(text, str) and text and on_delta is not None:
+                            on_delta(text)
+                        return (
+                            raw_msg,
+                            str(choice.get("finish_reason") or ""),
+                            str(chunk.get("model") or ""),
+                            chunk.get("usage") or {},
+                        )
                     if chunk.get("model"):
                         resp_model = str(chunk["model"])
                     if isinstance(chunk.get("usage"), dict):

@@ -93,7 +93,7 @@ def estimate_tokens(messages: list[Message], *, last_prompt_tokens: int = 0, las
     if last_prompt_tokens <= 0 or last_prompt_chars <= 0:
         return 0
     current = context_chars(messages)
-    chars_per_token = max(1.5, min(6.0, last_prompt_chars / last_prompt_tokens))
+    chars_per_token = max(0.5, min(6.0, last_prompt_chars / last_prompt_tokens))
     if current >= last_prompt_chars:
         return last_prompt_tokens + int((current - last_prompt_chars) / chars_per_token)
     return max(1, int(current / chars_per_token))
@@ -146,6 +146,7 @@ class Compactor:
         summary: str = "",
         prompt_tokens: int = 0,
         token_budget: int = 0,
+        reserved_chars: int = 0,
     ) -> CompactResult:
         size = context_chars(messages)
         effective_token_budget = token_budget if token_budget > 0 else self.config.budget_tokens
@@ -163,8 +164,9 @@ class Compactor:
         cut = cut_index(messages, keep, body_start)
         char_cap = self.config.budget_chars
         if effective_token_budget > 0 and prompt_tokens > 0:
-            chars_per_token = max(1.5, min(6.0, size / prompt_tokens))
-            char_cap = min(char_cap, int(effective_token_budget * chars_per_token))
+            total_chars = size + max(0, reserved_chars)
+            chars_per_token = max(0.5, min(6.0, total_chars / prompt_tokens))
+            char_cap = min(char_cap, max(0, int(effective_token_budget * chars_per_token) - max(0, reserved_chars)))
         # shrink the kept window until the result fits; one whole turn is the floor
         while keep > 1 and context_chars(fixed) + context_chars(messages[cut:]) > char_cap:
             keep -= 1

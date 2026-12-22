@@ -469,10 +469,12 @@ class TaskLoop:
         ctx = Message("user", session.context) if session.context else None
         messages = [m for m in session.messages if not (ctx and m.role == "user" and m.content == session.context)]
         size = context_chars(messages)
+        ctx_chars = context_chars([ctx]) if ctx else 0
         cfg = getattr(self.compactor, "config", None)
         budget = getattr(cfg, "budget_chars", None)
+        # Estimate tokens against the complete prompt (including `ctx`), matching `last_prompt_chars`
         est_tokens = estimate_tokens(
-            messages,
+            session.messages,
             last_prompt_tokens=session.last_prompt_tokens,
             last_prompt_chars=session.last_prompt_chars,
         )
@@ -486,7 +488,11 @@ class TaskLoop:
         over_chars = budget is None or size > budget
         if not over_tokens and not over_chars:  # under both budgets: nothing to do, nothing to trace
             return
-        extra_kw = {"prompt_tokens": est_tokens, "token_budget": token_budget} if (token_budget > 0 and est_tokens > 0) else {}
+        extra_kw = (
+            {"prompt_tokens": est_tokens, "token_budget": token_budget, "reserved_chars": ctx_chars}
+            if (token_budget > 0 and est_tokens > 0)
+            else {}
+        )
         with tracing.observe("compact-context", input={"messages": len(messages), "chars": size, "est_tokens": est_tokens},
                              metadata={"budget_chars": budget, "token_budget": token_budget}) as obs, \
                 tracing.llm_step("summarize-context"):

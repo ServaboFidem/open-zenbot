@@ -148,6 +148,28 @@ async def test_openrouter_complete_stream_images_refused_fallback():
     assert deltas == ["no vision"]
 
 
+async def test_openrouter_complete_stream_handles_json_response_fallback():
+    """Servers (or mocks) that ignore `stream: true` and reply with `application/json` still parse cleanly."""
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "test/model",
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "plain json"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            },
+        )
+
+    p = OpenRouterProvider(Secret("sk-test"), model="test/model", transport=httpx.MockTransport(handler))
+    deltas: list[str] = []
+    comp = await p.complete_stream([Message("user", "hi")], on_delta=deltas.append)
+    await p.aclose()
+
+    assert comp.message.content == "plain json"
+    assert deltas == ["plain json"]
+    assert comp.usage.prompt_tokens == 5
+
+
 async def test_openrouter_complete_stream_error_mapping():
     def auth_handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"error": "bad key"})

@@ -322,10 +322,17 @@ class Harness:
             self._token_subs.pop(session_id, None)
 
     def _context_window_for(self, bot: Bot) -> int | None:
-        """The active chat model's context length (in tokens) for `bot`, from ProviderStore if known."""
+        """The active chat model's context length (in tokens) for `bot`, using the same validated fallback
+        as `_model_for` so compaction tracks the model that will actually run."""
         if self.provider_store is None:
             return None
-        choice = (self.bot_models or {}).get(bot.id) or self.model_roles().chat
+        choice = (self.bot_models or {}).get(bot.id)
+        if choice is not None:
+            try:
+                check_choice(self.provider_store, choice, "text", f"{bot.name}'s model")
+            except ProviderStoreError:
+                choice = None
+        choice = choice or self.model_roles().chat
         if choice is None:
             return None
         entry = self.provider_store.entries.get(choice.provider)

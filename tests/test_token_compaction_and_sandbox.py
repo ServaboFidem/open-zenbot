@@ -103,29 +103,37 @@ async def test_task_loop_triggers_token_compaction_from_context_window(tmp_path:
         context_window_for=lambda _bot: 10_000,
     )
     bot = Bot(name="Worker", role="worker", id="worker")
-    session = await loop.run(bot, "do work")
+    prior = [
+        Message("user", "earlier ask"),
+        Message("assistant", "earlier answer"),
+    ]
+    session = await loop.run(bot, "do work", history=prior)
 
     assert session.state == SessionState.done
     assert session.compactions >= 1
     assert session.result == "done"
+    # Verify compaction fired BEFORE the second provider call (not deferred until the third)
+    second_call_texts = " ".join(m.content for m in chat_provider.calls[1])
+    assert "SUMMARY: compacted earlier pings" in second_call_texts
 
 
 # -- OS Shell Sandbox -----------------------------------------------------
 
 
 def test_bwrap_argv_mounts_root_ro_allows_writable_and_masks_private(tmp_path: Path):
-    cwd = tmp_path / "vault" / "workspace"
-    ro_dir = tmp_path / "readonly"
+    vault = tmp_path / "vault"
+    cwd = vault / "workspace"
+    ro_nested = vault / "reference"  # nested Read-Only inside writable vault
     priv_dir = tmp_path / "vault-settings"
     missing_dir = tmp_path / "does-not-exist"
-    for d in (cwd, ro_dir, priv_dir):
+    for d in (cwd, ro_nested, priv_dir):
         d.mkdir(parents=True)
 
     argv = bwrap_argv(
         "echo hi",
         cwd=cwd,
-        writable=[tmp_path / "vault"],
-        read_only=[ro_dir, missing_dir],
+        writable=[vault],
+        read_only=[ro_nested, missing_dir],
         private=[priv_dir],
         bwrap_bin="/usr/bin/bwrap",
         unshare_net=True,
@@ -135,19 +143,32 @@ def test_bwrap_argv_mounts_root_ro_allows_writable_and_masks_private(tmp_path: P
     assert "--unshare-pid" in argv
     assert "--die-with-parent" in argv
     assert "--unshare-net" in argv
-    assert ["--ro-bind", "/", "/"] == argv[argv.index("--ro-bind") : argv.index("--ro-bind") + 3]
-    # Read-only folder mounted read-only
-    ro_pair = ["--ro-bind", str(ro_dir), str(ro_dir)]
-    assert any(argv[i : i + 3] == ro_pair for i in range(len(argv)))
-    # Writable folders mounted read-write
-    rw_pair = ["--bind", str(cwd), str(cwd)]
-    assert any(argv[i : i + 3] == rw_pair for i in range(len(argv)))
-    # Private harness folder masked with empty tmpfs
-    priv_pair = ["--tmpfs", str(priv_dir)]
-    assert any(argv[i : i + 2] == priv_pair for i in range(len(argv)))
+    assert any(argv[i : i + 2] == ["--tmpfs", "/run"] for i in range(len(argv)))
+    # Both cwd and writable vault are bound read-write
+    cwd_idx = next(i for i in range(len(argv)) if argv[i : i + 3] == ["--bind", str(cwd), str(cwd)])
+    vault_idx = next(i for i in range(len(argv)) if argv[i : i + 3] == ["--bind", str(vault), str(vault)])
+    # Nested read-only folder MUST come AFTER writable parent so it overrides write access
+    ro_idx = next(i for i in range(len(argv)) if argv[i : i + 3] == ["--ro-bind", str(ro_nested), str(ro_nested)])
+    priv_idx = next(i for i in range(len(argv)) if argv[i : i + 2] == ["--tmpfs", str(priv_dir)])
+    assert vault_idx < ro_idx < priv_idx
+    assert cwd_idx < ro_idx
     # Non-existent folder skipped
     assert str(missing_dir) not in argv
     assert argv[-4:] == ["--chdir", str(cwd), "/bin/sh", "-c", "echo hi"][-4:]
+
+
+def test_bwrap_argv_fails_closed_on_absent_private_under_writable(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    absent_private = vault / "secret-dir"
+    with pytest.raises(SandboxError, match="absent beneath a writable ancestor"):
+        bwrap_argv("echo hi", cwd=vault, writable=[vault], read_only=[], private=[absent_private])
+
+
+def test_shell_sandbox_rejects_invalid_mode(tmp_path: Path):
+    folders = lambda: Folders(full=[tmp_path], read_only=[], private=[])  # noqa: E731
+    with pytest.raises(ValueError, match="Invalid sandbox mode"):
+        ShellSandbox(folders, mode="bwarp")
 
 
 def test_shell_sandbox_status_across_modes_and_platforms(tmp_path: Path):
@@ -171,9 +192,15 @@ async def test_shell_sandbox_require_fails_closed_when_bwrap_unavailable(tmp_pat
 
 
 async def test_tool_runner_executes_shell_through_sandbox(tmp_path: Path):
-    folders = lambda: Folders(full=[tmp_path], read_only=[], private=[])  # noqa: E731
-    sb = ShellSandbox(folders, mode="auto")
-    runner = ToolRunner(tmp_path, timeout=10.0, sandbox=sb)
+    seen: list[tuple[str, Path]] = []
+
+    class RecordingSandbox:
+        async def run(self, command: str, *, cwd: Path, env: dict[str, str], timeout: float) -> tuple[str, int | None]:
+            seen.append((command, cwd))
+            return "sandbox-ok", 0
+
+    runner = ToolRunner(tmp_path, timeout=10.0, sandbox=RecordingSandbox())  # type: ignore[arg-type]
     res = await runner.run(ToolCall("c1", "shell", {"command": "echo sandbox-ok"}))
     assert res.ok
-    assert "sandbox-ok" in res.output
+    assert res.output == "sandbox-ok"
+    assert seen == [("echo sandbox-ok", tmp_path.resolve())]
