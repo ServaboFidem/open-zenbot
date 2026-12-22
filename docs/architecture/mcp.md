@@ -1,5 +1,9 @@
 # MCP Servers (Keys & Host Binaries)
 
+![MCP Servers (Keys & Host Binaries) diagram](diagrams/mcp.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/mcp.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Adding an MCP server that needs a key
 
 MCP servers live in `mcp.json` at the repo root (Claude Desktop shape). The

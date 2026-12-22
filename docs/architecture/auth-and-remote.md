@@ -1,5 +1,9 @@
 # Authentication & Remote Phone Access
 
+![Authentication & Remote Phone Access diagram](diagrams/auth-and-remote.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/auth-and-remote.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Signing in to the harness API
 
 Every request to the harness API needs a credential: the run's token or a paired phone's credential (see

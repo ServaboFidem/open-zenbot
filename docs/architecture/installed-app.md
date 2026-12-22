@@ -1,5 +1,9 @@
 # Installed App & Releases
 
+![Installed App & Releases diagram](diagrams/installed-app.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/installed-app.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Installed app
 
 OpenZenBot also ships as a `.deb` (`OpenZenBot_<version>_amd64.deb`, package and command `openzenbot`, installed under

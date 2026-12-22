@@ -1,5 +1,9 @@
 # Calendar & Event Discovery
 
+![Calendar & Event Discovery diagram](diagrams/events-and-calendar.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/events-and-calendar.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## The calendar and Google
 
 The Events page shows a built-in calendar, kept by the harness in `<vault>-calendar/calendar.db`

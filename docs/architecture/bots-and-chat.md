@@ -1,5 +1,9 @@
 # Bots & Chat Attachments
 
+![Bots & Chat Attachments diagram](diagrams/bots-and-chat.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/bots-and-chat.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Bot prompts beside the vault
 
 The harness loads and saves bots only in `<vault>-bots/` (`HarnessConfig.bots_write_dir`, `user_bots_dir`), in the

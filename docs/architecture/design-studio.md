@@ -1,5 +1,9 @@
 # Design Studio
 
+![Design Studio diagram](diagrams/design-studio.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/design-studio.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Design studio
 
 A bot whose prompt sets `studio: true` (`bot-prompts/designer.md`) designs a site: one to 20 HTML pages in one

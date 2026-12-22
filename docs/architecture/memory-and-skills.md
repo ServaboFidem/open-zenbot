@@ -1,5 +1,9 @@
 # Dreaming & SkillTuner
 
+![Dreaming & SkillTuner diagram](diagrams/memory-and-skills.svg)
+
+> [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/memory-and-skills.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
+
 ## Dreaming
 
 While the computer is idle, the harness reads the user's own messages from one-to-one conversations and writes a few
