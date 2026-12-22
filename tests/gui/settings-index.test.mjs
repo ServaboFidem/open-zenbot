@@ -225,6 +225,7 @@ test('no message, comment, prompt or setup doc names a Settings page that is gon
   const walk = (dir, ext) => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(new URL(`${e.name}/`, dir), ext) : ext.test(e.name) ? [new URL(e.name, dir)] : []);
   const files = [
     ...walk(new URL('src/', repo), /\.(py|js|jsx|cjs)$/), ...walk(new URL('bot-prompts/', repo), /\.md$/), ...walk(new URL('skills/', repo), /\.md$/),
+    ...walk(new URL('docs/architecture/', repo), /\.md$/),
     new URL('README.md', repo), new URL('.env.example', repo), new URL('AGENTS.md', repo),
   ];
   for (const f of files) {

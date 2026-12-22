@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Check packaged lockfile
+        run: uv lock --check --project packaging/harness
+      - name: Lint Python source
+        run: uvx ruff check src
+      - name: Install Python dev dependencies
+        run: uv sync --group dev
+      - name: Run Python tests
+        run: uv run pytest
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Run GUI tests
+        run: npm test
+      - name: Build GUI bundle
+        run: npm run build
