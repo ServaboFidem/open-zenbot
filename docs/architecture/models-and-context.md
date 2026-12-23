@@ -561,10 +561,16 @@ network. Tests: `tests/test_stop_diagnosis.py`, `tests/test_stop_routes.py`, the
 - **Provider SSE streaming.** `OpenRouterProvider.complete_stream()` streams assistant text deltas over SSE while
   accumulating tool calls and usage. `TaskLoop` publishes ephemeral token events on the session's live event stream so
   the GUI renders replies live as they arrive without writing partial tokens to the durable ledger. Providers without
-  `complete_stream` fall back transparently to `complete()`.
-- **Bounded parallel tool execution.** When a model turn emits multiple independent tool calls, `TaskLoop` runs
-  non-approval-gated calls concurrently under a bounded semaphore (preserving deterministic result order matching the
-  model's tool-call IDs), while approval-gated calls pause and serialize cleanly.
+  `complete_stream` fall back transparently to `complete()`. A stream that breaks is a provider failure, never an
+  answer: an `error` chunk (mapped by its `code` as an HTTP status would be), a `finish_reason` of `error`, or a
+  stream that closes with neither a `finish_reason` nor `[DONE]` raises, so the loop pauses and retries the step as it
+  does for a failed non-streaming request. The GUI drops the partial text when the pause arrives.
+- **Bounded parallel tool execution.** A turn's tool calls run in the model's order. A run of neighbouring
+  approval-free calls goes concurrently under a bounded semaphore (results keep the order of the model's tool-call
+  IDs). A call that may need approval or a guard (a skill's approval rule, `shell`, `delegate`) is a barrier: it runs
+  alone where the model put it, after every call before it has finished and before any call after it starts, so a
+  `shell` write followed by a read never has the read run first. Calls inside one approval-free run are still
+  concurrent with each other, in no promised order.
 - **Provider-calibrated token compaction.** `src/context/compaction.py` tracks token budgets calibrated from the
   provider's reported `usage.prompt_tokens` (falling back to character-based estimates before the first usage report)
   so long tasks compact reliably before hitting the model's context ceiling. Tests: `tests/test_streaming_and_parallel.py`,

@@ -361,3 +361,84 @@ async def test_harness_emits_token_sse_without_polluting_ledger(tmp_path: Path):
 
     h.unsubscribe_tokens("sess-1", q)
     assert "sess-1" not in h._token_subs
+
+
+async def test_openrouter_complete_stream_raises_on_a_broken_stream():
+    """A stream that fails or stops part-way is a provider failure (the loop pauses and retries the step),
+    never a finished answer made of the text that arrived before it broke."""
+    started = {"choices": [{"delta": {"content": "The answer is"}}]}
+
+    async def run(chunks: list[dict[str, Any]], *, done: bool) -> Completion:
+        def handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=_sse_body(chunks, done=done), headers={"content-type": "text/event-stream"})
+
+        p = OpenRouterProvider(Secret("sk-test"), model="test/model", transport=httpx.MockTransport(handler))
+        try:
+            return await p.complete_stream([Message("user", "hi")])
+        finally:
+            await p.aclose()
+
+    failed = {"error": {"code": 502, "message": "Provider disconnected"},
+              "choices": [{"delta": {"content": ""}, "finish_reason": "error"}]}
+    with pytest.raises(ProviderUnavailable) as exc:
+        await run([started, failed], done=True)
+    assert exc.value.cause == "server" and exc.value.status == 502
+
+    with pytest.raises(ProviderUnavailable) as exc:
+        await run([started, {"error": {"code": 429, "message": "slow down"}}], done=True)
+    assert exc.value.cause == "rate_limit"
+
+    with pytest.raises(ProviderAuthError):
+        await run([{"error": {"code": 402, "message": "no credits"}}], done=True)
+
+    with pytest.raises(ProviderUnavailable) as exc:  # the connection closed: no finish_reason, no [DONE]
+        await run([started], done=False)
+    assert exc.value.cause == "network"
+
+    # either end marker alone is a whole reply: some servers send no [DONE], some no finish_reason
+    assert (await run([{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}], done=False)).message.content == "ok"
+    assert (await run([{"choices": [{"delta": {"content": "ok"}}]}], done=True)).message.content == "ok"
+
+
+async def test_task_loop_runs_a_guarded_call_where_the_model_put_it(tmp_path: Path):
+    """`shell` (guarded by the write check) asked for before a read runs before it, and one asked for after
+    a read runs after it: approval-free calls never jump ahead of a guarded call the model put first."""
+    order: list[str] = []
+
+    class _PassCheck:  # stands in for ShellWriteCheck: a write inside the workspace, nothing to ask
+        kind = "shell-writes"
+        cwd = tmp_path
+
+        async def check(self, bot_id: str, session_id: str, command: Any):
+            from src.harness.write_guard import Verdict
+
+            order.append(f"shell:{command}")
+            return Verdict(False, choice="inside")
+
+    async def read(label: str) -> str:
+        order.append(f"read:{label}")
+        await asyncio.sleep(0)
+        return f"read:{label}"
+
+    tools = ToolRunner(tmp_path)
+    tools.register("read", "read", {"type": "object", "properties": {"label": {"type": "string"}}}, read)
+    tools.register("shell", "shell", {"type": "object", "properties": {"command": {"type": "string"}}},
+                   lambda command: f"ran:{command}")
+    provider = _ScriptedStreamingProvider([
+        Completion(Message("assistant", "", tool_calls=[
+            ToolCall("c1", "shell", {"command": "first"}),
+            ToolCall("c2", "read", {"label": "a"}),
+            ToolCall("c3", "read", {"label": "b"}),
+            ToolCall("c4", "shell", {"command": "last"}),
+            ToolCall("c5", "read", {"label": "c"}),
+        ]), "tool_calls", "fake", Usage()),
+        Completion(Message("assistant", "done"), "stop", "fake", Usage()),
+    ])
+    loop = TaskLoop(provider, Ledger(tmp_path / "vault"), ApprovalStore(), tools, write_check=_PassCheck())
+    session = await loop.run(Bot(name="Worker", role="worker", id="worker"), "write, read, write, read")
+
+    assert session.state == SessionState.done
+    assert order == ["shell:first", "read:a", "read:b", "shell:last", "read:c"]
+    assert [(m.tool_call_id, m.content) for m in session.messages if m.role == "tool"] == [
+        ("c1", "ran:first"), ("c2", "read:a"), ("c3", "read:b"), ("c4", "ran:last"), ("c5", "read:c"),
+    ]

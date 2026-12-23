@@ -102,7 +102,8 @@ class OpenRouterHttp:
     async def post_sse(self, path: str, payload: dict[str, Any], *, what: str = "openrouter") -> AsyncIterator[dict[str, Any]]:
         """Stream an SSE JSON response (`data: {...}` lines ending in `data: [DONE]`), with the same failure
         mapping as `_request`. If a server ignores `stream: true` and replies with `application/json`, yield
-        a single synthetic SSE-compatible payload marked with `\"_non_stream\": True`."""
+        a single synthetic SSE-compatible payload marked with `\"_non_stream\": True`. The closing `[DONE]` is
+        yielded as `{\"_done\": True}`, so a reader can tell a finished stream from one that was cut off."""
         try:
             async with self._client.stream("POST", path, json=payload) as r:
                 if r.status_code >= 400:
@@ -127,6 +128,7 @@ class OpenRouterHttp:
                         continue
                     body = line[5:].strip()
                     if body == "[DONE]":
+                        yield {"_done": True}  # the stream reached its end: a reader can tell it from a cut-off one
                         return
                     try:
                         chunk = json.loads(body)
@@ -229,6 +231,20 @@ def _safe_error(r: httpx.Response) -> str:
 # How a server says it will not take a request field: 400 or 422, and OpenRouter's 404 "No endpoints found that
 # support the requested parameters".
 EXTRAS_REFUSED = (400, 404, 422)
+
+
+def _stream_error(err: Any, what: str) -> ProviderError:
+    """The failure an `error` chunk in a stream stands for, mapped by its `code` as an HTTP status would be.
+    A code that is no status (a string, or none) is taken as the provider failing part-way."""
+    code = err.get("code") if isinstance(err, dict) else None
+    status = code if isinstance(code, int) and not isinstance(code, bool) else None
+    msg = str((err.get("message") if isinstance(err, dict) else err) or "")[:300]
+    text = f"{what} stream error{f' {status}' if status else ''}: {msg}".rstrip(": ")
+    if status in (401, 402, 403):
+        return ProviderAuthError(text, status)
+    if status is not None and status != 429 and 400 <= status < 500:
+        return ProviderError(text, status)
+    return ProviderUnavailable(text, cause="rate_limit" if status == 429 else "server", status=status)
 
 
 class OpenRouterProvider(Provider):
@@ -413,8 +429,14 @@ class OpenRouterProvider(Provider):
             resp_model = ""
             usage: dict[str, Any] = {}
             got_chunk = False
+            ended = False  # the server's `[DONE]` arrived
             try:
                 async for chunk in self.http.post_sse(self.chat_path, body, what=self.kind):
+                    if chunk.get("_done"):
+                        ended = True
+                        continue
+                    if chunk.get("error"):  # before `got_chunk`: an error as the first chunk may be about the extras
+                        raise _stream_error(chunk["error"], self.kind)
                     got_chunk = True
                     if chunk.get("_non_stream"):
                         try:
@@ -467,6 +489,12 @@ class OpenRouterProvider(Provider):
                     last_err = e
                     continue
                 raise
+            # A stream that failed or stopped part-way is a lost connection, never an answer: the task loop pauses
+            # and retries the step, as it does when the non-streaming request fails.
+            if finish_reason == "error":
+                raise ProviderUnavailable(f"{self.kind} stream ended with an error", cause="server")
+            if not finish_reason and not ended:
+                raise ProviderUnavailable(f"{self.kind} stream was cut off before the reply ended", cause="network")
             raw: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
             if reasoning_parts:
                 raw["reasoning"] = "".join(reasoning_parts)

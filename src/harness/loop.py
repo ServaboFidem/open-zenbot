@@ -422,8 +422,8 @@ class TaskLoop:
         return False
 
     async def _run_calls(self, bot: Bot, session: Session, skills: list[Skill], calls: list) -> list[str] | None:
-        """Execute a turn's tool calls, running approval-free calls concurrently up to `max_parallel_tools`
-        while keeping approval-gated/guarded calls sequential and preserving original call order."""
+        """Execute a turn's tool calls in the model's order: a run of neighbouring approval-free calls goes
+        concurrently (up to `max_parallel_tools`), an approval-gated or guarded call runs alone in its place."""
         if len(calls) == 1 or self.max_parallel_tools <= 1:
             out: list[str] = []
             for call in calls:
@@ -432,28 +432,29 @@ class TaskLoop:
                 out.append(await self._run_call(bot, session, skills, call))
             return out
 
-        parallel_idxs = [i for i, c in enumerate(calls) if not self._may_need_approval(skills, c)]
-        serial_idxs = [i for i, c in enumerate(calls) if self._may_need_approval(skills, c)]
+        # The model's order holds: a guarded call is a barrier, run alone where the model put it, after every call
+        # before it has finished and before any call after it starts. Only a run of neighbouring approval-free
+        # calls goes together, so `shell` (write a file) followed by a read never has the read run first.
         results: list[str] = [""] * len(calls)
+        sem = asyncio.Semaphore(self.max_parallel_tools)
 
-        if parallel_idxs:
+        async def _bounded(idx: int) -> None:
+            async with sem:
+                results[idx] = await self._run_call(bot, session, skills, calls[idx])
+
+        i = 0
+        while i < len(calls):
             if session.stop_requested:
                 return None
-            sem = asyncio.Semaphore(self.max_parallel_tools)
-
-            async def _bounded(idx: int) -> tuple[int, str]:
-                async with sem:
-                    return idx, await self._run_call(bot, session, skills, calls[idx])
-
-            done = await asyncio.gather(*(_bounded(i) for i in parallel_idxs))
-            for idx, content in done:
-                results[idx] = content
-
-        for idx in serial_idxs:
-            if session.stop_requested:
-                return None
-            results[idx] = await self._run_call(bot, session, skills, calls[idx])
-
+            if self._may_need_approval(skills, calls[i]):
+                results[i] = await self._run_call(bot, session, skills, calls[i])
+                i += 1
+                continue
+            j = i
+            while j < len(calls) and not self._may_need_approval(skills, calls[j]):
+                j += 1
+            await asyncio.gather(*(_bounded(k) for k in range(i, j)))
+            i = j
         return results
 
     def _hint(self, bot: Bot, error: ProviderError) -> None:
