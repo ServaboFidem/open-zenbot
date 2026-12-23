@@ -432,9 +432,10 @@ class TaskLoop:
                 out.append(await self._run_call(bot, session, skills, call))
             return out
 
-        # The model's order holds: a guarded call is a barrier, run alone where the model put it, after every call
-        # before it has finished and before any call after it starts. Only a run of neighbouring approval-free
-        # calls goes together, so `shell` (write a file) followed by a read never has the read run first.
+        # The model's order holds: a guarded call (matching a skill approval rule, or `shell`/`delegate` when
+        # its check is configured) is a barrier, run alone where the model put it, after every call before it has
+        # finished and before any call after it starts. Only a run of neighbouring approval-free calls goes
+        # together, so a guarded `shell` write followed by a read never has the read run first.
         results: list[str] = [""] * len(calls)
         sem = asyncio.Semaphore(self.max_parallel_tools)
 

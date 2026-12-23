@@ -2804,6 +2804,10 @@ def create_app(h: Harness) -> FastAPI:
                     if token_wait in done and not token_wait.cancelled():
                         yield _sse({"kind": "token", "text": token_wait.result()})
                     if ledger_wait in done and not ledger_wait.cancelled():
+                        # Flush any tokens queued before this ledger event (e.g. pause/turn) so late deltas
+                        # never arrive after a pause has cleared partial streamed text in the GUI.
+                        while not tq.empty():
+                            yield _sse({"kind": "token", "text": tq.get_nowait()})
                         e = ledger_wait.result()
                         if e.session_id == session_id:
                             yield _sse(e.to_dict())

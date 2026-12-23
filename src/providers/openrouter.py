@@ -377,10 +377,18 @@ class OpenRouterProvider(Provider):
         with tracing.observe(tracing.step_name("generate-response"), as_type="generation", model=payload["model"],
                              input=_traced_messages(payload["messages"]), metadata=meta) as gen:
             dropped = False
+            emitted = False
+
+            def _track_delta(text: str) -> None:
+                nonlocal emitted
+                emitted = True
+                if on_delta is not None:
+                    on_delta(text)
+
             try:
-                raw, finish_reason, resp_model, usage = await self._consume_stream(payload, on_delta)
+                raw, finish_reason, resp_model, usage = await self._consume_stream(payload, _track_delta)
             except ProviderError as e:
-                if e.status not in IMAGES_REFUSED or not any(m.images for m in messages):
+                if emitted or e.status not in IMAGES_REFUSED or not any(m.images for m in messages):
                     raise
                 dropped = True
                 payload = {**payload, "messages": [_to_openai(_without_images(m), names) for m in messages]}
@@ -444,12 +452,15 @@ class OpenRouterProvider(Provider):
                             raw_msg = choice["message"]
                         except (KeyError, IndexError, TypeError) as e:
                             raise ProviderError(f"malformed completion: {type(e).__name__}") from None
+                        fr = str(choice.get("finish_reason") or "")
+                        if fr == "error":
+                            raise ProviderUnavailable(f"{self.kind} stream ended with an error", cause="server")
                         text = raw_msg.get("content")
                         if isinstance(text, str) and text and on_delta is not None:
                             on_delta(text)
                         return (
                             raw_msg,
-                            str(choice.get("finish_reason") or ""),
+                            fr,
                             str(chunk.get("model") or ""),
                             chunk.get("usage") or {},
                         )

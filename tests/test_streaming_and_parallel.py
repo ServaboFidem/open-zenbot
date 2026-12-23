@@ -20,6 +20,7 @@ from src.providers.interface import (
     Completion,
     Message,
     ProviderAuthError,
+    ProviderError,
     ProviderUnavailable,
     ToolCall,
     ToolSpec,
@@ -399,6 +400,51 @@ async def test_openrouter_complete_stream_raises_on_a_broken_stream():
     assert (await run([{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}], done=False)).message.content == "ok"
     assert (await run([{"choices": [{"delta": {"content": "ok"}}]}], done=True)).message.content == "ok"
 
+    # Non-stream JSON fallback with finish_reason="error" must fail without emitting partial text
+    non_stream_deltas: list[str] = []
+
+    def non_stream_error_handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "partial"}, "finish_reason": "error"}]},
+            headers={"content-type": "application/json"},
+        )
+
+    p = OpenRouterProvider(Secret("sk-test"), model="test/model", transport=httpx.MockTransport(non_stream_error_handler))
+    try:
+        with pytest.raises(ProviderUnavailable) as exc:
+            await p.complete_stream([Message("user", "hi")], on_delta=non_stream_deltas.append)
+        assert exc.value.cause == "server"
+        assert non_stream_deltas == []
+    finally:
+        await p.aclose()
+
+    # Image fallback must not retry after partial content has already been streamed
+    img_requests = 0
+    img_deltas: list[str] = []
+
+    def img_partial_error_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal img_requests
+        img_requests += 1
+        return httpx.Response(
+            200,
+            content=_sse_body([started, {"error": {"code": 400, "message": "bad mid-stream"}}], done=True),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    p = OpenRouterProvider(Secret("sk-test"), model="test/model", transport=httpx.MockTransport(img_partial_error_handler))
+    try:
+        with pytest.raises(ProviderError) as exc:
+            await p.complete_stream(
+                [Message("user", "describe", images=["data:image/png;base64,AA=="])],
+                on_delta=img_deltas.append,
+            )
+        assert exc.value.status == 400
+        assert img_requests == 1
+        assert img_deltas == ["The answer is"]
+    finally:
+        await p.aclose()
+
 
 async def test_task_loop_runs_a_guarded_call_where_the_model_put_it(tmp_path: Path):
     """`shell` (guarded by the write check) asked for before a read runs before it, and one asked for after
@@ -438,7 +484,10 @@ async def test_task_loop_runs_a_guarded_call_where_the_model_put_it(tmp_path: Pa
     session = await loop.run(Bot(name="Worker", role="worker", id="worker"), "write, read, write, read")
 
     assert session.state == SessionState.done
-    assert order == ["shell:first", "read:a", "read:b", "shell:last", "read:c"]
+    assert order[0] == "shell:first"
+    assert set(order[1:3]) == {"read:a", "read:b"}
+    assert order[3] == "shell:last"
+    assert order[4] == "read:c"
     assert [(m.tool_call_id, m.content) for m in session.messages if m.role == "tool"] == [
         ("c1", "ran:first"), ("c2", "read:a"), ("c3", "read:b"), ("c4", "ran:last"), ("c5", "read:c"),
     ]

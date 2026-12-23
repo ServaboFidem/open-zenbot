@@ -265,23 +265,30 @@ async def test_prompt_tuner_routes_approve_reject_and_guard_bot_tasks(tmp_path: 
 
 async def test_prompt_tuner_counts_a_failed_batch_and_skips_it_after_max_attempts(tmp_path: Path):
     """A batch the model refuses (HTTP 400) is not asked again on every idle tick: each try counts against the
-    day's batches, and after MAX_ATTEMPTS in a row the batch is skipped so it cannot hold the others back."""
+    day's batches, the attempt count survives a restart, and after MAX_ATTEMPTS in a row the batch is skipped so
+    it cannot hold other conversations back."""
     from src.memory.dream import MAX_ATTEMPTS
     from src.prompttuner.tuner import BATCHES_PER_DAY
-    from src.providers.interface import ProviderError
+    from src.providers.interface import Completion, Message, ProviderError, Usage
 
     vault = tmp_path / "vault"
     vault.mkdir()
     bot = Bot("Research Partner", "Deep research", "Verify sources carefully.", id="research-partner")
     pt_bot = Bot("PromptTuner", "Tunes prompts", "Return JSON.", id="prompt-tuner", tunes_prompts=True)
-    conv = _quiet_conv("c1", "research-partner", ["Please keep answers short."])
+    bad_conv = _quiet_conv("c1", "research-partner", ["BAD_BATCH: Please keep answers short."])
+    good_conv = _quiet_conv("c2", "research-partner", ["GOOD_BATCH: Cite sources cleanly."])
 
-    class _Refuses:
-        calls = 0
+    class _Model:
+        bad_calls = 0
+        good_calls = 0
 
         async def complete(self, messages, *, tools=None, model=None, session_id=None):
-            _Refuses.calls += 1
-            raise ProviderError("HTTP 400: context too long", status=400)
+            prompt = messages[-1].content
+            if "BAD_BATCH" in prompt:
+                _Model.bad_calls += 1
+                raise ProviderError("HTTP 400: context too long", status=400)
+            _Model.good_calls += 1
+            return Completion(Message("assistant", '{"suggestions": []}'), "stop", "test-model", Usage())
 
     state_path = tmp_path / "vault-ledger" / "prompttuner.json"
     clock = [datetime.now().timestamp()]
@@ -289,26 +296,34 @@ async def test_prompt_tuner_counts_a_failed_batch_and_skips_it_after_max_attempt
     def build() -> PromptTuner:
         return PromptTuner(
             vault_root=vault, state=PromptTunerState(state_path), store=PromptSuggestionStore(vault),
-            conversations=lambda: [conv], bots=lambda: {"research-partner": bot, "prompt-tuner": pt_bot},
-            tuner_bot=lambda: pt_bot, model=lambda: (_Refuses(), "test-model"), clean=lambda text: True,
+            conversations=lambda: [bad_conv, good_conv], bots=lambda: {"research-partner": bot, "prompt-tuner": pt_bot},
+            tuner_bot=lambda: pt_bot, model=lambda: (_Model(), "test-model"), clean=lambda text: True,
             ledger=Ledger(vault), clock=lambda: clock[0],
         )
 
+    # First failed attempt: mark has not moved, but the attempt count is persisted on disk
     tuner = build()
-    for _ in range(10):  # ten idle ticks on one day
+    await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert _Model.bad_calls == 1
+    assert tuner.state.mark("c1") == 0
+
+    # Rebuild from disk before attempts are cleared by set_mark(): the persisted count carries across restart
+    tuner = build()
+    for _ in range(10):  # remaining idle ticks on day 1
         if tuner.waiting():
             await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
-    assert _Refuses.calls == min(BATCHES_PER_DAY, MAX_ATTEMPTS)  # bounded, where it was one call a tick
-    assert tuner.waiting() == 0
+    assert _Model.bad_calls == min(BATCHES_PER_DAY, MAX_ATTEMPTS)
+    assert _Model.bad_calls == MAX_ATTEMPTS
+    assert tuner.state.mark("c1") == 1  # skipped after MAX_ATTEMPTS total (1 before restart + 2 after)
+    # Failed attempts consumed BATCHES_PER_DAY, so c2 waits until the next day
+    assert _Model.good_calls == 0
+    assert tuner.state.mark("c2") == 0
 
-    if MAX_ATTEMPTS > BATCHES_PER_DAY:  # the tries left over are made on later days; the count outlives a restart
-        tuner = build()
-        for _ in range(MAX_ATTEMPTS - BATCHES_PER_DAY):
-            clock[0] += 86400
-            await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
-    assert _Refuses.calls == MAX_ATTEMPTS
-    assert tuner.state.mark("c1") == 1  # skipped: the batch is behind the mark
-
+    # Next day: c1 stays skipped and c2 is now processed
     clock[0] += 86400
-    assert build().waiting() == 0  # and a later day finds nothing to ask
-    assert _Refuses.calls == MAX_ATTEMPTS
+    tuner = build()
+    await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert _Model.bad_calls == MAX_ATTEMPTS
+    assert _Model.good_calls == 1
+    assert tuner.state.mark("c2") == 1
+    assert build().waiting() == 0
