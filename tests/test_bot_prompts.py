@@ -187,6 +187,9 @@ def test_picasso_writes_the_prompt_with_prompt_master_and_generates_the_image():
     assert "ChatGPT" not in p.role
     # a photo the user sent goes to the model with the prompt: "headshots from this photo" works from the photo
     assert "photo" in p.role and "`images`" in making and "headshot" in making
+    # background cleanup / clutter removal uses image.generate directly, never shell/magick/Python scripts
+    assert "clutter" in p.role and "clutter" in making
+    assert "Never use `shell`, `magick`" in making
     zen = parse((REPO / "bot-prompts" / "personal-assistant.md").read_text(encoding="utf-8"), "personal-assistant")
     assert "image" not in (zen.mcps or []) and "PicassoBot" in zen.instructions  # ZenBot hands pictures over
     skill = (REPO / "skills" / "prompt-master" / "SKILL.md").read_text(encoding="utf-8")

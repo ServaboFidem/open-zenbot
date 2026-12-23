@@ -63,6 +63,44 @@ def thresholds_from_env() -> SupervisorThresholds:
 class SupervisorConfig:
     check_every: int = field(default_factory=lambda: int(os.environ.get("ZEN_SUPERVISE_EVERY", "5")))
     thresholds: SupervisorThresholds = field(default_factory=thresholds_from_env)
+    max_tool_result_chars: int = 800
+    max_transcript_chars: int = 24_000
+    max_task_chars: int = 4_000
+
+
+def _clipped_messages(messages: list[Message], max_tool_chars: int) -> list[Message]:
+    """Keep tool results compact so noisy stdout (ASCII art, HTML, dumps) cannot blow the decider's token limit."""
+    if max_tool_chars <= 0:
+        return messages
+    out: list[Message] = []
+    for m in messages:
+        if m.role == "tool" and len(m.content) > max_tool_chars:
+            cut = len(m.content) - max_tool_chars
+            out.append(Message(
+                role=m.role,
+                content=f"{m.content[:max_tool_chars]}\n[... truncated {cut} chars]",
+                tool_call_id=m.tool_call_id,
+                name=m.name,
+            ))
+        else:
+            out.append(m)
+    return out
+
+
+def _trim_tail(text: str, limit: int, marker: str) -> str:
+    if limit <= 0 or len(text) <= limit:
+        return text
+    tail = text[-limit:]
+    nl = tail.find("\n")
+    if 0 < nl < limit // 4:
+        tail = tail[nl + 1:]
+    return f"{marker}\n\n{tail}"
+
+
+def _trim_head(text: str, limit: int) -> str:
+    if limit <= 0 or len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n[... truncated {len(text) - limit} chars]"
 
 
 class LoopSupervisor:
@@ -87,8 +125,11 @@ class LoopSupervisor:
         on the last step it does not pause."""
         if not self.due(session):
             return None
+        rendered = render_transcript(_clipped_messages(session.messages, self.config.max_tool_result_chars))
+        transcript = _trim_tail(rendered, self.config.max_transcript_chars, "[earlier transcript omitted]")
+        task = _trim_head(session.task, self.config.max_task_chars)
         request = DecisionRequest(
-            state={"task": session.task, "step": session.steps, "transcript": render_transcript(session.messages)},
+            state={"task": task, "step": session.steps, "transcript": transcript},
             questions=SUPERVISOR_QUESTIONS,
             purpose="supervise",
         )

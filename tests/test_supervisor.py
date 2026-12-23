@@ -243,3 +243,25 @@ async def test_stop_during_a_halt_is_still_a_plain_stop(bot: Bot, ledger: Ledger
     await asyncio.wait_for(task, 5)
     assert s.state == SessionState.stopped and len(provider.calls) == 5
     assert not s.cut_short and not s.halted
+
+
+async def test_supervisor_clips_large_tool_outputs_and_transcript(bot: Bot, ledger: Ledger, tmp_path: Path):
+    """Giant tool outputs (e.g. ASCII art dumps) must be clipped so the supervisor state stays bounded
+    and never triggers HTTP 413/422 from the decision model."""
+    scorer = MockScorer(script=[CONTINUE])
+    pause = PauseController(ledger, ScriptedProvider())
+    cfg = SupervisorConfig(check_every=5, max_tool_result_chars=120, max_transcript_chars=1200, max_task_chars=200)
+    sup = LoopSupervisor(scorer, ledger, pause, cfg)
+    tools = ToolRunner(tmp_path, timeout=10)
+    tools.register("dump", "dump big output", {"type": "object", "properties": {}}, lambda: "X" * 5000)
+    provider = ScriptedProvider(
+        [completion(calls=[(f"c{i}", "dump", {})]) for i in range(1, 6)] + [completion("done")]
+    )
+    loop = TaskLoop(provider, ledger, ApprovalStore(), tools, pause, max_steps=10, supervisor=sup)
+    s = await loop.run(bot, "T" * 500)
+    assert s.state == SessionState.done and len(scorer.requests) == 1
+    state = scorer.requests[0].state
+    assert len(state["task"]) < 260 and "truncated" in state["task"]
+    assert "[... truncated" in state["transcript"]
+    assert len(state["transcript"]) <= 1300
+    assert "X" * 500 not in state["transcript"]
