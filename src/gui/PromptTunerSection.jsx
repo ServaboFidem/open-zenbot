@@ -26,7 +26,7 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
       guard(() => api.promptTuner.status(), { quiet: true }),
       guard(() => api.promptTuner.suggestions(), { quiet: true }),
     ]);
-    if (!latest.current(seq)) return;
+    if (!latest.fresh(seq)) return;
     if (st) setStatus(st);
     if (Array.isArray(list)) setSuggestions(list);
   }

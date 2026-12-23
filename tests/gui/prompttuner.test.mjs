@@ -58,4 +58,6 @@ test('PromptTunerSection is mounted under Settings > Memory and app.jsx guards t
   assert.ok(sec.includes('Approve & apply'));
   assert.ok(sec.includes('Reject'));
   assert.ok(sec.includes('Preview current vs. updated instructions'));
+  assert.ok(sec.includes('latest.fresh('), 'PromptTunerSection must check createLatest().fresh(...)');
+  assert.ok(!sec.includes('latest.current('), 'createLatest() has no .current() method');
 });
