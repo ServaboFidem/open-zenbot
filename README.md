@@ -12,7 +12,7 @@
 
 **An open-source, local-first AI agent harness for your desktop** — self-learning, approval-gated, bring-your-own-models, and built to be genuinely useful in daily life.
 
-> **Just want to run it?** [Download the 1.0.0 installer](https://github.com/ServaboFidem/open-zenbot/releases/tag/v1.0.0) for Windows (`.exe`) or Ubuntu/Debian (`.deb`) — no Python, Node.js, or developer tools required. To run from source, see [Run from source](#run-from-source).
+> **Just want to run it?** [Download the 1.0.1 installer](https://github.com/ServaboFidem/open-zenbot/releases/tag/v1.0.1) for Windows (`.exe`) or Ubuntu/Debian (`.deb`) — no Python, Node.js, or developer tools required. To run from source, see [Run from source](#run-from-source).
 >
 > **On Android?** Pair with [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile) over your own [Tailscale](https://tailscale.com) tailnet.
 >
