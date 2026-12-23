@@ -565,3 +565,44 @@ async def test_a_cut_short_turn_posts_its_best_answer(ledger: Ledger, tmp_path: 
     await svc.post(room.id, "user", "@lead go")
     await svc.settle(room.id)
     assert [(p.author, p.text) for p in room.posts[1:]] == [("lead", "Best so far.")]
+
+
+async def test_room_turn_passes_attached_photos_to_vision_models_only(tmp_path: Path):
+    """Room turns resolve `Attached:` photos into vision inputs when the bot's model sees images,
+    skipping documents and staying empty when the model cannot see pictures."""
+    vault = tmp_path / "vault"
+    up_dir = vault / "uploads" / "chat" / "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    up_dir.mkdir(parents=True)
+    # Valid 1x1 PNG header + bytes and a plain text document
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    (up_dir / "photo.png").write_bytes(png_bytes)
+    (up_dir / "notes.txt").write_text("hello", encoding="utf-8")
+
+    provider = ScriptedProvider([completion("I see the photo."), completion("No vision.")])
+    cfg = HarnessConfig(vault_root=vault, shell_cwd=tmp_path)
+    h = Harness(config=cfg, provider=provider, ledger=Ledger(vault), catalog=Catalog())
+    for b in bots(2):
+        h.add_bot(b)
+
+    room = h.rooms.create("photo-room", ["lead", "writer"])
+    await h.rooms.post(
+        room.id,
+        "lead",
+        "Files from our chat:\n"
+        "Attached: photo.png (uploads/chat/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/photo.png)\n"
+        "Attached: notes.txt (uploads/chat/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/notes.txt)",
+    )
+
+    # 1. Vision-capable bot receives the PNG as a data URI (and not the .txt file)
+    h.sees_images = lambda _bot: True  # type: ignore[method-assign]
+    await h.rooms.post(room.id, "user", "@writer clean up this photo")
+    await h.rooms.settle(room.id)
+    sent_msg = provider.calls[0][-1]
+    assert len(sent_msg.images) == 1 and sent_msg.images[0].startswith("data:image/png;base64,")
+
+    # 2. Non-vision bot receives no image parts
+    h.sees_images = lambda _bot: False  # type: ignore[method-assign]
+    await h.rooms.post(room.id, "user", "@writer try again")
+    await h.rooms.settle(room.id)
+    sent_msg_2 = provider.calls[1][-1]
+    assert sent_msg_2.images == []

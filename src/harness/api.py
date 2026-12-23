@@ -7,6 +7,7 @@ that holds one, and nothing serializes the provider.
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import asynccontextmanager, suppress
 import hashlib
 import json
@@ -142,7 +143,7 @@ from src.speakers.routes import speakers_router
 from src.speakers.service import SpeakerService
 from src.music.routes import music_router
 from src.music.service import MANAGED_BY as MUSIC_MANAGED_BY, MusicService
-from src.generation.images import GROUP as IMAGE_GROUP, ImageConfig, ImageGenerator
+from src.generation.images import GROUP as IMAGE_GROUP, MAX_REFERENCES, ImageConfig, ImageGenerator, reference_type
 from src.generation.speech import LOCAL as LOCAL_SPEECH
 from src.generation.speech import Speech, SpeechConfig
 from src.kokoro.engine import KokoroEngine
@@ -445,6 +446,7 @@ class Harness:
             self.conversations.load()
         self.rooms.attachable = self.attachable
         self.rooms.attach_target = self.attach_target
+        self.rooms.room_images = self.room_images
         self.rooms.register_tools(self.tools, elsewhere=self.attach)  # idempotent: a rebind re-registers them on the new rooms
         if self.turn_notes is None:
             self.turn_notes = TurnNotes(self.compactor.generator, self.ledger)
@@ -1645,6 +1647,28 @@ class Harness:
                 return f.read(limit)
         except OSError:
             return f"Refused: {path} cannot be read."
+
+    def room_images(self, bot: Bot, task: str) -> list[str]:
+        """Load room-attached pictures as data URIs when `bot`'s model accepts vision input."""
+        if self.sees_images(bot) is not True:
+            return []
+        out: list[str] = []
+        seen: set[str] = set()
+        for match in re.finditer(r"^Attached:\s+.+?\(([^)\r\n]+)\)", task, re.M):
+            path = match.group(1).strip()
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            raw = self.image_reference(path, chat_files.MAX_PICTURE + 1)
+            if not isinstance(raw, bytes) or len(raw) > chat_files.MAX_PICTURE:
+                continue
+            mime = reference_type(raw[:16])
+            if mime is None:
+                continue
+            out.append(f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}")
+            if len(out) >= MAX_REFERENCES:
+                break
+        return out
 
     def attachable(self, path: str) -> Path | str:
         """`attach_file`'s check, for one-to-one tasks and rooms alike, and again when the file is served."""

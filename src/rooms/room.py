@@ -335,6 +335,8 @@ class RoomService:
         self.attachable: Callable[[str], Path | str] | None = None
         # the same check for a named bot, which may resolve the path its own way (a studio bot's designs)
         self.attach_target: Callable[[str, str], Path | str] | None = None
+        # optional hook: resolve room-attached photos into vision data URIs when the bot's model sees images
+        self.room_images: Callable[["Bot", str], list[str]] | None = None
         self._invites: dict[tuple[str, str], int] = {}  # (room id, root) -> invites so far; in memory only
         self.notes: TurnNotes | None = None  # each bot's turn notes; the harness sets it, None writes and reads none
         # (room id, trigger post id, failed bot) -> files a turn attached before it ended without a post; the lead's
@@ -640,13 +642,14 @@ class RoomService:
         finally:
             room.waiters.remove(bot_id)
 
-    async def _run_bounded(self, session: "Session", bot: "Bot", turn: Turn) -> "Session | None":
+    async def _run_bounded(self, session: "Session", bot: "Bot", turn: Turn,
+                           images: list[str] | None = None) -> "Session | None":
         """Run the session; only time spent running counts against the
         turn deadline. Paused or waiting-for-approval time stretches the
         deadline instead (on no or timeout, stay paused: never auto deny)."""
         from src.harness.loop import SessionState
 
-        task = asyncio.create_task(self.loop.run(bot, session.task, session))
+        task = asyncio.create_task(self.loop.run(bot, session.task, session, images=images))
         self.tasks[session.id] = task
         budget = self.config.turn_deadline_s
         active, last = 0.0, time.monotonic()
@@ -732,6 +735,7 @@ class RoomService:
         try:
             bot = self.bots[bot_id]
             task = self.thread_text(room, bot_id, trigger, mode, note, failed=failed)
+            images = await asyncio.to_thread(self.room_images, bot, task) if self.room_images is not None else []
             # recall searches the post this turn answers, not the thread and instructions around it
             session = Session(bot_id=bot_id, task=task, room_id=room.id, recall_query=trigger.text)
             session.conversation_id = conv
@@ -741,7 +745,7 @@ class RoomService:
             room.running_sessions[bot_id] = session.id
             self.turn_of[session.id] = (room.id, trigger.root or trigger.id)
             self.turn_hop[session.id] = trigger.hop + 1
-            result = await self._run_bounded(session, bot, turn)
+            result = await self._run_bounded(session, bot, turn, images=images)
         except BaseException as e:  # a stop's cancel, or a crash: the floor must not stay held
             if room.open_turn is not None and room.open_turn.nonce == turn.nonce:
                 self.turns.release(room, turn.nonce, reason=f"{type(e).__name__}")
