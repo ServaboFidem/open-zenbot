@@ -170,6 +170,58 @@ def _thread_line(post: Post) -> str:
     return line
 
 
+FILES_HEADER = "Files from our chat:"
+MAX_IMAGE_CANDIDATES = 16
+_CANT_SEE_SUFFIX = " (this model can't see pictures; use your tools on the file)"
+
+
+def _attached_path(line: str) -> str | None:
+    """Linear-time parser for `Attached: <title> (<path>)` lines. Handles parentheses in both
+    titles (e.g. `Portrait (outdoors) (dir/a.png)`) and balanced parentheses in paths."""
+    if not line.startswith("Attached:"):
+        return None
+    rest = line[len("Attached:"):].strip()
+    if rest.endswith(_CANT_SEE_SUFFIX):
+        rest = rest[:-len(_CANT_SEE_SUFFIX)].rstrip()
+    if not rest.endswith(")"):
+        return None
+    depth = 0
+    for idx in range(len(rest) - 1, -1, -1):
+        ch = rest[idx]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                return rest[idx + 1:-1].strip() or None
+    return None
+
+
+def _room_image_paths(room: "Room", posts: list[Post], *, max_candidates: int = MAX_IMAGE_CANDIDATES) -> list[str]:
+    """Collect candidate image paths from a room's thread window, newest first.
+    Uses structured `Post.attachments` on all posts, plus `Attached:` lines only from the
+    room lead's `Files from our chat:` bridge posts (never arbitrary participant text)."""
+    paths: list[str] = []
+    seen: set[str] = set()
+
+    def add(p: str | None) -> bool:
+        if not p or p in seen:
+            return False
+        seen.add(p)
+        paths.append(p)
+        return len(paths) >= max_candidates
+
+    for post in reversed(posts):
+        for att in reversed(post.attachments):
+            if add(att.path):
+                return paths
+        if room.lead and post.author == room.lead and post.text.startswith(FILES_HEADER + "\n"):
+            for line in reversed(post.text.splitlines()[1:]):
+                if add(_attached_path(line)):
+                    return paths
+    return paths
+
+
 @dataclass
 class Room:
     name: str
@@ -335,8 +387,8 @@ class RoomService:
         self.attachable: Callable[[str], Path | str] | None = None
         # the same check for a named bot, which may resolve the path its own way (a studio bot's designs)
         self.attach_target: Callable[[str, str], Path | str] | None = None
-        # optional hook: resolve room-attached photos into vision data URIs when the bot's model sees images
-        self.room_images: Callable[["Bot", str], list[str]] | None = None
+        # optional hook: resolve room-attached photo paths (newest first) into vision data URIs when the bot sees images
+        self.room_images: Callable[["Bot", list[str]], list[str]] | None = None
         self._invites: dict[tuple[str, str], int] = {}  # (room id, root) -> invites so far; in memory only
         self.notes: TurnNotes | None = None  # each bot's turn notes; the harness sets it, None writes and reads none
         # (room id, trigger post id, failed bot) -> files a turn attached before it ended without a post; the lead's
@@ -735,7 +787,19 @@ class RoomService:
         try:
             bot = self.bots[bot_id]
             task = self.thread_text(room, bot_id, trigger, mode, note, failed=failed)
-            images = await asyncio.to_thread(self.room_images, bot, task) if self.room_images is not None else []
+            recent = room.conversation_posts(conv)[-self.config.thread_posts:]
+            candidate_paths = _room_image_paths(room, recent)
+            images: list[str] = []
+            if self.room_images is not None and candidate_paths:
+                try:
+                    images = await asyncio.wait_for(
+                        asyncio.to_thread(self.room_images, bot, candidate_paths),
+                        timeout=min(5.0, self.config.turn_deadline_s),
+                    )
+                except (asyncio.TimeoutError, TimeoutError):
+                    images = []
+            if room.open_turn is None or room.open_turn.nonce != turn.nonce:
+                return
             # recall searches the post this turn answers, not the thread and instructions around it
             session = Session(bot_id=bot_id, task=task, room_id=room.id, recall_query=trigger.text)
             session.conversation_id = conv

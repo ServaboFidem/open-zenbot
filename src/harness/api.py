@@ -1635,11 +1635,14 @@ class Harness:
         """A picture the image model is given to work from, read once: at most `limit` bytes of a file a bot may read
         (`attachable`), or the refusal. A relative path is the working folder's, else the vault's, since an
         `Attached:` line names an upload by its vault path."""
-        p = Path(path).expanduser()
-        if not p.is_absolute():
-            here = self.tools.cwd / p
-            p = here if here.exists() else self.config.vault_root / p
-        target = self.attachable(str(p))
+        try:
+            p = Path(path).expanduser()
+            if not p.is_absolute():
+                here = self.tools.cwd / p
+                p = here if here.exists() else self.config.vault_root / p
+            target = self.attachable(str(p))
+        except (OSError, RuntimeError):
+            return f"Refused: {path} cannot be read."
         if isinstance(target, str):
             return target.replace("then attach it", "then give it again")
         try:
@@ -1648,18 +1651,19 @@ class Harness:
         except OSError:
             return f"Refused: {path} cannot be read."
 
-    def room_images(self, bot: Bot, task: str) -> list[str]:
-        """Load room-attached pictures as data URIs when `bot`'s model accepts vision input."""
-        if self.sees_images(bot) is not True:
+    def room_images(self, bot: Bot, paths: list[str]) -> list[str]:
+        """Load room-attached pictures (passed newest-first) as data URIs when `bot`'s model accepts vision input,
+        returning up to `MAX_REFERENCES` valid images in chronological order."""
+        if self.sees_images(bot) is not True or not paths:
             return []
         out: list[str] = []
         seen: set[str] = set()
-        for match in re.finditer(r"^Attached:\s+.+?\(([^)\r\n]+)\)", task, re.M):
-            path = match.group(1).strip()
-            if not path or path in seen:
+        for path in paths[:16]:
+            p = path.strip()
+            if not p or p in seen:
                 continue
-            seen.add(path)
-            raw = self.image_reference(path, chat_files.MAX_PICTURE + 1)
+            seen.add(p)
+            raw = self.image_reference(p, chat_files.MAX_PICTURE + 1)
             if not isinstance(raw, bytes) or len(raw) > chat_files.MAX_PICTURE:
                 continue
             mime = reference_type(raw[:16])
@@ -1668,6 +1672,7 @@ class Harness:
             out.append(f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}")
             if len(out) >= MAX_REFERENCES:
                 break
+        out.reverse()
         return out
 
     def attachable(self, path: str) -> Path | str:
