@@ -114,6 +114,7 @@ class PromptTunerState:
         self.path = Path(path)
         self._lock = threading.Lock()
         self._marks: dict[str, int] = {}
+        self._attempts: dict[str, int] = {}  # conversation -> failed tries at its next batch, in a row
         self._batches_by_day: dict[str, int] = {}
         self._suggestions_by_day: dict[str, int] = {}
         self.pause_until: str = ""
@@ -132,6 +133,7 @@ class PromptTunerState:
             if not isinstance(d, dict):
                 raise TypeError("not an object")
             marks = {str(k): int(v) for k, v in d.get("marks", {}).items() if _whole(v)}
+            attempts = {str(k): int(v) for k, v in d.get("attempts", {}).items() if _whole(v)}
             batches = {str(k): int(v) for k, v in d.get("batches_by_day", {}).items() if _whole(v)}
             suggs = {str(k): int(v) for k, v in d.get("suggestions_by_day", {}).items() if _whole(v)}
             known = {str(k): str(v) for k, v in d.get("known", {}).items() if v in ("suggested", "approved", "rejected")}
@@ -145,6 +147,7 @@ class PromptTunerState:
                 pass
             return
         self._marks = marks
+        self._attempts = attempts
         self._batches_by_day = batches
         self._suggestions_by_day = suggs
         self.known = known
@@ -157,6 +160,7 @@ class PromptTunerState:
             self.path,
             {
                 "marks": self._marks,
+                "attempts": self._attempts,
                 "batches_by_day": self._batches_by_day,
                 "suggestions_by_day": self._suggestions_by_day,
                 "pause_until": self.pause_until,
@@ -173,7 +177,16 @@ class PromptTunerState:
     def set_mark(self, conv_id: str, n: int) -> None:
         with self._lock:
             self._marks[conv_id] = n
+            self._attempts.pop(conv_id, None)  # the batch behind the mark is done with: the next one starts clean
             self._save()
+
+    def fail(self, conv_id: str) -> int:
+        """Count a failed try at this conversation's next batch; returns how many it has had in a row."""
+        with self._lock:
+            n = self._attempts.get(conv_id, 0) + 1
+            self._attempts[conv_id] = n
+            self._save()
+            return n
 
     def batches_today(self, day: str) -> int:
         with self._lock:

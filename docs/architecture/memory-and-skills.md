@@ -527,7 +527,8 @@ suggestion in Settings > Memory > Prompt refinements.
 - **Where things live.**
   - Switch: `vault-settings/prompttuner.json` (`PromptTunerSettings`: `enabled`, default `false`).
   - State: `<vault>-ledger/prompttuner.json` (`PromptTunerState`, tmp-then-replace; damaged files move to `.bad`):
-    per-conversation read marks, daily batch/suggestion counts, daily pause date, last pass timestamp/error, and
+    per-conversation read marks and failed-try counts (`attempts`), daily batch/suggestion counts, daily pause date,
+    last pass timestamp/error, and
     `known` fingerprints (`sha256(bot_id + normalized addition)`) marked `suggested`, `approved`, or `rejected` so
     rejected or already-applied tweaks are never re-proposed.
   - Suggestions: `<vault>-prompttuner/<id>.json` (`PromptSuggestionStore`, `vault_settings.prompt_tuner_dir`, listed

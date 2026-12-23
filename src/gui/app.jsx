@@ -607,7 +607,7 @@ function App() {
         setLive(l => l && l.sessionId === r.session_id ? { ...l, streamText: (l.streamText || '') + (e.text || '') } : l);
         return;
       }
-      setLive(l => l && l.sessionId === r.session_id ? { ...l, events: [...l.events, e].slice(-200), streamText: e.kind === 'turn' ? '' : l.streamText } : l);
+      setLive(l => l && l.sessionId === r.session_id ? { ...l, events: [...l.events, e].slice(-200), streamText: e.kind === 'turn' || e.kind === 'pause' ? '' : l.streamText } : l);
       if (e.kind === 'end') { stopEvents.current = null; await finishLive(r.session_id, e.state); if (conversation) loadConversation(botId); }
       else if (['pause', 'resume', 'approval_request', 'supervisor', 'session'].includes(e.kind)) {
         if (e.kind === 'approval_request') readApprovals().catch(() => {});  // the dialog opens at once

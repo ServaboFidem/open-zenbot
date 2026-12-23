@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.memory.dream import QUIET_S, batches, error_kind, unread_marked
+from src.memory.dream import MAX_ATTEMPTS, QUIET_S, batches, error_kind, unread_marked
 from src.memory.ledger import Kind, Ledger
 from src.providers.interface import Message, Provider
 
@@ -216,8 +216,16 @@ class PromptTuner:
                             error = "unreachable" if kind == "unreachable" else "model_provider"
                             pause_day = day
                             break
-                        # Transient timeout or request-level error: do not advance the mark so a later pass retries
+                        # A timeout or a request-level error: a later pass tries this batch again, but each try
+                        # counts against the day's batches, and after MAX_ATTEMPTS in a row the batch is skipped.
+                        # Uncounted, a batch the model can never take (HTTP 400, say) was asked again on every
+                        # idle tick, for as long as the machine stayed idle.
                         error = "model"
+                        self.state.inc_batches(day)
+                        pass_batches += 1
+                        counts["batches"] += 1
+                        if self.state.fail(conv.id) >= MAX_ATTEMPTS:
+                            self.state.set_mark(conv.id, mark)
                         break
 
                     if not may_go():
