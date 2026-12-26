@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
+from uuid import uuid4
 
 from src.decider.interface import BandConfig, DecisionRefused, DecisionRequest, NoulQuestion, Outcome, decide_and_log, select_band
 from src.providers.interface import ProviderError
 
-from .room import Post, Room, RoomService, refusal
+from .room import Attachment, Post, Room, RoomService, _attached_path, attached_name, refusal
 
 if TYPE_CHECKING:
     from src.harness.bot import Bot
@@ -62,7 +64,8 @@ class RouteOutcome:
 class Orchestrator:
     def __init__(self, scorer: Any, rooms: RoomService, bots: "dict[str, Bot]", ledger: Any,
                  topic_writer: Callable[[str], Awaitable[tuple[str, str]]], lead_id: str,
-                 config: OrchestratorConfig | None = None) -> None:
+                 config: OrchestratorConfig | None = None, *,
+                 attach: Callable[[str], Path | str] | None = None) -> None:
         self.scorer = scorer
         self.rooms = rooms
         self.bots = bots
@@ -70,10 +73,25 @@ class Orchestrator:
         self.topic_writer = topic_writer
         self.lead_id = lead_id
         self.config = config or OrchestratorConfig()
+        self.attach = attach  # an `Attached:` line's path to the file a room may serve, or the refusal
 
     def _done(self, out: RouteOutcome) -> RouteOutcome:
         self.ledger.append("room", self.lead_id, out.room_id or "", event="routed", outcome=out.outcome,
                            created=out.created, fallback=out.fallback, **({"bot": out.bot_id} if out.bot_id else {}))
+        return out
+
+    def _attachments(self, lines: list[str]) -> list[Attachment]:
+        """The files those `Attached:` lines name, as room attachments; a line `attach` refuses stays text only."""
+        out: list[Attachment] = []
+        if self.attach is None:
+            return out
+        for line in lines:
+            path = _attached_path(line)
+            if path is None:
+                continue
+            target = self.attach(path)
+            if isinstance(target, Path):
+                out.append(Attachment(uuid4().hex[:10], attached_name(line), str(target)))
         return out
 
     def _candidates(self, new_topic: bool) -> list[Room]:
@@ -127,7 +145,8 @@ class Orchestrator:
             if room_scores[best] >= cfg.continue_threshold:
                 new = _unseen(self.rooms.get(best), files)
                 if new:
-                    await self.rooms.post(best, self.lead_id, FILES_HEADER + "\n" + "\n".join(new), schedule=False)
+                    await self.rooms.post(best, self.lead_id, FILES_HEADER + "\n" + "\n".join(new), schedule=False,
+                                          attachments=self._attachments(new))
                 await self.rooms.post(best, "user", text)
                 return self._done(RouteOutcome("room", best, created=False, scores=scores))
 
@@ -144,7 +163,8 @@ class Orchestrator:
             if files:
                 intro.append(FILES_HEADER + "\n" + "\n".join(files))
             if intro:
-                await self.rooms.post(room.id, self.lead_id, "\n\n".join(intro), schedule=False)
+                await self.rooms.post(room.id, self.lead_id, "\n\n".join(intro), schedule=False,
+                                      attachments=self._attachments(files))
             await self.rooms.post(room.id, "user", text, schedule=False)
             await self.rooms.post(room.id, self.lead_id, "Over to you, " + " ".join(f"@{w}" for w in winners) + ".")
             return self._done(RouteOutcome("room", room.id, created=True, scores=scores))

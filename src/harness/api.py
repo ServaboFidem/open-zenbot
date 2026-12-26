@@ -591,7 +591,8 @@ class Harness:
                                    prompt_tuner=self.prompt_tuner)
         if self.scorer is not None:
             self.orchestrator = self.orchestrator or Orchestrator(
-                self.scorer, self.rooms, self.bots, self.ledger, Generator(summaries, model=c.summary_model).room_topic, ASSISTANT_ID)
+                self.scorer, self.rooms, self.bots, self.ledger, Generator(summaries, model=c.summary_model).room_topic, ASSISTANT_ID,
+                attach=self.routed_file)
             self.rooms.on_lead_post = self.orchestrator.refresh_topic
         if self.recorder is None:
             driver = self.recorder_driver
@@ -1678,6 +1679,17 @@ class Harness:
     def attachable(self, path: str) -> Path | str:
         """`attach_file`'s check, for one-to-one tasks and rooms alike, and again when the file is served."""
         return workspace_file(self.tools.cwd, path, self.reach())
+
+    def routed_file(self, path: str) -> Path | str:
+        """The file an `Attached:` line ZenBot hands to a room names (`attachable`), or the refusal. A relative path
+        is the vault's, else the working folder's."""
+        p = Path(path)
+        tries = [p] if p.is_absolute() else [self.config.vault_root / p, self.tools.cwd / p]
+        for candidate in tries:
+            target = self.attachable(str(candidate))
+            if isinstance(target, Path):
+                break
+        return target
 
     def start_task(
         self, bot: Bot, task: str, *, conversation_id: str | None = None, in_conversation: bool = True,

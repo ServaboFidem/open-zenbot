@@ -154,6 +154,10 @@ was done on).
   helper (`_helper_turn` is skipped). Files go only with a normal composer send, never with a Redo or a design change.
   Every upload is read again at send, so a file swapped in the vault after the upload (a bot can write there) is
   refused unless it still passes the checks above.
+- **Routed files are room attachments.** The files ZenBot hands to a room are also attached to its `Files from our
+  chat:` post and served as room attachments (`GET /rooms/{id}/attachments/{att}`); the text lines stay for bots.
+  `Harness.routed_file` finds each line's path (the vault, else the working folder) and checks it with `attachable`;
+  a file it refuses stays a text line only. A room turn offers an attached picture once, from the attachment.
 - **What the model gets** (`chat_turn.build`, `Harness.sees_images`). `sees_images(bot)` is the `image_input` mark of
   the model the task will run on (the bot's own model when `_model_for` would use it, else the chat model); `None`
   when the provider does not say, and `GET /bots` carries it as `sees_images`. A document's text goes in the turn
