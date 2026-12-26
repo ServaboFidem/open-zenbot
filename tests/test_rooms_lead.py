@@ -213,6 +213,39 @@ async def test_a_stop_during_the_final_reply_starts_no_other_bot(ledger: Ledger,
     assert {e["speaker"] for e in turn_events(ledger, room.id)} == {"writer"}
 
 
+async def stopped_writer_turn(ledger: Ledger, tmp_path: Path, *, hang: bool, **cfg) -> tuple[RoomService, object]:
+    """A led room where the owner stops the writer's turn during its model call,
+    which then hangs or returns an empty reply. The spare reply is what a
+    recovery turn would post, were one started."""
+
+    class StopsDuringTheCall(ScriptedProvider):
+        async def complete(self, messages, **kw):
+            if sid := room.running_sessions.get("writer"):
+                svc.sessions[sid].stop_requested = True
+                if hang:
+                    await asyncio.Event().wait()
+            return await super().complete(messages, **kw)
+
+    provider = StopsDuringTheCall([completion("never")] if hang else [completion(""), completion("never")])
+    svc = make(provider, ledger, tmp_path, **cfg)
+    room = svc.create("r", ["lead", "writer"], lead="lead")
+    await svc.post(room.id, "user", "@writer go")
+    await asyncio.wait_for(svc.settle(room.id), 5)
+    return svc, room
+
+
+async def test_a_stopped_turn_that_runs_past_its_deadline_starts_no_lead_turn(ledger: Ledger, tmp_path: Path):
+    svc, room = await stopped_writer_turn(ledger, tmp_path, hang=True, turn_deadline_s=0.05)
+    assert_no_lead_turn(svc, room, ledger)
+    assert turn_events(ledger, room.id)[-1]["reason"] == "stopped"
+
+
+async def test_a_stopped_turn_with_an_empty_reply_starts_no_lead_turn(ledger: Ledger, tmp_path: Path):
+    svc, room = await stopped_writer_turn(ledger, tmp_path, hang=False)
+    assert_no_lead_turn(svc, room, ledger)
+    assert turn_events(ledger, room.id)[-1]["reason"] == "stopped"
+
+
 async def test_failed_turn_in_a_plain_room_gets_no_lead_turn(ledger: Ledger, tmp_path: Path):
     provider = ScriptedProvider([completion("")])
     svc = make(provider, ledger, tmp_path)

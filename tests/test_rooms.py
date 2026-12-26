@@ -205,6 +205,18 @@ async def test_cancelled_turn_releases_the_floor(ledger: Ledger, tmp_path: Path)
     assert ledger.tail(kind="room_turn", session_id=room.id)[-1].data["event"] == "released"
 
 
+async def test_settle_yields_to_a_finished_turns_discard_callback(ledger: Ledger, tmp_path: Path):
+    """A turn can be done while still listed, its done-callback not yet run."""
+    svc, _ = make(ScriptedProvider(), ledger, tmp_path)
+    room = svc.create("r", ["lead", "writer"])
+    done = asyncio.get_running_loop().create_future()
+    done.set_result(None)
+    svc._tasks[room.id] = {done}
+    done.add_done_callback(svc._tasks[room.id].discard)  # scheduled, not run until the loop yields
+    await asyncio.wait_for(svc.settle(room.id), 2)
+    assert svc._tasks[room.id] == set()
+
+
 # -- text only, secrets and approvals refused ------------------------------
 
 

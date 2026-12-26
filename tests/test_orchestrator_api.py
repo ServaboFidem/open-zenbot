@@ -254,6 +254,21 @@ def test_routed_file_reads_the_vault_then_the_working_folder(harness: Harness, v
     assert isinstance(refused, str) and refused == harness.attachable(str(harness.tools.cwd / "gone.txt"))
 
 
+def test_routed_file_refuses_a_path_the_filesystem_cannot_read(harness: Harness, vault: Path, tmp_path: Path, monkeypatch):
+    (tmp_path / "locked.txt").write_text("cwd", encoding="utf-8")
+    real = harness.attachable
+
+    def attachable(path: str):
+        if path == str(vault / "locked.txt"):
+            raise PermissionError("access denied")
+        return real(path)
+
+    monkeypatch.setattr(harness, "attachable", attachable)
+    assert harness.routed_file("locked.txt") == (tmp_path / "locked.txt").resolve()  # the next candidate still counts
+    refused = harness.routed_file(str(vault / "locked.txt"))
+    assert isinstance(refused, str) and "access denied" in refused
+
+
 async def test_a_photo_zenbot_keeps_is_left_for_its_own_task(vault: Path, tmp_path: Path):
     h = build(vault, tmp_path, MockScorer(scores()), topic_provider())  # no specialist fits: ZenBot answers itself
     transport = httpx.ASGITransport(app=create_app(h))

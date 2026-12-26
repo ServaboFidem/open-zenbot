@@ -626,6 +626,7 @@ class RoomService:
         """Wait until every scheduled turn in the room has finished."""
         while self._tasks.get(room_id):
             await asyncio.gather(*list(self._tasks[room_id]), return_exceptions=True)
+            await asyncio.sleep(0)  # gathering finished tasks does not yield: let their discard callbacks run
 
     def thread_text(self, room: Room, bot_id: str, trigger: Post, mode: str = "act", note: str = "", *,
                     failed: str = "") -> str:
@@ -862,8 +863,10 @@ class RoomService:
                 except RoomError as e:  # the bot tried to post something the room refuses
                     reason = f"refused: {e}"
             if post is None:
-                self.turns.release(room, turn.nonce, reason=reason)
-                self._recover(room, bot_id, trigger, reason, note=noted, attachments=attachments)
+                stopped = session.stop_requested  # however the turn ended, a stop means no recovery
+                self.turns.release(room, turn.nonce, reason="stopped" if stopped else reason)
+                if not stopped:
+                    self._recover(room, bot_id, trigger, reason, note=noted, attachments=attachments)
                 return
             post.hop = trigger.hop + 1
             post.root = trigger.root or trigger.id

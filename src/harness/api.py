@@ -1686,7 +1686,10 @@ class Harness:
         p = Path(path)
         tries = [p] if p.is_absolute() else [self.config.vault_root / p, self.tools.cwd / p]
         for candidate in tries:
-            target = self.attachable(str(candidate))
+            try:
+                target = self.attachable(str(candidate))
+            except (OSError, RuntimeError) as e:  # an unreadable path is a refusal, not a failed message
+                target = f"Cannot read {candidate}: {e}"
             if isinstance(target, Path):
                 break
         return target
