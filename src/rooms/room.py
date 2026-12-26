@@ -175,7 +175,7 @@ MAX_IMAGE_CANDIDATES = 16
 _CANT_SEE_SUFFIX = " (this model can't see pictures; use your tools on the file)"
 
 
-def _attached_path(line: str) -> str | None:
+def _split_attached(line: str) -> tuple[str, str] | None:
     """Linear-time parser for `Attached: <title> (<path>)` lines. Handles parentheses in both
     titles (e.g. `Portrait (outdoors) (dir/a.png)`) and balanced parentheses in paths."""
     if not line.startswith("Attached:"):
@@ -193,14 +193,27 @@ def _attached_path(line: str) -> str | None:
         elif ch == "(":
             depth -= 1
             if depth == 0:
-                return rest[idx + 1:-1].strip() or None
+                path = rest[idx + 1:-1].strip()
+                return (rest[:idx].strip(), path) if path else None
     return None
+
+
+def _attached_path(line: str) -> str | None:
+    parts = _split_attached(line)
+    return parts[1] if parts else None
+
+
+def attached_name(line: str) -> str | None:
+    """The `<name>` of an `Attached: <name> (<path>)` line; None when it is not one."""
+    parts = _split_attached(line)
+    return parts[0] if parts else None
 
 
 def _room_image_paths(room: "Room", posts: list[Post], *, max_candidates: int = MAX_IMAGE_CANDIDATES) -> list[str]:
     """Collect candidate image paths from a room's thread window, newest first.
     Uses structured `Post.attachments` on all posts, plus `Attached:` lines only from the
-    room lead's `Files from our chat:` bridge posts (never arbitrary participant text)."""
+    room lead's `Files from our chat:` bridge posts (never arbitrary participant text). A line whose file is
+    already attached to its post is skipped: the attachment's path stands for it."""
     paths: list[str] = []
     seen: set[str] = set()
 
@@ -216,8 +229,9 @@ def _room_image_paths(room: "Room", posts: list[Post], *, max_candidates: int = 
             if add(att.path):
                 return paths
         if room.lead and post.author == room.lead and post.text.startswith(FILES_HEADER + "\n"):
+            attached = {a.title for a in post.attachments}
             for line in reversed(post.text.splitlines()[1:]):
-                if add(_attached_path(line)):
+                if attached_name(line) not in attached and add(_attached_path(line)):
                     return paths
     return paths
 
@@ -578,10 +592,11 @@ class RoomService:
     # -- posting --------------------------------------------------------------
 
     async def post(self, room_id: str, author: str, text: str, reply_to: str | None = None, kind: str = "room_post",
-                   schedule: bool = True) -> Post:
+                   schedule: bool = True, attachments: list[Attachment] | None = None) -> Post:
         room = self.get(room_id)
         post = room.add_post(author=author, text=text, nonce=0, reply_to=reply_to, kind=kind)
         post.root = post.id
+        post.attachments = list(attachments or [])
         self._persist(room)
         if not schedule:
             return post
@@ -611,6 +626,7 @@ class RoomService:
         """Wait until every scheduled turn in the room has finished."""
         while self._tasks.get(room_id):
             await asyncio.gather(*list(self._tasks[room_id]), return_exceptions=True)
+            await asyncio.sleep(0)  # gathering finished tasks does not yield: let their discard callbacks run
 
     def thread_text(self, room: Room, bot_id: str, trigger: Post, mode: str = "act", note: str = "", *,
                     failed: str = "") -> str:
@@ -832,6 +848,9 @@ class RoomService:
         try:
             if result is None:
                 reason = "deadline"
+            elif result.state == SessionState.stopped:  # the owner stopped it: not a failure, no recovery
+                self.turns.release(room, turn.nonce, reason="stopped")
+                return
             elif result.state != SessionState.done or not result.result:
                 reason = f"session {result.state}: {result.error or 'no text'}"
             elif bot_id == room.lead and mode == "review" and is_pass(result.result):
@@ -844,15 +863,18 @@ class RoomService:
                 except RoomError as e:  # the bot tried to post something the room refuses
                     reason = f"refused: {e}"
             if post is None:
-                self.turns.release(room, turn.nonce, reason=reason)
-                self._recover(room, bot_id, trigger, reason, note=noted, attachments=attachments)
+                stopped = session.stop_requested  # however the turn ended, a stop means no recovery
+                self.turns.release(room, turn.nonce, reason="stopped" if stopped else reason)
+                if not stopped:
+                    self._recover(room, bot_id, trigger, reason, note=noted, attachments=attachments)
                 return
             post.hop = trigger.hop + 1
             post.root = trigger.root or trigger.id
             post.recovery = bot_id == room.lead and mode == "failure"
             post.attachments = attachments + carried
             self._persist(room)
-            if post.hop < self.config.max_hops:  # a bot may hand the floor on, a bounded number of times
+            # a bot may hand the floor on, a bounded number of times; a stop during its final reply keeps the reply only
+            if post.hop < self.config.max_hops and not session.stop_requested:
                 for m in post.mentions:
                     if m != bot_id:
                         self._schedule(room, m, post)

@@ -4,6 +4,7 @@ by ZenBot directly."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from src.decider.interface import NoulAnswer, RefusalAnswer
@@ -105,6 +106,44 @@ async def test_a_follow_up_brings_only_the_files_the_room_lacks(ledger: Ledger, 
     await o.route("thanks", files=[CAT, DOG])  # nothing new: no files post
     await svc.settle(room.id)
     assert [p.author for p in room.posts[6:]] == ["user", "lead"]
+
+
+def resolver(tmp_path: Path):
+    """Accepts the cat's path only, as `Harness.routed_file` would a file a bot may read."""
+    return lambda p: tmp_path / p if p.endswith("cat.webp") else "Refused: no"
+
+
+def assert_cat_attached(post, tmp_path: Path) -> None:
+    assert CAT in post.text and DOG in post.text
+    assert [(a.title, a.path) for a in post.attachments] == [("cat.webp", str(tmp_path / "uploads/chat/aaaa/cat.webp"))]
+    assert re.fullmatch(r"[0-9a-f]{10}", post.attachments[0].id)
+
+
+async def test_routed_files_become_attachments_new_room(ledger: Ledger, tmp_path: Path):
+    svc = make(provider(), ledger, tmp_path)
+    o = orch(MockScorer(scores(**{"bot:writer": 0.9})), svc, ledger, attach=resolver(tmp_path))
+    out = await o.route("draft it", files=[CAT, DOG])
+    room = svc.get(out.room_id)
+    assert_cat_attached(room.posts[0], tmp_path)
+    await svc.settle(room.id)
+
+
+async def test_routed_files_become_attachments_continued_room(ledger: Ledger, tmp_path: Path):
+    svc = make(provider(), ledger, tmp_path)
+    room = svc.create("Bees", ["lead", "writer"], lead="lead", topic="Beekeeping")
+    o = orch(MockScorer(scores(**{f"room:{room.id}": 0.8})), svc, ledger, attach=resolver(tmp_path))
+    await o.route("make it black and white", files=[CAT, DOG])
+    await svc.settle(room.id)
+    assert room.posts[0].author == "lead"
+    assert_cat_attached(room.posts[0], tmp_path)
+
+
+async def test_no_attach_resolver_posts_text_only(ledger: Ledger, tmp_path: Path):
+    svc = make(provider(), ledger, tmp_path)
+    out = await orch(MockScorer(scores(**{"bot:writer": 0.9})), svc, ledger).route("draft it", files=[CAT, DOG])
+    room = svc.get(out.room_id)
+    assert room.posts[0].text == f"Files from our chat:\n{CAT}\n{DOG}" and room.posts[0].attachments == []
+    await svc.settle(room.id)
 
 
 async def test_refused_file_lines_are_dropped(ledger: Ledger, tmp_path: Path):

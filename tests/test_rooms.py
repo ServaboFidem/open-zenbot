@@ -23,7 +23,8 @@ from src.memory.exclusion import exclusion
 from src.memory.ledger import Ledger
 from src.rooms.handoff import HandoffError, HandoffState, HandoffStore
 from src.rooms.helpers import SilentHelper
-from src.rooms.room import RoomConfig, RoomError, RoomService
+from src.rooms.room import Attachment, RoomConfig, RoomError, RoomService, _room_image_paths, attached_name
+from src.rooms.store import RoomStore
 from src.rooms.turns import TurnState
 from src.skills.catalog import Catalog
 
@@ -202,6 +203,18 @@ async def test_cancelled_turn_releases_the_floor(ledger: Ledger, tmp_path: Path)
     await svc.settle(room.id)
     assert room.active_speaker is None and room.running_sessions == {}
     assert ledger.tail(kind="room_turn", session_id=room.id)[-1].data["event"] == "released"
+
+
+async def test_settle_yields_to_a_finished_turns_discard_callback(ledger: Ledger, tmp_path: Path):
+    """A turn can be done while still listed, its done-callback not yet run."""
+    svc, _ = make(ScriptedProvider(), ledger, tmp_path)
+    room = svc.create("r", ["lead", "writer"])
+    done = asyncio.get_running_loop().create_future()
+    done.set_result(None)
+    svc._tasks[room.id] = {done}
+    done.add_done_callback(svc._tasks[room.id].discard)  # scheduled, not run until the loop yields
+    await asyncio.wait_for(svc.settle(room.id), 2)
+    assert svc._tasks[room.id] == set()
 
 
 # -- text only, secrets and approvals refused ------------------------------
@@ -642,3 +655,36 @@ async def test_room_turn_passes_attached_photos_to_vision_models_only(tmp_path: 
     await h.rooms.post(room.id, "user", "@writer try again")
     await h.rooms.settle(room.id)
     assert provider.calls[before][-1].images == []
+
+
+# -- files ZenBot hands to a room --------------------------------------------
+
+
+def test_attached_name():
+    assert attached_name("Attached: Portrait (outdoors) (generated-images/portrait (1).png)") == "Portrait (outdoors)"
+    assert attached_name("Attached: notes.txt (uploads/chat/aa/notes.txt)") == "notes.txt"
+    assert attached_name("not a line") is None
+
+
+async def test_post_carries_attachments(ledger: Ledger, tmp_path: Path):
+    svc, _ = make(ScriptedProvider(), ledger, tmp_path)
+    svc.store = RoomStore(tmp_path / "rooms")
+    room = svc.create("Photos", ["lead", "writer"], lead="lead")
+    att = Attachment("x1", "a.png", str(tmp_path / "a.png"))
+    post = await svc.post(room.id, "lead", "Files from our chat:\nAttached: a.png (a.png)", schedule=False,
+                          attachments=[att])
+    assert post.attachments == [att]
+    assert room.to_dict()["posts"][-1]["attachments"] == [{"id": "x1", "title": "a.png", "name": "a.png"}]
+    again, _ = make(ScriptedProvider(), ledger, tmp_path)
+    again.store = RoomStore(tmp_path / "rooms")
+    again.load()
+    assert again.get(room.id).posts[-1].attachments == [att]
+
+
+async def test_image_paths_offer_an_attached_file_once(ledger: Ledger, tmp_path: Path):
+    svc, _ = make(ScriptedProvider(), ledger, tmp_path)
+    room = svc.create("Photos", ["lead", "writer"], lead="lead")
+    a = str(tmp_path / "a.png")
+    text = "Files from our chat:\nAttached: a.png (a.png)\nAttached: b.png (b.png)"
+    await svc.post(room.id, "lead", text, schedule=False, attachments=[Attachment("x1", "a.png", a)])
+    assert _room_image_paths(room, room.posts) == [a, "b.png"]  # a post's attachments come before its lines

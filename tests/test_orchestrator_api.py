@@ -229,6 +229,46 @@ async def test_a_message_with_a_photo_goes_to_the_room_with_the_photo(client, ha
     await harness.rooms.settle(room.id)
 
 
+async def test_routed_upload_is_served_from_the_room(client, harness: Harness, vault: Path):
+    up = await _upload(client, "me.webp")
+    r = await client.post("/orchestrate", json={"text": "Make professional headshots from this", "uploads": [up["id"]]})
+    assert r.status_code == 200 and r.json()["outcome"] == "room"
+    room_id = r.json()["room_id"]
+    posts = (await client.get(f"/rooms/{room_id}/turn")).json()["posts"]
+    files_post = next(p for p in posts if "Files from our chat:" in p["text"])
+    assert [a["title"] for a in files_post["attachments"]] == ["me.webp"]
+    got = await client.get(f"/rooms/{room_id}/attachments/{files_post['attachments'][0]['id']}")
+    assert got.status_code == 200
+    assert got.content == (vault / "uploads" / "chat" / up["id"] / "me.webp").read_bytes()
+    await harness.rooms.settle(room_id)
+
+
+def test_routed_file_reads_the_vault_then_the_working_folder(harness: Harness, vault: Path, tmp_path: Path):
+    (vault / "both.txt").write_text("vault", encoding="utf-8")
+    (tmp_path / "both.txt").write_text("cwd", encoding="utf-8")
+    (tmp_path / "here.txt").write_text("cwd", encoding="utf-8")
+    assert harness.routed_file("both.txt") == (vault / "both.txt").resolve()
+    assert harness.routed_file("here.txt") == (tmp_path / "here.txt").resolve()
+    assert harness.routed_file(str(tmp_path / "here.txt")) == (tmp_path / "here.txt").resolve()
+    refused = harness.routed_file("gone.txt")
+    assert isinstance(refused, str) and refused == harness.attachable(str(harness.tools.cwd / "gone.txt"))
+
+
+def test_routed_file_refuses_a_path_the_filesystem_cannot_read(harness: Harness, vault: Path, tmp_path: Path, monkeypatch):
+    (tmp_path / "locked.txt").write_text("cwd", encoding="utf-8")
+    real = harness.attachable
+
+    def attachable(path: str):
+        if path == str(vault / "locked.txt"):
+            raise PermissionError("access denied")
+        return real(path)
+
+    monkeypatch.setattr(harness, "attachable", attachable)
+    assert harness.routed_file("locked.txt") == (tmp_path / "locked.txt").resolve()  # the next candidate still counts
+    refused = harness.routed_file(str(vault / "locked.txt"))
+    assert isinstance(refused, str) and "access denied" in refused
+
+
 async def test_a_photo_zenbot_keeps_is_left_for_its_own_task(vault: Path, tmp_path: Path):
     h = build(vault, tmp_path, MockScorer(scores()), topic_provider())  # no specialist fits: ZenBot answers itself
     transport = httpx.ASGITransport(app=create_app(h))
