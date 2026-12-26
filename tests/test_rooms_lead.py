@@ -4,13 +4,15 @@ specialist's turn fails. Rooms without a lead behave as before."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from src.harness.approvals import ApprovalStore
 from src.harness.bot import Bot
-from src.harness.loop import TaskLoop
+from src.harness.loop import SessionState, TaskLoop
 from src.harness.tools import ToolRunner
 from src.memory.ledger import Ledger
+from src.providers.interface import ProviderAuthError, ProviderUnavailable
 from src.rooms.room import PASS, Attachment, Post, RoomConfig, RoomService
 
 from .conftest import ScriptedProvider, completion
@@ -155,6 +157,42 @@ async def test_failed_specialist_turn_gives_the_lead_one_turn(ledger: Ledger, tm
     released = [e for e in turn_events(ledger, room.id) if e["event"] == "released"]
     assert [e["speaker"] for e in released] == ["writer", "writer"]
     assert len(provider.calls) == 3
+
+
+async def paused_writer(ledger: Ledger, tmp_path: Path, error: Exception):
+    """A led room whose writer's turn is paused on a provider error. The spare reply
+    is what a recovery turn would post, were one started."""
+    provider = ScriptedProvider([error, completion("never")])
+    svc = make(provider, ledger, tmp_path)
+    room = svc.create("r", ["lead", "writer"], lead="lead")
+    await svc.post(room.id, "user", "@writer go")
+    async with asyncio.timeout(5):
+        while not (sid := room.running_sessions.get("writer")) or svc.sessions[sid].state != SessionState.paused:
+            await asyncio.sleep(0.01)
+    return svc, room, sid
+
+
+def assert_no_lead_turn(svc: RoomService, room, ledger: Ledger):
+    assert room.active_speaker is None and room.running_sessions == {}
+    assert [p.author for p in room.posts] == ["user"]
+    assert lead_sessions(svc) == []
+    assert [e for e in turn_events(ledger, room.id) if e["speaker"] == "lead"] == []
+
+
+async def test_stopped_member_turn_starts_no_lead_turn(ledger: Ledger, tmp_path: Path):
+    svc, room, sid = await paused_writer(ledger, tmp_path, ProviderAuthError("bad key"))
+    svc.sessions[sid].stop_requested = True
+    svc.loop.pause.release_for_stop(sid)
+    await svc.settle(room.id)
+    assert_no_lead_turn(svc, room, ledger)
+    assert turn_events(ledger, room.id)[-1]["reason"] == "stopped"
+
+
+async def test_cancelled_member_turn_starts_no_lead_turn(ledger: Ledger, tmp_path: Path):
+    svc, room, sid = await paused_writer(ledger, tmp_path, ProviderUnavailable("offline"))
+    svc.tasks[sid].cancel()  # what Harness.stop does to a session waiting on an approval
+    await svc.settle(room.id)
+    assert_no_lead_turn(svc, room, ledger)
 
 
 async def test_failed_turn_in_a_plain_room_gets_no_lead_turn(ledger: Ledger, tmp_path: Path):

@@ -847,6 +847,9 @@ class RoomService:
         try:
             if result is None:
                 reason = "deadline"
+            elif result.state == SessionState.stopped:  # the owner stopped it: not a failure, no recovery
+                self.turns.release(room, turn.nonce, reason="stopped")
+                return
             elif result.state != SessionState.done or not result.result:
                 reason = f"session {result.state}: {result.error or 'no text'}"
             elif bot_id == room.lead and mode == "review" and is_pass(result.result):
