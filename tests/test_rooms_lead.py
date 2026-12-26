@@ -181,11 +181,13 @@ def assert_no_lead_turn(svc: RoomService, room, ledger: Ledger):
 
 async def test_stopped_member_turn_starts_no_lead_turn(ledger: Ledger, tmp_path: Path):
     svc, room, sid = await paused_writer(ledger, tmp_path, ProviderAuthError("bad key"))
+    svc._attachments[sid] = [Attachment("a1", "Draft", str(tmp_path / "draft.md"))]  # attached before the stop
     svc.sessions[sid].stop_requested = True
     svc.loop.pause.release_for_stop(sid)
     await svc.settle(room.id)
     assert_no_lead_turn(svc, room, ledger)
     assert turn_events(ledger, room.id)[-1]["reason"] == "stopped"
+    assert svc._attachments == {} and svc._carried == {}  # the file is dropped, not left for a later post
 
 
 async def test_cancelled_member_turn_starts_no_lead_turn(ledger: Ledger, tmp_path: Path):
@@ -193,6 +195,22 @@ async def test_cancelled_member_turn_starts_no_lead_turn(ledger: Ledger, tmp_pat
     svc.tasks[sid].cancel()  # what Harness.stop does to a session waiting on an approval
     await svc.settle(room.id)
     assert_no_lead_turn(svc, room, ledger)
+
+
+async def test_a_stop_during_the_final_reply_starts_no_other_bot(ledger: Ledger, tmp_path: Path):
+    class StopsWhileReplying(ScriptedProvider):
+        async def complete(self, messages, **kw):
+            svc.sessions[room.running_sessions["writer"]].stop_requested = True
+            return await super().complete(messages, **kw)
+
+    provider = StopsWhileReplying([completion("@critic over to you")])
+    svc = make(provider, ledger, tmp_path)
+    room = svc.create("r", ["lead", "writer", "critic"], lead="lead")
+    await svc.post(room.id, "user", "@writer go")
+    await svc.settle(room.id)
+    assert [(p.author, p.text) for p in room.posts] == [("user", "@writer go"), ("writer", "@critic over to you")]
+    assert [s.bot_id for s in svc.sessions.values()] == ["writer"] and len(provider.calls) == 1
+    assert {e["speaker"] for e in turn_events(ledger, room.id)} == {"writer"}
 
 
 async def test_failed_turn_in_a_plain_room_gets_no_lead_turn(ledger: Ledger, tmp_path: Path):

@@ -870,7 +870,8 @@ class RoomService:
             post.recovery = bot_id == room.lead and mode == "failure"
             post.attachments = attachments + carried
             self._persist(room)
-            if post.hop < self.config.max_hops:  # a bot may hand the floor on, a bounded number of times
+            # a bot may hand the floor on, a bounded number of times; a stop during its final reply keeps the reply only
+            if post.hop < self.config.max_hops and not session.stop_requested:
                 for m in post.mentions:
                     if m != bot_id:
                         self._schedule(room, m, post)
