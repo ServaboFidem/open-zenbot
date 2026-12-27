@@ -10,14 +10,16 @@ const SUMMARY = {
   'claude-code': 'The Claude Code program that bots hand coding jobs to. The harness runs it from this path.',
   codex: 'The Codex program that bots hand coding jobs to. The harness runs it from this path.',
   imagemagick: 'Runs the image edits behind the magick tool: resizing, format changes, crops, contact sheets. The harness runs ImageMagick from this path, under its own security policy, not from PATH.',
+  tokrim: 'Optional CLI compactor (tkr) that trims noisy shell and web tool outputs (JSON, HTML, diffs, logs) before they enter context. Built-in Python compaction runs automatically when Tokrim is not installed.',
 };
 // What it means when no path is set. ImageMagick's installer fills it in; the coding agents are installed by the user.
 const UNSET = {
   imagemagick: s => `The magick tool cannot run until a path is set. Run scripts/install-deps (install-deps.ps1 on Windows) to install ${s.name} ${s.min_version}+ and fill this in, or enter the path below.`,
+  tokrim: () => 'Optional: without Tokrim, OpenZenBot uses its built-in Python compactor. Install Tokrim (https://github.com/devxdh/tokrim) or enter the full path to tkr below.',
 };
 const unset = s => (UNSET[s.key] || (x => `Bots cannot hand work to ${x.name} until a path is set. Install ${x.name}, then enter the path below.`))(s);
 
-const PROGRAM_NAMES = { imagemagick: 'ImageMagick', 'claude-code': 'Claude Code', codex: 'Codex' };
+const PROGRAM_NAMES = { imagemagick: 'ImageMagick', 'claude-code': 'Claude Code', codex: 'Codex', tokrim: 'Tokrim' };
 
 export function ProgramPathSection({ ctx, programKey, onSaved }) {
   const { api, online, guard, notify } = ctx;
@@ -49,6 +51,7 @@ export function ProgramPathSection({ ctx, programKey, onSaved }) {
   const badge = s.ok
     ? <Badge appearance="tint" color="success">{s.version} · {s.source === 'saved' ? 'saved path' : s.source === 'found' ? 'found in its install folder' : 'from PATH'}</Badge>
     : s.path ? <Badge appearance="tint" color="danger">Not working</Badge>
+    : programKey === 'tokrim' ? <Badge appearance="tint" color="informative">Optional</Badge>
     : <Badge appearance="tint" color="warning">Not set</Badge>;
   return <form className="resource-row editor-form" onSubmit={e => { e.preventDefault(); save(path); }}>
     <div className="od-row-top tool-heading"><div className="od-field od-fill"><h3>{s.name}</h3><p>{SUMMARY[programKey] || ''}</p></div>{badge}</div>

@@ -55,10 +55,11 @@ export function CodingAgentsSection({ ctx }) {
   </>;
 }
 
-// Settings > Programs: the programs on this computer the harness runs. The coding agents, then ImageMagick's path.
+// Settings > Programs: the programs on this computer the harness runs. The coding agents, ImageMagick, and optional Tokrim.
 export function ProgramsPage({ ctx }) {
   return <>
     <CodingAgentsSection ctx={ctx}/>
     <ProgramPathSection ctx={ctx} programKey="imagemagick"/>
+    <ProgramPathSection ctx={ctx} programKey="tokrim"/>
   </>;
 }

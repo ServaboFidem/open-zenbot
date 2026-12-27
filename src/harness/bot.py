@@ -90,11 +90,16 @@ class Bot:
         return parts
 
     def _tail(self) -> list[str]:
-        return [
+        guide = (
             "Use tools when they help. When a step needs approval, the harness will pause and ask the user; "
-            "do not try to work around it. When the task is done, reply with the result and no tool call.",
-            VOICE,
-        ]
+            "do not try to work around it. When the task is done, reply with the result and no tool call."
+        )
+        if not self.closed:
+            guide += (
+                " When a long tool output is compacted and saved with an id, use read_tool_output to search, "
+                "inspect error lines, extract a JSON path, or read line ranges instead of re-running the tool."
+            )
+        return [guide, VOICE]
 
     def base_prompt(self) -> str:
         """The fixed system prompt: identical on every task, with no skills and no recalled facts."""

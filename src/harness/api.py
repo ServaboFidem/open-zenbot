@@ -149,6 +149,7 @@ from src.generation.speech import Speech, SpeechConfig
 from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
 from src.phonon.files import PhononFiles
+from src.phonon.stt_files import SttFiles
 from src.providers.models import ModelLister
 from src.providers.retire import may_be_missing
 from src.providers.probe import CONTEXT_TIMEOUT, ProbeJobs, measure_context
@@ -164,6 +165,8 @@ from src.rooms.orchestrator import Orchestrator
 from src.rooms.room import Attachment, RoomConfig, RoomService, workspace_file
 from src.rooms.store import RoomStore
 from src.skills.recorder import PlaywrightDriver, Recorder
+from . import tool_output
+from .tool_output import ToolOutputStore, spill_dir
 from .tools import ToolRunner
 from .turn_notes import TurnNotes, outcome_of
 
@@ -216,6 +219,7 @@ class Harness:
     scorer: Scorer | None = None  # None -> inject-all selector, no fit engine
     approvals: ApprovalStore = field(default_factory=ApprovalStore)
     tools: ToolRunner | None = None
+    output_store: ToolOutputStore | None = None  # redacted 24h spilled tool outputs; kept across a rebind
     pause: PauseController | None = None
     router: CatalogRouter | None = None
     fit: FitEngine | None = None
@@ -253,6 +257,7 @@ class Harness:
     images: ImageGenerator | None = None  # the image.generate tool; only a bot naming `image` in its mcps gets it
     speech: Speech | None = None  # reading replies aloud: the Narrator, then the speech model (POST /speech)
     phonon_files: PhononFiles | None = None  # Phonon's files, served to paired phones (/speech/phone/...)
+    stt_files: SttFiles | None = None  # Moonshine Tiny + Silero VAD files, served to paired phones (/speech/phone/stt/...)
     agents: Agents | None = None  # Claude Code and Codex: where they are, sign-in, switches (agent_clis.py)
     delegator: Delegator | None = None  # the delegate tool: hands a job to an agent that is on; a rebind keeps it
     music: MusicService | None = None  # music discovery: settings, Discogs token, atlas, digests, the /music routes
@@ -372,9 +377,20 @@ class Harness:
         if self.bot_models is None:
             self.bot_models = load_bot_models(c.vault_root)
         summaries = self.summary_provider or self.provider
+        if self.output_store is None:
+            self.output_store = ToolOutputStore(spill_dir(c.vault_root), redactor=self.ledger.filter)
         if self.tools is None:
             c.shell_cwd.mkdir(parents=True, exist_ok=True)  # <vault>/workspace by default: the bots' working folder
-            self.tools = ToolRunner(c.shell_cwd, c.shell_timeout, sandbox=ShellSandbox(self.reach))
+            self.tools = ToolRunner(
+                c.shell_cwd,
+                c.shell_timeout,
+                sandbox=ShellSandbox(self.reach),
+                output_store=self.output_store,
+                output_cap=c.tool_output_cap,
+                tokrim_path=(lambda: tool_output.resolve_tokrim(c.vault_root)) if c.tokrim_enabled else None,
+            )
+        if self.output_store is not None:
+            self.output_store.register(self.tools)
         self.pause = self.pause or PauseController(self.ledger, self.provider)
         self.media = self.media or MediaProxy(trusted_hosts())
         if self.scorer is not None:
@@ -465,6 +481,8 @@ class Harness:
                                  local=KokoroEngine(local_model), local_model=local_model)
         if self.phonon_files is None:
             self.phonon_files = PhononFiles(c.vault_root, ledger=self.ledger)
+        if self.stt_files is None:
+            self.stt_files = SttFiles(c.vault_root, ledger=self.ledger)
         self.images.workspace = self.tools.cwd
         self.images.attach = self.tools.fn("attach_file")
         self.images.allowed = self.makes_images  # PicassoBot's alone: offered and answered only to a bot naming it
@@ -2290,6 +2308,13 @@ def create_app(h: Harness) -> FastAPI:
                     raise
                 except Exception as e:
                     logging.getLogger(__name__).warning("upload sweep failed: %s", type(e).__name__)
+                try:
+                    if h.output_store is not None:
+                        await asyncio.to_thread(h.output_store.sweep, time.time())
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logging.getLogger(__name__).warning("tool output sweep failed: %s", type(e).__name__)
                 await asyncio.sleep(3600)
 
         sweeping = asyncio.create_task(sweep_uploads())
@@ -2359,6 +2384,8 @@ def create_app(h: Harness) -> FastAPI:
                     await h.speech.local_model.close()
             if h.phonon_files is not None:
                 await h.phonon_files.close()
+            if h.stt_files is not None:
+                await h.stt_files.close()
             await h.learner.drain(timeout=30)  # background learn writes land before memory closes; a hung one does not hold shutdown
             # after the worker: the store stops its server and closes; blocks, so off the loop
             await asyncio.to_thread(h.memory.close)

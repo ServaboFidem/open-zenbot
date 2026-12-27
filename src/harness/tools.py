@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from src.providers.interface import ToolCall, ToolSpec
 
+from .tool_output import RECALL_TOOL, ToolOutputStore, process_tool_output
+
 if TYPE_CHECKING:
     from .sandbox import ShellSandbox
 
@@ -63,10 +65,21 @@ def scrubbed_env() -> dict[str, str]:
 
 
 class ToolRunner:
-    def __init__(self, cwd: Path | None = None, timeout: float = 60.0, sandbox: "ShellSandbox | None" = None) -> None:
+    def __init__(
+        self,
+        cwd: Path | None = None,
+        timeout: float = 60.0,
+        sandbox: "ShellSandbox | None" = None,
+        output_store: "ToolOutputStore | None" = None,
+        output_cap: int = OUTPUT_CAP,
+        tokrim_path: Callable[[], str | None] | None = None,
+    ) -> None:
         self.cwd = Path(cwd or ".").resolve()
         self.timeout = timeout
         self.sandbox = sandbox
+        self.output_store = output_store
+        self.output_cap = max(200, int(output_cap))
+        self.tokrim_path = tokrim_path
         self._tools: dict[str, _Tool] = {}
         self.register(
             "shell",
@@ -127,8 +140,30 @@ class ToolRunner:
             if inspect.isawaitable(out):
                 out = await out
             text = str(out)
-            if len(text) > OUTPUT_CAP:
-                text = text[:OUTPUT_CAP] + f"\n[truncated {len(text) - OUTPUT_CAP} chars]"
+            recall_available = RECALL_TOOL in self._tools
+            if len(text) > 4_000 or len(text) > self.output_cap:
+                text = await asyncio.to_thread(
+                    process_tool_output,
+                    text,
+                    tool_name=call.name,
+                    group=tool.group,
+                    cap=self.output_cap,
+                    store=self.output_store,
+                    caller=current_call.get(),
+                    recall_available=recall_available,
+                    tokrim_path=self.tokrim_path,
+                )
+            else:
+                text = process_tool_output(
+                    text,
+                    tool_name=call.name,
+                    group=tool.group,
+                    cap=self.output_cap,
+                    store=self.output_store,
+                    caller=current_call.get(),
+                    recall_available=recall_available,
+                    tokrim_path=self.tokrim_path,
+                )
             return ToolResult(call.name, text)
         except asyncio.TimeoutError:
             return ToolResult(call.name, "", ok=False, error=f"timed out after {self.timeout}s")

@@ -68,6 +68,17 @@ def _cli_candidates(name: str) -> Callable[[], list[Path]]:
     return candidates
 
 
+def _tokrim_candidates() -> list[Path]:
+    """Common install locations for Tokrim (`tkr`): CLI candidate dirs plus cargo, ~/.tokrim/bin, and WinGet."""
+    exe = "tkr.exe" if sys.platform == "win32" else "tkr"
+    home = Path.home()
+    out = _cli_candidates("tkr")()
+    out.extend([home / ".cargo" / "bin" / exe, home / ".tokrim" / "bin" / exe])
+    if sys.platform == "win32" and (localappdata := os.environ.get("LOCALAPPDATA")):
+        out.append(Path(localappdata) / "Microsoft" / "WinGet" / "Links" / "tkr.exe")
+    return out
+
+
 IMAGEMAGICK = Program(key="imagemagick", bin="magick", name="ImageMagick", min_version=(7,), banner="ImageMagick",
                       version_args=("-version",), candidates=_imagemagick_candidates,
                       example=r"C:\Program Files\ImageMagick-7.1.2-Q16-HDRI\magick.exe or /usr/bin/magick")
@@ -78,7 +89,19 @@ CLAUDE_CODE = Program(key="claude-code", bin="claude", name="Claude Code", min_v
 CODEX = Program(key="codex", bin="codex", name="Codex", min_version=(0,), banner="codex-cli",
                 version_args=("--version",), candidates=_cli_candidates("codex"), use_found=True,
                 example=r"C:\Users\you\AppData\Roaming\npm\codex.cmd or /usr/local/bin/codex")
-PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX)}
+TOKRIM = Program(
+    key="tokrim",
+    bin="tkr",
+    name="Tokrim",
+    min_version=(1,),
+    banner="tkr",
+    version_args=("--version",),
+    candidates=_tokrim_candidates,
+    version_pattern=r"(?m)^tkr\s+(\d+(?:\.\d+)+)",
+    use_found=True,
+    example=r"C:\Users\you\.local\bin\tkr.exe or /usr/local/bin/tkr",
+)
+PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX, TOKRIM)}
 
 
 # -- the saved setting --------------------------------------------------------------------------------------

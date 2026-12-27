@@ -576,3 +576,46 @@ network. Tests: `tests/test_stop_diagnosis.py`, `tests/test_stop_routes.py`, the
   provider's reported `usage.prompt_tokens` (falling back to character-based estimates before the first usage report)
   so long tasks compact reliably before hitting the model's context ceiling. Tests: `tests/test_streaming_and_parallel.py`,
   `tests/test_compaction_budget.py`.
+
+## Tool output compaction and recall
+
+`src/harness/tool_output.py` replaces blind head-only slicing at `OUTPUT_CAP` with policy-based noise cleanup,
+format-aware compaction, smart truncation, redacted spill-to-disk, and targeted recall (`read_tool_output`),
+with zero external binaries.
+
+- **Verbatim vs compactable tools.** Exact or pre-budgeted tools (`VERBATIM_GROUPS`: `files`, `music`, `discover`,
+  `sonos`, `image`; `VERBATIM_TOOLS`: `delegate`, `attach_file`, `invite_to_room`, `learn_page`, `design_add_image`,
+  `design_set_text`, `design_set_image`, `read_tool_output`) are returned byte-for-byte untouched when within
+  `ZEN_TOOL_OUTPUT_CAP` (default `20000` chars) and get plain head+tail truncation when over. All other tools
+  (`shell`, `hound`, `exa`, `browser`, `toolsmonk`, `museum`, `pexels`, `paddleocr`, and user-added remote MCPs)
+  are compactable.
+- **Noise cleanup and format compaction.** Compactable outputs get lossless cleanup (`clean_noise`: CRLF
+  normalization, ANSI CSI/OSC/ESC stripping, progress-bar `\r` overwrite collapsing, trailing whitespace trimming,
+  blank-line collapsing, and folding 4+ consecutive identical lines). Oversized compactable outputs — and `shell`
+  outputs above 4,000 chars — also run format-aware compaction (`compact_format`): eliding lockfile hunks in unified
+  diffs, stripping `<script>`/`<style>`/`<svg>`/comments from raw HTML, omitting large base64 data URIs, and
+  recursively compacting large JSON objects/arrays/strings.
+- **Smart truncation.** When output still exceeds `ZEN_TOOL_OUTPUT_CAP`, compactable tools keep head, middle
+  error/traceback highlights with line numbers, and tail (preserving `[exit N]` and final errors). Verbatim tools
+  keep head and tail with an omission marker.
+- **Redacted spill storage and sweeping.** Full outputs that are truncated or lossily compacted are redacted through
+  the ledger's `ExclusionFilter` before being written atomically (`<16-hex>.txt`, capped at 10 MB each) into
+  `<vault>-ledger/tool-output/` — inside `vault-ledger/`, which is already in `allowed_folders.private_folders`.
+  The lifespan's hourly sweep loop removes stale `.tmp` files, files older than 24 hours, and oldest entries past
+  200 files or 100 MB total (skipping symlinks and non-regular files).
+- **Recall (`read_tool_output`).** Registered by `ToolOutputStore.register()` in `Harness.__post_init__` (not in
+  standalone `ToolRunner.__init__`, keeping bare runners minimal) with no `offered` predicate so prompt-cache tool
+  lists stay stable and closed bots (`builtins=False`) never see it. Supports line ranges (`start_line`/`end_line`),
+  `tail`, case-insensitive regex/literal `query`, `errors=true`, `json_path`, and clamped `max_chars` (500–20,000).
+  `read_tool_output` validates 16-hex IDs, refuses symlinks/hard links, and never spills its own output.
+- **Optional Tokrim (`tkr`) integration.** Registered as `tool_paths.TOKRIM` (Settings > Programs, `use_found=True`,
+  key `tokrim`) and controlled by `ZEN_TOKRIM` (default `1`). When present and enabled, compactable outputs run
+  through `run_tokrim_pipe()` (`[tkr_path, "pipe"]`, retrying once with `--log` for oversized `shell` output when
+  auto mode does not shrink it) inside an isolated temporary working directory with a minimal secret-free env
+  (`HOME`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA`, `XDG_*`, `TEMP`, `TMP`, and `TOKRIM_SPILL_DIR` all set to that
+  temp dir, `NoDefaultCurrentDirectoryInExePath=1` on Windows). Any trailing `[tkr: ... | raw: ...]` footer is
+  stripped so unreachable temp paths never leak to the bot; `ToolOutputStore` + `read_tool_output` remain the sole
+  recall mechanism. Any failure, timeout, or non-reduction fails open to the built-in Python compactor. Non-closed
+  bots also carry a `read_tool_output` hint in `Bot._tail()`. Offline tests keep `resolve_tokrim` inert via
+  `tests/conftest.py` `_tokrim_inert` unless marked `@pytest.mark.real_tokrim`.
+- **Tests:** `tests/test_tool_output.py`, `tests/test_tool_paths.py`.
