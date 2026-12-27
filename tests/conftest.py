@@ -96,6 +96,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_agent_probe: run agent_clis.probe for real (against fake CLIs)")
     config.addinivalue_line("markers", "real_summary_measure: run Harness.measure_summary_context (against stand-ins)")
     config.addinivalue_line("markers", "real_model_retire: run ModelRetirer.run (against a stand-in model list)")
+    config.addinivalue_line("markers", "real_tokrim: allow resolve_tokrim to inspect PATH/saved paths (against fake CLIs)")
 
 
 @pytest.fixture(autouse=True)
@@ -111,6 +112,16 @@ def _summary_measure_inert(request, monkeypatch):
         return None
 
     monkeypatch.setattr(Harness, "measure_summary_context", nothing)
+
+
+@pytest.fixture(autouse=True)
+def _tokrim_inert(request, monkeypatch):
+    """No test may run a real `tkr` binary on PATH unless marked `real_tokrim` (against fake stand-ins)."""
+    if request.node.get_closest_marker("real_tokrim"):
+        return
+    from src.harness import tool_output
+
+    monkeypatch.setattr(tool_output, "resolve_tokrim", lambda _vault: None)
 
 
 @pytest.fixture(autouse=True)

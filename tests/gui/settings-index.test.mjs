@@ -32,6 +32,8 @@ test('desktop app finds the calendar panel', () => assert.ok(searchSettings('des
 test('claude and magick find the Programs panel', () => {
   assert.ok(searchSettings('claude').some(m => m.panel === 'programs'));
   assert.ok(searchSettings('imagemagick').some(m => m.panel === 'programs'));
+  assert.ok(searchSettings('tokrim').some(m => m.panel === 'programs'));
+  assert.ok(searchSettings('tkr').some(m => m.panel === 'programs'));
 });
 test('no section is left on a removed panel', () => {
   for (const s of SECTIONS) assert.ok(!['harness', 'providers', 'tools', 'agents'].includes(s.panel), s.title);

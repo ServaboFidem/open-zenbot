@@ -40,6 +40,8 @@ class HarnessConfig:
     fit_tie_width: float = field(default_factory=lambda: float(os.environ.get("ZEN_FIT_TIE_WIDTH", "0.1")))
     router_fail_open: bool = field(default_factory=lambda: os.environ.get("ZEN_ROUTER_FAIL_OPEN", "1") not in ("0", "false", "no"))
     shell_timeout: float = field(default_factory=lambda: float(os.environ.get("ZEN_SHELL_TIMEOUT", "60")))
+    tool_output_cap: int = field(default_factory=lambda: max(1000, int(os.environ.get("ZEN_TOOL_OUTPUT_CAP", "20000"))))
+    tokrim_enabled: bool = field(default_factory=lambda: os.environ.get("ZEN_TOKRIM", "1").strip().lower() not in ("0", "false", "no", "off"))
     # the bots' working folder: where the shell starts and generated images land. Default <vault>/workspace,
     # inside the vault the files server reaches, so what a bot makes stays where the user can find it
     shell_cwd: Path | None = field(default_factory=lambda: Path(v).expanduser().resolve() if (v := os.environ.get("ZEN_SHELL_CWD")) else None)

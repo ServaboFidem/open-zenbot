@@ -22,7 +22,7 @@ export const PANELS = [
   { id: 'models', name: 'Models', description: 'Which model each job runs on (chat, summaries, the decider, images, reading aloud), and the providers and keys they come from.' },
   { id: 'mcps', name: 'MCP servers', description: 'Tools your bots can reach: the servers in mcp.json, their API keys and what they need installed.' },
   { id: 'skills', name: 'Skills', description: "Good work, worth repeating: the skills in the catalog, which bots carry them, and SkillTuner's suggestions." },
-  { id: 'programs', name: 'Programs', description: 'Programs on this computer the harness runs: Claude Code and Codex for coding jobs, and ImageMagick.' },
+  { id: 'programs', name: 'Programs', description: 'Programs on this computer the harness runs: Claude Code and Codex for coding jobs, ImageMagick, and optional Tokrim.' },
   { id: 'folders', name: 'Allowed Folders', description: 'The folders outside the vault that bots may read or write.' },
   { id: 'calendar', name: 'Calendar', description: 'Google Calendar: your own Google app, which calendars to bring in, and sending events made here to Google.' },
   { id: 'tracing', name: 'Tracing', description: 'Where errors and traces go: Sentry, GlitchTip and Langfuse.' },
@@ -101,6 +101,7 @@ export const SECTIONS = [
     'Program path', 'Runs use your sign-in and send the job folder\'s contents to the vendor.', 'delegate',
   ]),
   whole('programs', ['ImageMagick: the full path of the magick program the harness runs.', 'ImageMagick', 'magick', 'Program path', 'install-deps']),
+  whole('programs', ['Tokrim: optional tkr program for compacting noisy shell and web tool outputs.', 'Tokrim', 'tkr', 'Program path', 'tool output']),
   section('folders', 'Allowed Folders', ['Folders your bots can reach through the files tool, besides the vault. With Full Access a bot can read, change, or delete anything inside the folder; with Read-Only it can only read, list, and search.', 'A Read-Only folder can sit inside a Full Access one to protect that corner of it. Changes reconnect the files tool right away.', 'Remove a folder']),
   section('folders', 'Add a folder', ['Access for the new folder', 'Folder path: the full path, like D:\\Projects\\site or /home/you/notes.']),
   section('calendar', 'Your Google app', [

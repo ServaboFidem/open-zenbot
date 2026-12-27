@@ -17,7 +17,7 @@ from src.harness import host_deps, tool_paths
 from src.harness.api import Harness, create_app
 from src.harness.config import HarnessConfig
 from src.harness.host_deps import Host, Requirement, parse_requires, probe
-from src.harness.tool_paths import CLAUDE_CODE, CODEX, IMAGEMAGICK, canonical, find, path_for, save, saved, status, verify
+from src.harness.tool_paths import CLAUDE_CODE, CODEX, IMAGEMAGICK, TOKRIM, canonical, find, path_for, save, saved, status, verify
 from src.memory.ledger import Ledger
 from src.skills.catalog import Catalog
 from src.vault_settings import settings_dir
@@ -232,3 +232,41 @@ async def test_settings_routes_check_save_and_reconnect(vault: Path, tmp_path: P
             assert (await c.get("/settings/tools/programs/nope")).status_code == 404
     events = [e.data for e in h.ledger.tail(50) if e.data.get("event") == "tool" and e.data.get("tool") == "imagemagick"]
     assert [e["path"] for e in events] == [canonical(str(exe)), None]
+
+
+def test_verify_tokrim_banner_and_use_found(tmp_path: Path, monkeypatch):
+    ok_exe = fake(tmp_path / "ok", "tkr 1.31.2", "tkr")
+    assert verify(TOKRIM, str(ok_exe)) == {"ok": True, "version": "1.31.2", "problem": None}
+    old_exe = fake(tmp_path / "old", "tkr 0.9.0", "tkr")
+    assert verify(TOKRIM, str(old_exe)) == {"ok": False, "version": "0.9.0", "problem": "too_old"}
+    bad_exe = fake(tmp_path / "bad", "something else", "tkr")
+    assert verify(TOKRIM, str(bad_exe))["problem"] == "not_program"
+
+    monkeypatch.setattr(tool_paths.shutil, "which", lambda b, path=None: None)
+    monkeypatch.setitem(tool_paths.PROGRAMS, "tokrim", dataclasses.replace(TOKRIM, candidates=lambda: [ok_exe]))
+    vault = tmp_path / "vault"
+    assert path_for(vault, "tokrim") == canonical(str(ok_exe))
+    st = status(vault, "tokrim")
+    assert (st["source"], st["path"], st["ok"], st["found"]) == ("found", canonical(str(ok_exe)), True, None)
+
+
+async def test_settings_routes_save_and_clear_tokrim(vault: Path, tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("src.harness.api.refresh_windows_path", lambda: None)
+    monkeypatch.setattr(tool_paths.shutil, "which", lambda b, path=None: None)
+    monkeypatch.setitem(tool_paths.PROGRAMS, "tokrim", dataclasses.replace(TOKRIM, candidates=lambda: []))
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", mcp_config=tmp_path / "mcp.json")
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    cfg.validate()
+    h = Harness(config=cfg, provider=None, ledger=Ledger(vault), catalog=Catalog())
+    app = create_app(h)
+    exe = fake(tmp_path / "tkr-bin", "tkr 1.31.2", "tkr")
+    url = "/settings/tools/programs/tokrim"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        async with app.router.lifespan_context(app):
+            got = (await c.get(url)).json()
+            assert (got["name"], got["path"], got["ok"]) == ("Tokrim", None, False)
+            r = await c.put(url, json={"path": str(exe)})
+            assert r.status_code == 200, r.text
+            assert (r.json()["source"], r.json()["ok"], r.json()["version"]) == ("saved", True, "1.31.2")
+            r = await c.delete(url)
+            assert r.json()["saved"] is None and r.json()["path"] is None

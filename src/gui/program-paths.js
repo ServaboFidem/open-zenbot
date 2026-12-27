@@ -3,4 +3,5 @@ export const EXAMPLE = {
   'claude-code': 'Like C:\\Users\\you\\.local\\bin\\claude.exe or /usr/local/bin/claude.',
   codex: 'Like C:\\Users\\you\\AppData\\Roaming\\npm\\codex.cmd or /usr/local/bin/codex.',
   imagemagick: 'Like C:\\Program Files\\ImageMagick-7.1.2-Q16-HDRI\\magick.exe or /opt/homebrew/bin/magick.',
+  tokrim: 'Like C:\\Users\\you\\.local\\bin\\tkr.exe or /usr/local/bin/tkr.',
 };
