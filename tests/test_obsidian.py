@@ -104,6 +104,52 @@ def test_harness_gates_librarian_and_obsidian_skills_on_detection(vault: Path, t
     assert h.catalog.skill("obsidian-cli") is None
 
 
+def test_multi_vault_search_and_obsidian_cli_shared_with_zenbot_and_research_partner(vault: Path, tmp_path: Path):
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=tmp_path / "none",
+                        shell_cwd=tmp_path)
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+    h.add_bot(Bot(name="ZenBot", role="Assistant", instructions="", id="personal-assistant"))
+    h.add_bot(Bot(name="Research Assistant", role="Research", instructions="", id="research-partner"))
+
+    queried_vaults: list[str] = []
+
+    class _FakeClient:
+        def search_context(self, query: str, *, vault: str = "", limit: int = 5):
+            queried_vaults.append(vault)
+            if vault == "dxl-notes":
+                from src.obsidian.client import ObsidianHit
+                return [ObsidianHit(file="elysium/alloy.md", snippet="94% Ag age-hardened")]
+            return []
+
+    present = ObsidianStatus(
+        installed=True,
+        cli_enabled=True,
+        cli_path="/usr/bin/obsidian",
+        vaults=[
+            ObsidianVault(id="v1", name="github", path="/tmp/github", open=True),
+            ObsidianVault(id="v2", name="dxl-notes", path="/tmp/dxl-notes", open=False),
+        ],
+    )
+    h.obsidian._detector = lambda: present
+    h.obsidian._client_factory = lambda _p: _FakeClient()
+    h.obsidian.refresh()
+
+    # Both ZenBot and Research Assistant receive obsidian-cli when Obsidian is active
+    assert any(s.slug == "obsidian-cli" for s in h.bots["personal-assistant"].skills)
+    assert any(s.slug == "obsidian-cli" for s in h.bots["research-partner"].skills)
+
+    # Default vault="" searches ALL detected vaults and tags results with vault name
+    snippets = h.obsidian.search_snippets("Elysium", limit=5)
+    assert queried_vaults == ["github", "dxl-notes"]
+    assert snippets == ["[Obsidian (dxl-notes): elysium/alloy.md] 94% Ag age-hardened"]
+
+    # Turning Obsidian off detaches obsidian-cli from them too
+    h.obsidian.update(enabled=False)
+    assert not any(s.slug == "obsidian-cli" for s in h.bots["personal-assistant"].skills)
+    assert not any(s.slug == "obsidian-cli" for s in h.bots["research-partner"].skills)
+
+
 async def test_recall_and_memory_search_query_obsidian_when_active(tmp_path: Path):
     class _StubGraph:
         def search(self, query, namespaces, limit=10):

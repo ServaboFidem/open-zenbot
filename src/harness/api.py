@@ -713,6 +713,11 @@ class Harness:
         self.bots[bot.id] = bot
         if bot.model is None and bot.id in (self.bot_models or {}):
             bot.model = self.bot_models[bot.id].to_dict()
+        if (self.obsidian is not None and self.obsidian.active
+                and bot.id in (ASSISTANT_ID, "research-partner")):
+            cli_skill = self.catalog.skill("obsidian-cli")
+            if cli_skill is not None:
+                bot.attach_skill(cli_skill, self.config.max_skills_per_bot)
         return bot
 
     def _sync_obsidian(self, active: bool) -> None:
@@ -730,6 +735,11 @@ class Harness:
             for s in loaded:
                 if self.catalog.skill(s.slug) is None:
                     self.catalog.add_skill(s)
+            cli_skill = self.catalog.skill("obsidian-cli")
+            if cli_skill is not None:
+                for bid in (ASSISTANT_ID, "research-partner"):
+                    if bid in self.bots:
+                        self.bots[bid].attach_skill(cli_skill, self.config.max_skills_per_bot)
             if LIBRARIAN_ID not in self.bots and LIBRARIAN_PROMPT_PATH.is_file():
                 p = parse_bot_prompt(LIBRARIAN_PROMPT_PATH.read_text(encoding="utf-8"), LIBRARIAN_ID)
                 bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []),

@@ -105,13 +105,13 @@ export function ObsidianSettings({ api, online, notify, onChanged }) {
           />
 
           {vaults.length > 0 && (
-            <Field label="Obsidian vault" hint="Leave on Active vault to follow whichever vault is focused in Obsidian.">
+            <Field label="Obsidian vault" hint="Leave on All detected vaults to search every vault listed in Obsidian.">
               <select
                 value={status.vault || ''}
                 disabled={!available || busy}
                 onChange={e => save({ vault: e.target.value })}
               >
-                <option value="">Active vault (default)</option>
+                <option value="">All detected vaults (default)</option>
                 {vaults.map(v => (
                   <option key={v.id} value={v.name}>{v.name}{v.open ? ' (open)' : ''}</option>
                 ))}

@@ -81,8 +81,32 @@ class ObsidianService:
         return self.status()
 
     def search_snippets(self, query: str, limit: int = 5) -> list[str]:
-        """Search the configured/active Obsidian vault; returns formatted `[Obsidian: <file>] ...` snippets."""
+        """Search the configured vault, or all detected vaults when none is pinned."""
         if not self.active or self._client is None:
             return []
-        hits = self._client.search_context(query, vault=self.settings.vault, limit=limit)
-        return [h.format() for h in hits]
+        if self.settings.vault:
+            hits = self._client.search_context(query, vault=self.settings.vault, limit=limit)
+            return [h.format() for h in hits]
+        vaults = [v.name for v in self._status.vaults]
+        if not vaults:
+            hits = self._client.search_context(query, vault="", limit=limit)
+            return [h.format() for h in hits]
+        out: list[str] = []
+        seen: set[str] = set()
+        for vname in vaults:
+            if len(out) >= limit:
+                break
+            hits = self._client.search_context(query, vault=vname, limit=limit - len(out))
+            for h in hits:
+                line = f"[Obsidian ({vname}): {h.file}] {h.snippet}".strip() if len(vaults) > 1 else h.format()
+                if len(vaults) > 1:
+                    formatted = h.format()
+                    # inject vault name cleanly after "[Obsidian"
+                    line = formatted.replace("[Obsidian: ", f"[Obsidian ({vname}): ", 1)
+                if line in seen:
+                    continue
+                seen.add(line)
+                out.append(line)
+                if len(out) >= limit:
+                    break
+        return out
