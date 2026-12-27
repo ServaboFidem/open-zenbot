@@ -41,11 +41,22 @@ class ObsidianSettings:
         return cls(enabled=enabled, vault=vault.strip())
 
     def save(self, vault_root: Path) -> None:
+        import os
+        import tempfile
+
         p = self.path(vault_root)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
-        tmp.replace(p)
+        fd, tmp_name = tempfile.mkstemp(prefix=".obsidian-", suffix=".tmp", dir=str(p.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self.to_dict(), indent=2))
+            os.replace(tmp_name, p)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     def to_dict(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "vault": self.vault}

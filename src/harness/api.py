@@ -262,6 +262,8 @@ class Harness:
     phonon_files: PhononFiles | None = None  # Phonon's files, served to paired phones (/speech/phone/...)
     stt_files: SttFiles | None = None  # Moonshine Tiny + Silero VAD files, served to paired phones (/speech/phone/stt/...)
     obsidian: ObsidianService | None = None  # Obsidian local knowledgebase detection, CLI search, Librarian/skills gating
+    _obsidian_owned_skills: set[str] = field(default_factory=set, init=False, repr=False)
+    _obsidian_detached: dict[str, set[str]] = field(default_factory=dict, init=False, repr=False)
     agents: Agents | None = None  # Claude Code and Codex: where they are, sign-in, switches (agent_clis.py)
     delegator: Delegator | None = None  # the delegate tool: hands a job to an agent that is on; a rebind keeps it
     music: MusicService | None = None  # music discovery: settings, Discogs token, atlas, digests, the /music routes
@@ -721,8 +723,11 @@ class Harness:
         return bot
 
     def _sync_obsidian(self, active: bool) -> None:
-        """Enable or disable the bundled Obsidian skills and Librarian bot based on Obsidian availability."""
+        """Enable or disable the bundled Obsidian skills and Librarian bot based on Obsidian availability.
+        Tracks integration-owned skills so user-owned skills are never removed, restores saved Librarian edits
+        and previously detached bot skill attachments when reactivating."""
         from src.skills.loader import load_dir as load_skills_dir
+        from src.vault_settings import user_bots_dir
 
         loaded = [
             r.skill for r in load_skills_dir(
@@ -730,30 +735,46 @@ class Harness:
                 SkillConfig(max_bytes=self.config.max_skill_bytes, max_per_bot=self.config.max_skills_per_bot),
             ) if r.ok and r.skill is not None
         ]
-        slugs = [s.slug for s in loaded]
         if active:
             for s in loaded:
                 if self.catalog.skill(s.slug) is None:
                     self.catalog.add_skill(s)
+                    self._obsidian_owned_skills.add(s.slug)
             cli_skill = self.catalog.skill("obsidian-cli")
             if cli_skill is not None:
                 for bid in (ASSISTANT_ID, "research-partner"):
                     if bid in self.bots:
                         self.bots[bid].attach_skill(cli_skill, self.config.max_skills_per_bot)
-            if LIBRARIAN_ID not in self.bots and LIBRARIAN_PROMPT_PATH.is_file():
-                p = parse_bot_prompt(LIBRARIAN_PROMPT_PATH.read_text(encoding="utf-8"), LIBRARIAN_ID)
-                bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []),
-                          always_skills=list(p.always_skills))
-                for ref in p.skills or []:
-                    sk = self.catalog.skill(ref)
+            # Restore any integration-owned skills detached during an earlier deactivation
+            for bid, slugs in list(self._obsidian_detached.items()):
+                bot_obj = self.bots.get(bid)
+                if bot_obj is None:
+                    continue
+                for slug in slugs:
+                    sk = self.catalog.skill(slug)
                     if sk is not None:
+                        bot_obj.attach_skill(sk, self.config.max_skills_per_bot)
+            self._obsidian_detached.clear()
+            if LIBRARIAN_ID not in self.bots:
+                saved_path = user_bots_dir(self.config.vault_root) / f"{LIBRARIAN_ID}.md"
+                prompt_path = saved_path if saved_path.is_file() else LIBRARIAN_PROMPT_PATH
+                if prompt_path.is_file():
+                    p = parse_bot_prompt(prompt_path.read_text(encoding="utf-8"), LIBRARIAN_ID)
+                    bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []),
+                              always_skills=list(p.always_skills))
+                    wanted = self.catalog.skills() if p.skills is None else [
+                        s for s in (self.catalog.skill(ref) for ref in p.skills) if s is not None
+                    ]
+                    for sk in wanted:
                         bot.attach_skill(sk, self.config.max_skills_per_bot)
-                self.add_bot(bot)
+                    self.add_bot(bot)
         else:
-            for slug in slugs:
+            for slug in list(self._obsidian_owned_skills):
                 self.catalog.remove_skill(slug)
                 for b in self.bots.values():
-                    b.detach_skill(slug)
+                    if b.detach_skill(slug):
+                        self._obsidian_detached.setdefault(b.id, set()).add(slug)
+            self._obsidian_owned_skills.clear()
             if LIBRARIAN_ID in self.bots:
                 del self.bots[LIBRARIAN_ID]
 

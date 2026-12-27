@@ -149,6 +149,91 @@ def test_multi_vault_search_and_obsidian_cli_shared_with_zenbot_and_research_par
     assert not any(s.slug == "obsidian-cli" for s in h.bots["personal-assistant"].skills)
     assert not any(s.slug == "obsidian-cli" for s in h.bots["research-partner"].skills)
 
+    # Reactivating restores previously detached Obsidian skills on other bots too
+    h.obsidian.update(enabled=True)
+    assert any(s.slug == "obsidian-cli" for s in h.bots["personal-assistant"].skills)
+    assert any(s.slug == "obsidian-cli" for s in h.bots["research-partner"].skills)
+
+
+def test_user_owned_obsidian_skill_and_saved_librarian_prompt_are_preserved(vault: Path, tmp_path: Path):
+    from src.skills.loader import Skill
+    from src.vault_settings import user_bots_dir
+
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=tmp_path / "none",
+                        shell_cwd=tmp_path)
+    cfg.validate()
+    catalog = Catalog()
+    user_skill = Skill(name="My Obsidian Markdown", slug="obsidian-markdown", use="Custom user rules.")
+    catalog.add_skill(user_skill)
+
+    # User-edited saved Librarian prompt in <vault>-bots/
+    ub = user_bots_dir(vault)
+    ub.mkdir(parents=True, exist_ok=True)
+    (ub / "librarian.md").write_text("---\nname: Custom Librarian\nrole: My custom role\nskills: [obsidian-cli]\n---\nCustom instructions.\n",
+                                     encoding="utf-8")
+
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=catalog)
+    # Inactive sync must NOT remove user-owned obsidian-markdown
+    assert h.catalog.skill("obsidian-markdown") is user_skill
+
+    present = ObsidianStatus(installed=True, cli_enabled=True, cli_path="/usr/bin/obsidian")
+    h.obsidian._detector = lambda: present
+    h.obsidian.refresh()
+    assert h.bots[LIBRARIAN_ID].name == "Custom Librarian"
+    assert h.bots[LIBRARIAN_ID].instructions == "Custom instructions."
+
+    # Turning off keeps user-owned skill and saved file on disk
+    h.obsidian.update(enabled=False)
+    assert h.catalog.skill("obsidian-markdown") is user_skill
+    assert (ub / "librarian.md").is_file()
+
+
+def test_multi_vault_round_robin_fairness_and_failed_save_preserves_live_state(vault: Path, tmp_path: Path, monkeypatch):
+    from src.obsidian.client import ObsidianHit
+    from src.obsidian.settings import ObsidianSettings
+
+    cfg = HarnessConfig(vault_root=vault, skills_dir=tmp_path / "skills", bot_prompts_dir=tmp_path / "none",
+                        shell_cwd=tmp_path)
+    cfg.validate()
+    h = Harness(config=cfg, provider=ScriptedProvider(), ledger=Ledger(vault), catalog=Catalog())
+
+    class _FullClient:
+        timeout = 2.0
+
+        def search_context(self, query: str, *, vault: str = "", limit: int = 5):
+            return [ObsidianHit(file=f"{vault}-1.md", snippet="a"), ObsidianHit(file=f"{vault}-2.md", snippet="b")]
+
+    present = ObsidianStatus(
+        installed=True,
+        cli_enabled=True,
+        cli_path="/usr/bin/obsidian",
+        vaults=[
+            ObsidianVault(id="v1", name="alpha", path="/tmp/alpha", open=True),
+            ObsidianVault(id="v2", name="beta", path="/tmp/beta", open=False),
+        ],
+    )
+    h.obsidian._detector = lambda: present
+    h.obsidian._client_factory = lambda _p: _FullClient()
+    h.obsidian.refresh()
+
+    # With limit=2, round-robin returns 1 from alpha and 1 from beta (alpha doesn't starve beta)
+    snippets = h.obsidian.search_snippets("alloy", limit=2)
+    assert len(snippets) == 2
+    assert snippets[0].startswith("[Obsidian (alpha):")
+    assert snippets[1].startswith("[Obsidian (beta):")
+
+    # A failed save must leave live state untouched so a retry still triggers on_change
+    def boom(self, vault_root):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ObsidianSettings, "save", boom)
+    try:
+        h.obsidian.update(enabled=False)
+    except OSError:
+        pass
+    assert h.obsidian.active is True
+    assert LIBRARIAN_ID in h.bots
+
 
 async def test_recall_and_memory_search_query_obsidian_when_active(tmp_path: Path):
     class _StubGraph:

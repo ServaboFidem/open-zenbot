@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Field, Switch } from '@fluentui/react-components';
 import { anchorId } from './settings-index.js';
 
@@ -6,13 +6,18 @@ export function ObsidianSettings({ api, online, notify, onChanged }) {
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const seqRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!online) return;
+    const seq = ++seqRef.current;
     try {
       setError('');
-      setStatus(await api.obsidianStatus());
+      const next = await api.obsidianStatus();
+      if (seq !== seqRef.current) return;
+      setStatus(next);
     } catch (e) {
+      if (seq !== seqRef.current) return;
       setError(e?.message || 'Could not check Obsidian status.');
     }
   }, [api, online]);
@@ -20,31 +25,37 @@ export function ObsidianSettings({ api, online, notify, onChanged }) {
   useEffect(() => { load(); }, [load]);
 
   async function refresh() {
+    const seq = ++seqRef.current;
     setBusy(true);
     setError('');
     try {
       const next = await api.refreshObsidian();
+      if (seq !== seqRef.current) return;
       setStatus(next);
       onChanged?.();
       notify?.(next.active ? 'Obsidian knowledgebase active.' : 'Checked Obsidian status.');
     } catch (e) {
+      if (seq !== seqRef.current) return;
       setError(e?.message || 'Could not re-check Obsidian.');
     } finally {
-      setBusy(false);
+      if (seq === seqRef.current) setBusy(false);
     }
   }
 
   async function save(patch) {
+    const seq = ++seqRef.current;
     setBusy(true);
     setError('');
     try {
       const next = await api.saveObsidianSettings(patch);
+      if (seq !== seqRef.current) return;
       setStatus(next);
       onChanged?.();
     } catch (e) {
+      if (seq !== seqRef.current) return;
       setError(e?.message || 'Could not save Obsidian settings.');
     } finally {
-      setBusy(false);
+      if (seq === seqRef.current) setBusy(false);
     }
   }
 

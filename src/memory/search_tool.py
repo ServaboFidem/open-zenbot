@@ -94,6 +94,25 @@ def register_memory_search(tools: ToolRunner, memory: MemoryGraph, ledger: Any =
             seen.add(text)
             obsidian_notes.append(text)
 
+        # Apply the combined limit fairly across non-empty sources after dedup & exclusion
+        buckets = [facts, observations, obsidian_notes]
+        kept_buckets: list[list[str]] = [[], [], []]
+        total = 0
+        idx = 0
+        while total < cap:
+            progressed = False
+            for b_i, bucket in enumerate(buckets):
+                if idx < len(bucket):
+                    progressed = True
+                    kept_buckets[b_i].append(bucket[idx])
+                    total += 1
+                    if total >= cap:
+                        break
+            if not progressed:
+                break
+            idx += 1
+        facts, observations, obsidian_notes = kept_buckets
+
         if ledger is not None:
             ledger.append("memory", bot_id, session_id, event="search", route=hits.route,
                           facts=len(facts), graph=len(observations), obsidian=len(obsidian_notes), blocked=blocked)

@@ -102,6 +102,9 @@ def build_harness(config: HarnessConfig | None = None) -> Harness:
         for s in wanted:
             bot.attach_skill(s, config.max_skills_per_bot)
         h.add_bot(bot)
+    # Apply the Obsidian activation gate after saved bots load so a saved librarian.md stays hidden while Obsidian is off
+    if h.obsidian is not None:
+        h._sync_obsidian(h.obsidian.active)
     # saved choices leave the models this release lists as retired, once the bots exist and before any task runs
     try:
         h.retirer = ModelRetirer(h)

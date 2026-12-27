@@ -67,6 +67,15 @@ async def test_memory_search_returns_facts_and_graph_observations_for_caller(tmp
     assert len(entries) == 1
     assert entries[0]["facts"] == 2 and entries[0]["graph"] == 1 and entries[0]["blocked"] == 0
 
+    # Combined limit=1 caps total returned items across facts + graph to 1
+    tok2 = current_call.set(("research-partner", "sess-1b"))
+    try:
+        res1 = await tools.run(ToolCall(id="1b", name=TOOL_NAME, arguments={"query": "Elysium Silver", "limit": 1}))
+    finally:
+        current_call.reset(tok2)
+    assert res1.ok
+    assert res1.output.count("\n- ") == 1
+
 
 async def test_memory_search_blocks_secrets_via_exclusion_filter(tmp_path: Path):
     facts = [

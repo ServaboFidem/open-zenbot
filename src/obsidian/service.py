@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+import threading
 from typing import Any
 
-from .client import ObsidianClient
+from .client import DEFAULT_TIMEOUT_S, ObsidianClient, ObsidianHit
 from .detect import ObsidianStatus, detect_obsidian
 from .settings import ObsidianSettings
 
@@ -32,6 +34,7 @@ class ObsidianService:
         self._client_factory = client_factory
         self.ledger = ledger
         self.on_change = on_change
+        self._lock = threading.Lock()
         self.settings = ObsidianSettings.load(self.vault_root)
         self._status: ObsidianStatus = self._detector()
         self._client: ObsidianClient | None = (
@@ -53,60 +56,90 @@ class ObsidianService:
         }
 
     def refresh(self) -> dict[str, Any]:
-        was_active = self.active
-        self._status = self._detector()
-        self._client = self._client_factory(self._status.cli_path) if self._status.cli_path else None
-        if self.active != was_active and self.on_change is not None:
-            self.on_change(self.active)
+        with self._lock:
+            was_active = self.active
+            self._status = self._detector()
+            self._client = self._client_factory(self._status.cli_path) if self._status.cli_path else None
+            now_active = self.active
+            snap = self.status()
+            installed, cli_enabled, vaults_n = self._status.installed, self._status.cli_enabled, len(self._status.vaults)
+        if now_active != was_active and self.on_change is not None:
+            self.on_change(now_active)
         if self.ledger is not None:
             self.ledger.append("memory", "", "", event="obsidian_detect",
-                               installed=self._status.installed, cli_enabled=self._status.cli_enabled,
-                               active=self.active, vaults=len(self._status.vaults))
-        return self.status()
+                               installed=installed, cli_enabled=cli_enabled,
+                               active=now_active, vaults=vaults_n)
+        return snap
 
     def update(self, *, enabled: bool | None = None, vault: str | None = None) -> dict[str, Any]:
-        if enabled is True and not self._status.available:
-            raise ValueError("Install Obsidian and enable Obsidian CLI before turning on the Obsidian knowledgebase.")
-        was_active = self.active
-        if enabled is not None:
-            self.settings.enabled = enabled
-        if vault is not None:
-            self.settings.vault = vault.strip()
-        self.settings.save(self.vault_root)
-        if self.active != was_active and self.on_change is not None:
-            self.on_change(self.active)
+        with self._lock:
+            if enabled is True and not self._status.available:
+                raise ValueError("Install Obsidian and enable Obsidian CLI before turning on the Obsidian knowledgebase.")
+            was_active = self.active
+            next_settings = ObsidianSettings(
+                enabled=self.settings.enabled if enabled is None else enabled,
+                vault=self.settings.vault if vault is None else vault.strip(),
+            )
+            next_settings.save(self.vault_root)
+            self.settings = next_settings
+            now_active = self.active
+            snap = self.status()
+        if now_active != was_active and self.on_change is not None:
+            self.on_change(now_active)
         if self.ledger is not None:
-            self.ledger.append("settings", "", "", event="obsidian", active=self.active,
-                               enabled=self.settings.enabled, has_vault=bool(self.settings.vault))
-        return self.status()
+            self.ledger.append("settings", "", "", event="obsidian", active=now_active,
+                               enabled=next_settings.enabled, has_vault=bool(next_settings.vault))
+        return snap
 
     def search_snippets(self, query: str, limit: int = 5) -> list[str]:
-        """Search the configured vault, or all detected vaults when none is pinned."""
+        """Search the configured vault, or all detected vaults concurrently within a bounded deadline."""
         if not self.active or self._client is None:
             return []
+        cap = max(1, int(limit))
         if self.settings.vault:
-            hits = self._client.search_context(query, vault=self.settings.vault, limit=limit)
-            return [h.format() for h in hits]
+            hits = self._client.search_context(query, vault=self.settings.vault, limit=cap)
+            return [h.format() for h in hits][:cap]
         vaults = [v.name for v in self._status.vaults]
         if not vaults:
-            hits = self._client.search_context(query, vault="", limit=limit)
-            return [h.format() for h in hits]
+            hits = self._client.search_context(query, vault="", limit=cap)
+            return [h.format() for h in hits][:cap]
+        if len(vaults) == 1:
+            hits = self._client.search_context(query, vault=vaults[0], limit=cap)
+            return [h.format() for h in hits][:cap]
+
+        client = self._client
+        budget = getattr(client, "timeout", DEFAULT_TIMEOUT_S)
+        per_vault: dict[str, list[ObsidianHit]] = {}
+        pool = ThreadPoolExecutor(max_workers=min(4, len(vaults)))
+        try:
+            futs = {pool.submit(client.search_context, query, vault=v, limit=cap): v for v in vaults}
+            done, _ = wait(futs, timeout=budget)
+            for fut in done:
+                vname = futs[fut]
+                try:
+                    per_vault[vname] = fut.result()
+                except Exception:  # noqa: BLE001
+                    per_vault[vname] = []
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        # Round-robin across vaults in order so the first vault cannot starve later vaults
         out: list[str] = []
         seen: set[str] = set()
-        for vname in vaults:
-            if len(out) >= limit:
+        lists = [(v, per_vault.get(v, [])) for v in vaults]
+        idx = 0
+        while len(out) < cap:
+            progressed = False
+            for vname, hits in lists:
+                if idx < len(hits):
+                    progressed = True
+                    line = hits[idx].format().replace("[Obsidian: ", f"[Obsidian ({vname}): ", 1)
+                    if line not in seen:
+                        seen.add(line)
+                        out.append(line)
+                        if len(out) >= cap:
+                            break
+            if not progressed:
                 break
-            hits = self._client.search_context(query, vault=vname, limit=limit - len(out))
-            for h in hits:
-                line = f"[Obsidian ({vname}): {h.file}] {h.snippet}".strip() if len(vaults) > 1 else h.format()
-                if len(vaults) > 1:
-                    formatted = h.format()
-                    # inject vault name cleanly after "[Obsidian"
-                    line = formatted.replace("[Obsidian: ", f"[Obsidian ({vname}): ", 1)
-                if line in seen:
-                    continue
-                seen.add(line)
-                out.append(line)
-                if len(out) >= limit:
-                    break
+            idx += 1
         return out
