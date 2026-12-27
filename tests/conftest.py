@@ -125,6 +125,18 @@ def _tokrim_inert(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _obsidian_inert(request, monkeypatch):
+    """No test may read the host's real Obsidian config or launch obsidian CLI unless marked `real_obsidian`."""
+    if request.node.get_closest_marker("real_obsidian"):
+        return
+    from src.obsidian import detect, service
+
+    absent = lambda: detect.ObsidianStatus(installed=False, cli_enabled=False)  # noqa: E731
+    monkeypatch.setattr(detect, "detect_obsidian", absent)
+    monkeypatch.setattr(service, "detect_obsidian", absent)
+
+
+@pytest.fixture(autouse=True)
 def _model_retire_inert(request, monkeypatch):
     """The lifespan starts the retirer's loop, which reads OpenRouter's model list. No test may read the real one:
     the loop does nothing, unless the test is marked `real_model_retire` and gives the retirer its own lister."""

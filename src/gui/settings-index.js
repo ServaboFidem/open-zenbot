@@ -27,7 +27,7 @@ export const PANELS = [
   { id: 'calendar', name: 'Calendar', description: 'Google Calendar: your own Google app, which calendars to bring in, and sending events made here to Google.' },
   { id: 'tracing', name: 'Tracing', description: 'Where errors and traces go: Sentry, GlitchTip and Langfuse.' },
   { id: 'ledger', name: 'Ledger', description: 'Everything on the record: model calls, tool calls, decider scores, approvals, memory and settings changes.' },
-  { id: 'memory', name: 'Memory', description: 'Your name in memory, learning from your files, dreaming (learning from your conversations while the computer is idle), and rebuilding what the bots have learned.' },
+  { id: 'memory', name: 'Memory', description: 'Your name in memory, learning from your files, dreaming (learning from your conversations while the computer is idle), rebuilding what the bots have learned, and Obsidian knowledgebase.' },
   { id: 'notifications', name: 'Notifications', description: 'What ZenBot sends you and when: the spoken morning briefing on your speakers, the morning digest email and text reminders.' },
   { id: 'apps', name: 'Connected apps', description: 'Outside services ZenBot works through: AgentMail, its own email address, and Telnyx, the number it texts you from.' },
   { id: 'speakers', name: 'Speakers', description: 'Sonos speakers, and the AirPlay, Chromecast and DLNA speakers on your network with the default speaker ZenBot will use.' },
@@ -152,6 +152,10 @@ export const SECTIONS = [
     'PromptTuner', 'Propose bot prompt refinements while ZenBot dreams', 'Pending prompt tweaks',
     'Approve & apply', 'Reject', 'Check now', 'approval', 'bot prompt',
   ]),
+  { ...section('memory', 'Obsidian knowledgebase', [
+    'Knowledgebase', 'Obsidian', 'Obsidian CLI', 'Librarian', 'vault', 'local knowledgebase',
+    'Use Obsidian as a local knowledgebase', 'Obsidian desktop app', 'Check again',
+  ]), tab: 'knowledgebase' },
   onNotifications('briefing', 'Spoken briefing', [
     'briefing', 'morning briefing', 'spoken', 'Sonos', 'speakers', 'joke', 'greeting', 'Play now', 'wake the computer',
     'Start ZenBot when I sign in to this computer', BRIEFING_LINE, SAYS_LINE,
@@ -227,6 +231,7 @@ export function tabOf(panel, anchor, waiting = 0) {
   const marked = SECTIONS.find(s => s.panel === panel && s.anchor && s.anchor === anchor)?.tab;
   if (panel === 'skills') return marked === 'tuner' || (!anchor && waiting > 0) ? 'tuner' : 'main';
   if (panel === 'notifications') return marked || 'briefing';
+  if (panel === 'memory') return marked || 'main';
   if (panel === 'models') return marked === 'providers' || String(anchor ?? '').startsWith(providerAnchor('')) ? 'providers' : 'jobs';
   return 'main';
 }

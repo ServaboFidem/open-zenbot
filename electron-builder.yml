@@ -103,6 +103,12 @@ extraResources:
   - from: src/phonon
     to: harness/src/phonon
     filter: *python
+  - from: src/obsidian
+    to: harness/src/obsidian
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
   - from: bot-prompts
     to: harness/bot-prompts
   - from: skills

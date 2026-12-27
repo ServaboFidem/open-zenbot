@@ -73,12 +73,15 @@ class Pending:
 class MemoryRecall:
     kind = "graph"
 
-    def __init__(self, graph: MemoryGraph, cache: SessionCache, scorer: Scorer | None, ledger: Any, config: RecallConfig | None = None) -> None:
+    def __init__(self, graph: MemoryGraph, cache: SessionCache, scorer: Scorer | None, ledger: Any,
+                 config: RecallConfig | None = None,
+                 obsidian_search: Any = None) -> None:
         self.graph = graph
         self.cache = cache
         self.scorer = scorer
         self.ledger = ledger
         self.config = config or RecallConfig()
+        self.obsidian_search = obsidian_search
         self.pending: dict[str, Pending] = {}
         # set by the harness on a store that can attach: promotion into shared goes through the profile, like any shared write
         self.profile: Any = None
@@ -132,28 +135,61 @@ class MemoryRecall:
                 blocked.append(f.id)
         return kept, blocked, ""
 
+    def gather_obsidian(self, bot_id: str, task: str) -> tuple[list[Fact], list[str], str]:
+        """Obsidian vault snippets searched alongside Hindsight when Obsidian is active."""
+        if self.obsidian_search is None:
+            return [], [], ""
+        try:
+            lines = self.obsidian_search(task, self.config.graph_k)
+        except Exception as e:  # noqa: BLE001 - recall continues without Obsidian
+            return [], [], f"{type(e).__name__}: {e}"[:300]
+        kept: list[Fact] = []
+        blocked: list[str] = []
+        for text in lines:
+            s = (text or "").strip()
+            if not s:
+                continue
+            f = Fact(text=s, namespace="obsidian", tier=Tier.project, bot_id=bot_id, source="obsidian",
+                     id="o" + hashlib.md5(s.encode("utf-8")).hexdigest()[:11])
+            if exclusion.check_recall({"kind": "memory", "text": f.text, "entities": []}):
+                kept.append(f)
+            else:
+                blocked.append(f.id)
+        return kept, blocked, ""
+
     async def recall(self, bot: "Bot", task: str, session_id: str = "") -> list[str]:
         return (await self.recall_detail(bot, task, session_id)).facts
 
     async def recall_detail(self, bot: "Bot", task: str, session_id: str = "") -> RecallResult:
-        # facts (chunk search) and graph sentences (graph search) at once: both block on the store, neither needs the other
-        (kept, blocked, routes), (graph, graph_blocked, graph_error) = await asyncio.gather(
-            asyncio.to_thread(self.gather, bot.id, task, session_id), asyncio.to_thread(self.gather_graph, bot.id, task))
+        # facts (chunk search), graph sentences (Hindsight), and Obsidian (when active) run concurrently
+        (kept, blocked, routes), (graph, graph_blocked, graph_error), (obs, obs_blocked, obs_error) = await asyncio.gather(
+            asyncio.to_thread(self.gather, bot.id, task, session_id),
+            asyncio.to_thread(self.gather_graph, bot.id, task),
+            asyncio.to_thread(self.gather_obsidian, bot.id, task),
+        )
         if graph_error:
             self.ledger.append("error", bot.id, session_id, where="recall_graph", error=graph_error, action="recall without the graph")
+        if obs_error:
+            self.ledger.append("error", bot.id, session_id, where="recall_obsidian", error=obs_error, action="recall without obsidian")
         routes = {**routes, "graph": "error" if graph_error else ("graph" if self.config.graph else "off")}
+        if obs or obs_error:
+            routes["obsidian"] = "error" if obs_error else "obsidian"
         seen_text = {f.text for _, f in kept}
         graph = [g for g in graph if g.text not in seen_text]
-        blocked = blocked + graph_blocked
-        candidates = kept + [("graph", g) for g in graph]
+        seen_text.update(g.text for g in graph)
+        obs = [o for o in obs if o.text not in seen_text]
+        blocked = blocked + graph_blocked + obs_blocked
+        candidates = kept + [("graph", g) for g in graph] + [("obsidian", o) for o in obs]
         sources = {s: sum(1 for src, _ in candidates if src == s) for s in ("cache", "private", "shared", "graph")}
+        if obs:
+            sources["obsidian"] = len(obs)
         base: dict[str, Any] = {"event": "recall", "sources": sources, "routes": routes, "blocked": blocked, "fallback": False}
         if not candidates:
             if blocked:  # nothing to say when memory is simply empty; a blocked hit is worth a line
                 self.ledger.append("memory", bot.id, session_id, band=None, injected=[], **base)
             return RecallResult([], None, sources, blocked, False, routes)
         by_id = {f.id: f for _, f in candidates}
-        graph_ids = {g.id for g in graph}
+        graph_ids = {g.id for g in graph} | {o.id for o in obs}
         band = None
         if self.scorer is not None:
             questions = {f.id: _useful_question(f, task, bot) for _, f in candidates}
@@ -165,7 +201,7 @@ class MemoryRecall:
             except Exception as e:  # any scorer trouble fails open, like the router
                 self.ledger.append("error", bot.id, session_id, where="recall", error=f"{type(e).__name__}: {e}", action="fail open: retrieval order")
         if band is None:
-            winners = [f.id for _, f in kept][: self.config.k] + [g.id for g in graph][: self.config.graph_k]
+            winners = [f.id for _, f in kept][: self.config.k] + [g.id for g in (graph + obs)][: self.config.graph_k]
             base["fallback"] = True
         else:
             winners = band.winners if band.outcome == Outcome.act else []
