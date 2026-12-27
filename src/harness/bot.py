@@ -96,6 +96,9 @@ class Bot:
         )
         if not self.closed:
             guide += (
+                " Before searching the web for the user's own projects, companies, people, or past decisions—"
+                "or when you need more detail than what was recalled—call memory_search to check the user's "
+                "knowledgebase first."
                 " When a long tool output is compacted and saved with an id, use read_tool_output to search, "
                 "inspect error lines, extract a JSON path, or read line ranges instead of re-running the tool."
             )

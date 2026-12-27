@@ -55,6 +55,7 @@ from src.memory.ingest import CompositeConverter, Ingestor, MarkdownifyConverter
 from src.memory.learn import Learner
 from src.memory.ledger import Kind, Ledger, ledger_path_for
 from src.memory.recall import MemoryRecall, RecallConfig
+from src.memory.search_tool import register_memory_search
 from src.memory.warmup import Warmup
 import os
 
@@ -148,6 +149,8 @@ from src.generation.speech import LOCAL as LOCAL_SPEECH
 from src.generation.speech import Speech, SpeechConfig
 from src.kokoro.engine import KokoroEngine
 from src.kokoro.model import KokoroModel
+from src.obsidian import ObsidianService, obsidian_router
+from src.obsidian.service import LIBRARIAN_ID, LIBRARIAN_PROMPT_PATH, OBSIDIAN_SKILLS_DIR
 from src.phonon.files import PhononFiles
 from src.phonon.stt_files import SttFiles
 from src.providers.models import ModelLister
@@ -258,6 +261,7 @@ class Harness:
     speech: Speech | None = None  # reading replies aloud: the Narrator, then the speech model (POST /speech)
     phonon_files: PhononFiles | None = None  # Phonon's files, served to paired phones (/speech/phone/...)
     stt_files: SttFiles | None = None  # Moonshine Tiny + Silero VAD files, served to paired phones (/speech/phone/stt/...)
+    obsidian: ObsidianService | None = None  # Obsidian local knowledgebase detection, CLI search, Librarian/skills gating
     agents: Agents | None = None  # Claude Code and Codex: where they are, sign-in, switches (agent_clis.py)
     delegator: Delegator | None = None  # the delegate tool: hands a job to an agent that is on; a rebind keeps it
     music: MusicService | None = None  # music discovery: settings, Discogs token, atlas, digests, the /music routes
@@ -483,12 +487,20 @@ class Harness:
             self.phonon_files = PhononFiles(c.vault_root, ledger=self.ledger)
         if self.stt_files is None:
             self.stt_files = SttFiles(c.vault_root, ledger=self.ledger)
+        if self.obsidian is None:
+            self.obsidian = ObsidianService(c.vault_root, ledger=self.ledger, on_change=self._sync_obsidian)
+        if isinstance(self.recall, MemoryRecall):
+            self.recall.obsidian_search = self.obsidian.search_snippets
         self.images.workspace = self.tools.cwd
         self.images.attach = self.tools.fn("attach_file")
         self.images.allowed = self.makes_images  # PicassoBot's alone: offered and answered only to a bot naming it
         self.images.read_reference = self.image_reference
         self.images.register(self.tools, self.catalog)  # idempotent, like the room tools
         self.delegator.register(self.tools)  # idempotent; offered only while an agent is on
+        register_memory_search(self.tools, self.memory, self.ledger,
+                               timeout=self.recall.config.graph_timeout if isinstance(self.recall, MemoryRecall) else 20.0,
+                               obsidian_search=self.obsidian.search_snippets if self.obsidian is not None else None)
+        self._sync_obsidian(self.obsidian.active if self.obsidian is not None else False)
         self.tools.register(  # idempotent; offered only to a studio bot in its own design conversation
             "design_add_image",
             "Put a picture in this design's images folder so the page can show it. Give the path of a PNG, JPEG, "
@@ -702,6 +714,38 @@ class Harness:
         if bot.model is None and bot.id in (self.bot_models or {}):
             bot.model = self.bot_models[bot.id].to_dict()
         return bot
+
+    def _sync_obsidian(self, active: bool) -> None:
+        """Enable or disable the bundled Obsidian skills and Librarian bot based on Obsidian availability."""
+        from src.skills.loader import load_dir as load_skills_dir
+
+        loaded = [
+            r.skill for r in load_skills_dir(
+                OBSIDIAN_SKILLS_DIR,
+                SkillConfig(max_bytes=self.config.max_skill_bytes, max_per_bot=self.config.max_skills_per_bot),
+            ) if r.ok and r.skill is not None
+        ]
+        slugs = [s.slug for s in loaded]
+        if active:
+            for s in loaded:
+                if self.catalog.skill(s.slug) is None:
+                    self.catalog.add_skill(s)
+            if LIBRARIAN_ID not in self.bots and LIBRARIAN_PROMPT_PATH.is_file():
+                p = parse_bot_prompt(LIBRARIAN_PROMPT_PATH.read_text(encoding="utf-8"), LIBRARIAN_ID)
+                bot = Bot(p.name, p.role, p.instructions, id=p.id, mcps=list(p.mcps or []),
+                          always_skills=list(p.always_skills))
+                for ref in p.skills or []:
+                    sk = self.catalog.skill(ref)
+                    if sk is not None:
+                        bot.attach_skill(sk, self.config.max_skills_per_bot)
+                self.add_bot(bot)
+        else:
+            for slug in slugs:
+                self.catalog.remove_skill(slug)
+                for b in self.bots.values():
+                    b.detach_skill(slug)
+            if LIBRARIAN_ID in self.bots:
+                del self.bots[LIBRARIAN_ID]
 
     def set_bot_model(self, bot: Bot, choice: Choice | None) -> None:
         """Give the bot its own model (an enabled text model on a usable provider), or None for the chat model.
@@ -2240,7 +2284,7 @@ def create_app(h: Harness) -> FastAPI:
     h.discover.routines, h.discover.scheduler = routines, scheduler
     morning = MorningDigest(h)
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
-                   facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
+                   facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), obsidian_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
                    briefing_router(h.briefing), upload_router(h), skilltuner_router(h),
                    prompttuner_router(h, persist_bot=_persist), phones_router(h),

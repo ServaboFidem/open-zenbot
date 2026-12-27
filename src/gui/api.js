@@ -359,6 +359,9 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     knowledgeUi: () => get('/knowledge/ui'),
     rebuildPreview: () => get('/memory/rebuild'),
     rebuild: () => post('/memory/rebuild'),
+    obsidianStatus: () => get('/obsidian/status'),
+    saveObsidianSettings: body => put('/obsidian/settings', body),
+    refreshObsidian: () => post('/obsidian/refresh'),
     cacheFacts: sessionId => get('/memory/cache', { session_id: sessionId }),
     addCacheFact: (sessionId, text, entities = []) => post('/memory/cache', { text, entities }, { session_id: sessionId }),
     // vault
