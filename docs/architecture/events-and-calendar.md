@@ -163,20 +163,24 @@ before a release:
   by `calendar-api.js`. Ledger entries of kind `calendar` (`connect`, `connect_refused`, `disconnect`, `sync`)
   carry ids, counts and error kinds only, never a title, description or location, and a failed background task is
   a kind `error` entry with the exception's class name.
-- **Bots and the calendar (a known residual risk).** There is no calendar tool for bots: nothing in the calendar
-  is registered with the tool runner, and `vault-calendar/` is a private folder: the `files` server and `magick`
-  cannot reach it, and a `shell` command that names it opens an approval. Until the harness API took a sign-in, a
-  bot with `shell` (curl) or the `browser` server (a real Chrome) could call the `/calendar` routes on `127.0.0.1`:
-  read events (`GET /calendar/events`), or create one (`POST /calendar/events`), which push then sends to Google with
-  no review. The API now refuses every `/calendar` route without the run's token or a paired phone's credential, except the Google callback, which
-  stays exempt and guarded by its `state` (see `### Signing in to the harness API`; as the code behaves, not yet seen
+- **Bots and the calendar (read-only tools; writes remain off-limits).** Read-only calendar tools
+  (`src/events/calendar_tools.py`, group `calendar`: `calendar_list` and `calendar_events`) are registered with the
+  tool runner and the decider catalog, and ZenBot (`personal-assistant`) always carries `calendar` in its `mcps`.
+  They read only from `CalendarStore` (never write, never trigger `Sync.push`, never expose secrets or sync tokens)
+  and prefix every output with a content notice so shared-calendar text is treated as data, not instructions.
+  `vault-calendar/` remains a private folder: the `files` server and `magick` cannot reach it, and a `shell` command
+  that names it opens an approval. Until the harness API took a sign-in, a bot with `shell` (curl) or the `browser`
+  server (a real Chrome) could call the `/calendar` routes on `127.0.0.1`: read events (`GET /calendar/events`), or
+  create one (`POST /calendar/events`), which push then sends to Google with no review. The API now refuses every
+  `/calendar` route without the run's token or a paired phone's credential, except the Google callback, which stays
+  exempt and guarded by its `state` (see `### Signing in to the harness API`; as the code behaves, not yet seen
   against a real bot). "Only the user makes events here" now holds as far as the token does: a script in the GUI page,
-  a program that reads the token (that section's Known limits) or a paired phone can still make one. Don't add a calendar tool for
-  bots on the strength of the sign-in.
+  a program that reads the token (that section's Known limits) or a paired phone can still make one. Don't add a
+  calendar write tool for bots on the strength of the sign-in.
 - **Not built.** Anything beyond this and event discovery (finding local events, under `### Event discovery`, which
   makes a calendar event only through its two add routes). Don't count other pieces of the design as there.
 
-Don't add a calendar tool for bots without revisiting automatic push: it sends whatever is in the calendar to
+Don't add a calendar write tool for bots without revisiting automatic push: it sends whatever is in the calendar to
 Google with no review. Don't write an event write to Google outside `Sync.push` (every insert, patch and delete of
 an event goes through it; the only other request that changes anything at Google is the token revoke in
 `connect.py`), add a POST route without a required JSON body, serve the callback without the closed headers or

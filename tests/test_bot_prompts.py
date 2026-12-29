@@ -442,10 +442,10 @@ async def test_always_skills_reach_the_bot_and_survive_a_save_from_the_app(monke
 
 
 def test_zenbot_always_has_sonos():
-    """ZenBot carries the sonos group, so a one-to-one task or a routine can play music; the group is skipped while
-    no speaker answers (the tools are not registered then)."""
+    """ZenBot carries the sonos and calendar groups, so a one-to-one task or a routine can play music or read the
+    user's schedule; sonos is skipped while no speaker answers (the tools are not registered then)."""
     zenbot = parse((REPO / "bot-prompts" / "personal-assistant.md").read_text(encoding="utf-8"), "personal-assistant")
-    assert zenbot.mcps == ["sonos"]
+    assert zenbot.mcps == ["sonos", "calendar"]
 
 
 def test_zenbot_carries_the_morning_music_skill():

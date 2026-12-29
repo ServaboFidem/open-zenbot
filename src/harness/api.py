@@ -123,6 +123,7 @@ from src.context.compaction import Compactor
 from src.context.protected import ProtectedBlock, ScopeGuard
 from src.decider.supervisor import LoopSupervisor
 from src.generation.generator import Generator
+from src.events.calendar_tools import CalendarTools
 from src.events.discover_routes import discover_router
 from src.events.eventbrite import SourceError
 from src.events.facebook_routes import facebook_router
@@ -268,6 +269,7 @@ class Harness:
     delegator: Delegator | None = None  # the delegate tool: hands a job to an agent that is on; a rebind keeps it
     music: MusicService | None = None  # music discovery: settings, Discogs token, atlas, digests, the /music routes
     calendar: CalendarService | None = None  # the built-in calendar: its store, Google sync, the /calendar routes
+    calendar_tools: CalendarTools | None = field(default=None, repr=False)  # read-only calendar tools for bots
     discover: Discovery | None = None  # event discovery: the Eventbrite pool, the scout's tools and routine, the digests
     mail: MailService | None = None  # AgentMail: ZenBot's own inbox, read-only, the /agentmail routes (no bot tool)
     telnyx: TelnyxService | None = None  # Telnyx: calendar reminders by text to the owner's phone, the /telnyx routes (no bot tool)
@@ -549,6 +551,9 @@ class Harness:
         self.music.register()  # the music tools appear only when music is on and the token is set
         if self.calendar is None:
             self.calendar = CalendarService(c, self.ledger)  # no network until Google is connected
+        if self.calendar_tools is None:
+            self.calendar_tools = CalendarTools(self.calendar)
+        self.calendar_tools.register(self.tools, self.catalog)  # read-only calendar tools; never writes or triggers push
         if self.mail is None:
             self.mail = MailService(c.vault_root, self.ledger)  # no network until a key is saved
         if self.telnyx is None:  # no network until a key is saved; reads the calendar each pass
