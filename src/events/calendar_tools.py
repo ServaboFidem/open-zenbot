@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 from src.events.sync import LAST_SYNC
@@ -26,6 +26,9 @@ ONE_DAY = timedelta(days=1)
 MAX_RANGE_DAYS = 400
 DEFAULT_SEARCH_BACK_DAYS = 31
 DEFAULT_SEARCH_AHEAD_DAYS = 366
+MAX_NAME_CHARS = 200
+MAX_TITLE_CHARS = 300
+MAX_LOCATION_CHARS = 500
 MAX_DESCRIPTION_CHARS = 500
 ANSWER_BUDGET = 18_000  # stay under ToolRunner's 20,000-character inline cap
 
@@ -85,16 +88,78 @@ def _tz_label(now: datetime) -> str:
     return now.tzname() or now.strftime("%z") or "local"
 
 
+def _clip(text: str, limit: int) -> str:
+    return text[:limit] + "…" if len(text) > limit else text
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
+
+
+def _fit_items(base: dict[str, Any], key: str, items: list[dict[str, Any]], budget: int) -> str:
+    """Serialize ``CONTENT_NOTE + JSON`` within ``budget`` chars, omitting trailing items if needed."""
+    kept: list[dict[str, Any]] = []
+    truncated = False
+    for item in items:
+        candidate_list = kept + [item]
+        payload = {
+            **base,
+            "total": len(items),
+            "returned": len(candidate_list),
+            "omitted": len(items) - len(candidate_list),
+            "truncated": len(candidate_list) < len(items),
+            key: candidate_list,
+        }
+        rendered = f"{CONTENT_NOTE}\n{_json(payload)}"
+        if len(rendered) > budget:
+            truncated = True
+            break
+        kept.append(item)
+    payload = {
+        **base,
+        "total": len(items),
+        "returned": len(kept),
+        "omitted": len(items) - len(kept),
+        "truncated": truncated or len(kept) < len(items),
+        key: kept,
+    }
+    return f"{CONTENT_NOTE}\n{_json(payload)}"
 
 
 class CalendarTools:
     """Read-only calendar tools backed by ``CalendarService``."""
 
-    def __init__(self, service: Any, *, clock: Callable[[], datetime] = _local_now) -> None:
+    def __init__(
+        self,
+        service: Any,
+        *,
+        clock: Callable[[], datetime] = _local_now,
+        tz: tzinfo | None = None,
+    ) -> None:
         self.service = service
         self._clock = clock
+        self._tz = tz
+
+    def _effective_tz(self, now: datetime) -> tzinfo | None:
+        """Timezone for date-boundary and event conversions.
+
+        Returns ``None`` in production so each boundary and event timestamp resolves
+        system-local DST rules for its own date rather than freezing today's offset.
+        """
+        if self._tz is not None:
+            return self._tz
+        return None if self._clock is _local_now else now.tzinfo
+
+    @staticmethod
+    def _day_start_utc(day: date, tz: tzinfo | None) -> datetime:
+        if tz is None:
+            # Naive datetime + astimezone() consults OS local timezone rules for that specific date.
+            return datetime.combine(day, time.min).astimezone().astimezone(UTC)
+        return datetime.combine(day, time.min, tzinfo=tz).astimezone(UTC)
+
+    @staticmethod
+    def _to_local(moment_utc: datetime, tz: tzinfo | None) -> datetime:
+        return moment_utc.astimezone() if tz is None else moment_utc.astimezone(tz)
 
     def register(self, tools: Any, catalog: Any) -> bool:
         """Register the read-only calendar tools and their catalog entry (idempotent)."""
@@ -111,7 +176,7 @@ class CalendarTools:
         calendars = [
             {
                 "id": c["id"],
-                "name": c["name"],
+                "name": _clip(c["name"] or "", MAX_NAME_CHARS),
                 "source": c["source"],
                 "tz": c["tz"],
                 "visible": c["visible"],
@@ -119,16 +184,15 @@ class CalendarTools:
             }
             for c in store.calendars()
         ]
-        payload = {
+        base = {
             "today": now.date().isoformat(),
             "day_of_week": now.strftime("%A"),
             "local_time": _clock(now),
             "local_timezone": _tz_label(now),
             "google_connected": self.service.conn.state() == "connected",
             "last_sync": store.meta(LAST_SYNC),
-            "calendars": calendars,
         }
-        return f"{CONTENT_NOTE}\n{_json(payload)}"
+        return _fit_items(base, "calendars", calendars, ANSWER_BUDGET)
 
     def list_events(
         self,
@@ -171,10 +235,10 @@ class CalendarTools:
         cals = {c["id"]: c for c in store.calendars()}
         hidden = {cid for cid, c in cals.items() if not c["visible"]}
 
-        # Local window in UTC for timed event overlap checks.
-        local_tz = now.tzinfo
-        win_start = datetime.combine(start_day, time.min, tzinfo=local_tz).astimezone(UTC)
-        win_end = datetime.combine(end_day + ONE_DAY, time.min, tzinfo=local_tz).astimezone(UTC)
+        # Local window in UTC for timed event overlap checks, resolving DST per boundary date.
+        tz = self._effective_tz(now)
+        win_start = self._day_start_utc(start_day, tz)
+        win_end = self._day_start_utc(end_day + ONE_DAY, tz)
 
         # CalendarStore compares dates and UTC timestamps lexically; fetch a 1-day margin on each side.
         rows = store.events((start_day - ONE_DAY).isoformat(), (end_day + 2 * ONE_DAY).isoformat())
@@ -190,14 +254,16 @@ class CalendarTools:
                 continue
 
             cal_name = cals[cid]["name"] if cid in cals else ""
+            cal_name_display = _clip(cal_name, MAX_NAME_CHARS)
+            title_display = _clip(row["title"] or "", MAX_TITLE_CHARS)
             if row["all_day"]:
                 if not (row["start"] <= end_day.isoformat() and row["end"] > start_day.isoformat()):
                     continue
                 item: dict[str, Any] = {
                     "id": row["id"],
-                    "title": row["title"],
+                    "title": title_display,
                     "calendar_id": cid,
-                    "calendar_name": cal_name,
+                    "calendar_name": cal_name_display,
                     "all_day": True,
                     "start": row["start"],
                     "end": row["end"],
@@ -212,13 +278,13 @@ class CalendarTools:
                     continue
                 if a_utc >= win_end or b_utc <= win_start:
                     continue
-                a_local = a_utc.astimezone(local_tz)
-                b_local = b_utc.astimezone(local_tz)
+                a_local = self._to_local(a_utc, tz)
+                b_local = self._to_local(b_utc, tz)
                 item = {
                     "id": row["id"],
-                    "title": row["title"],
+                    "title": title_display,
                     "calendar_id": cid,
-                    "calendar_name": cal_name,
+                    "calendar_name": cal_name_display,
                     "all_day": False,
                     "start_local": a_local.isoformat(),
                     "end_local": b_local.isoformat(),
@@ -227,18 +293,17 @@ class CalendarTools:
                 }
                 sort_key = (a_local.date().isoformat(), True, a_local.isoformat(), row["title"].casefold())
 
-            if row.get("location"):
-                item["location"] = row["location"]
+            loc = row.get("location") or ""
+            if loc:
+                item["location"] = _clip(loc, MAX_LOCATION_CHARS)
             desc = row.get("description") or ""
             if desc:
-                item["description"] = (
-                    desc[:MAX_DESCRIPTION_CHARS] + "…" if len(desc) > MAX_DESCRIPTION_CHARS else desc
-                )
+                item["description"] = _clip(desc, MAX_DESCRIPTION_CHARS)
 
             if q_fold:
                 haystack = "\n".join((
                     row["title"],
-                    row.get("location") or "",
+                    loc,
                     desc,
                     cal_name,
                 )).casefold()
@@ -256,22 +321,5 @@ class CalendarTools:
             "day_of_week": now.strftime("%A"),
             "local_timezone": _tz_label(now),
             "range": {"start": start_day.isoformat(), "end": end_day.isoformat()},
-            "total": len(items),
-            "returned": 0,
-            "truncated": False,
-            "events": [],
         }
-        kept: list[dict[str, Any]] = []
-        overhead = len(CONTENT_NOTE) + 1 + len(_json(base)) + 32
-        used = overhead
-        for item in items:
-            chunk = len(_json(item)) + 2
-            if kept and used + chunk > ANSWER_BUDGET:
-                base["truncated"] = True
-                break
-            kept.append(item)
-            used += chunk
-
-        base["returned"] = len(kept)
-        base["events"] = kept
-        return f"{CONTENT_NOTE}\n{_json(base)}"
+        return _fit_items(base, "events", items, ANSWER_BUDGET)

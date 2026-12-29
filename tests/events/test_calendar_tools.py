@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 import pytest
@@ -13,6 +13,7 @@ from src.events.calendar_tools import (
     CONTENT_NOTE,
     GROUP,
     MAX_DESCRIPTION_CHARS,
+    MAX_LOCATION_CHARS,
     NAMES,
     CalendarTools,
 )
@@ -261,3 +262,93 @@ def test_harness_registers_calendar_tools_and_keeps_closed_bots_out(tmp_path: Pa
     zen_groups, zen_builtins = offered_groups(zen, {"bands": {"mcp": {}}, "mcps": ["calendar"]})
     zen_tool_names = {s.name for s in h.tools.specs(zen_groups, caller=(zen.id, "s2"), builtins=zen_builtins)}
     assert set(NAMES).issubset(zen_tool_names)
+
+
+class _EasternDst(tzinfo):
+    """Minimal US Eastern tzinfo (EST -05:00 in winter, EDT -04:00 in Apr-Oct) for hermetic DST tests."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        return timedelta(hours=-4) if (dt is not None and 4 <= dt.month <= 10) else timedelta(hours=-5)
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return timedelta(hours=1) if (dt is not None and 4 <= dt.month <= 10) else timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "EDT" if (dt is not None and 4 <= dt.month <= 10) else "EST"
+
+
+def test_calendar_events_resolves_dst_offset_per_requested_date(service: CalendarService):
+    # Clock is in winter (Dec 29, EST -05:00), but we query a summer date (July 1, EDT -04:00).
+    tools = CalendarTools(service, clock=lambda: NOW, tz=_EasternDst())
+    # 2027-07-01T04:15:00Z is 12:15 AM EDT on July 1 (would be 11:15 PM June 30 under frozen EST).
+    service.store.add({
+        "title": "Early Summer Event",
+        "all_day": False,
+        "start": "2027-07-01T04:15:00Z",
+        "end": "2027-07-01T05:00:00Z",
+        "tz": "America/New_York",
+    })
+    # 2027-07-01T13:00:00Z is 9:00 AM EDT (not 8:00 AM EST).
+    service.store.add({
+        "title": "Summer Morning",
+        "all_day": False,
+        "start": "2027-07-01T13:00:00Z",
+        "end": "2027-07-01T14:00:00Z",
+        "tz": "America/New_York",
+    })
+
+    data = _body(tools.list_events(start="2027-07-01", end="2027-07-01"))
+    assert [e["title"] for e in data["events"]] == ["Early Summer Event", "Summer Morning"]
+    assert data["events"][0]["time"] == "12:15 AM - 1:00 AM"
+    assert data["events"][1]["time"] == "9:00 AM - 10:00 AM"
+
+
+def test_calendar_list_enforces_answer_budget_and_reports_omitted(service: CalendarService, cal_tools: CalendarTools):
+    service.store.upsert_google([
+        {
+            "id": f"cal-{i:03d}@example.com",
+            "name": f"Shared Calendar Number {i:03d} — Team Schedule",
+            "color": "#123456",
+            "tz": "America/New_York",
+            "writable": False,
+        }
+        for i in range(220)
+    ])
+
+    raw = cal_tools.list_calendars()
+    assert len(raw) <= ANSWER_BUDGET
+    data = _body(raw)
+    assert data["total"] == 221  # 220 Google + local
+    assert data["returned"] < data["total"]
+    assert data["omitted"] == data["total"] - data["returned"]
+    assert data["truncated"] is True
+
+
+def test_calendar_events_bounds_oversized_remote_fields(service: CalendarService, cal_tools: CalendarTools):
+    service.store.upsert_google([
+        {"id": "remote@example.com", "name": "Remote", "color": "", "tz": "America/New_York", "writable": False},
+    ])
+    service.store.apply_remote(
+        "remote@example.com",
+        "huge-1",
+        {
+            "title": "Huge Location Event",
+            "location": "L" * 20_000,
+            "description": "D" * 10_000,
+            "all_day": True,
+            "start": "2026-12-29",
+            "end": "2026-12-30",
+            "tz": "",
+        },
+        etag="e1",
+        link="",
+        series_id="",
+    )
+
+    raw = cal_tools.list_events()
+    assert len(raw) <= ANSWER_BUDGET
+    data = _body(raw)
+    assert data["returned"] == 1 and data["truncated"] is False
+    assert len(data["events"][0]["location"]) == MAX_LOCATION_CHARS + 1
+    assert data["events"][0]["location"].endswith("…")
+
