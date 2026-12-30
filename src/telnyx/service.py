@@ -26,6 +26,7 @@ from src.telnyx.client import TIMEOUT_S, Telnyx, TelnyxError
 from src.telnyx.due import reminders, rundown
 from src.telnyx.record import MAX_ATTEMPTS, SendRecord
 from src.telnyx.settings import TelnyxKeys, TelnyxNumber, check_key, last4, read_texts
+from src.telnyx.texts import alert_text
 from src.vault_settings import settings_dir
 
 log = logging.getLogger(__name__)
@@ -162,6 +163,36 @@ class TelnyxService:
         self.record.mark(key, "sent", at, message_id=message_id)
         self._log("sent", type=kind, message_id=message_id)
         return None
+
+    def alert_ready(self) -> bool:
+        """True when a key, sending number, and desktop-saved destination phone are all configured."""
+        config = read_texts(self.vault_root)
+        return bool(self.keys.api_key and self.number.phone and config and config.phone)
+
+    async def send_alert(self, key: str, kind: str, text: str,
+                         now: datetime | float | None = None) -> tuple[bool, str]:
+        """Send an internal one-segment alert SMS (e.g. doorbell ring), honoring dedupe and the daily cap."""
+        async with self._lock:
+            config = read_texts(self.vault_root)
+            if not (self.keys.api_key and self.number.phone and config and config.phone):
+                return False, "not_configured"
+            current = self._now(now)
+            at, day = current.timestamp(), current.date().isoformat()
+            if self.record.known(key) is not None:
+                return False, "duplicate"
+            if self.record.count(day) >= DAILY_CAP:
+                self.record.mark(key, "capped", at, kind=kind, day=day)
+                if self._capped_day != day:
+                    self._capped_day = day
+                    self._log("capped", skipped=self.record.skipped(day))
+                return False, "capped"
+            clean = alert_text(text)
+            if not clean:
+                return False, "empty"
+            err = await self._send(key, kind, clean, config.phone, day, at)
+            if err is not None:
+                return False, err.kind
+            return True, "sent"
 
     async def test(self, now: datetime | float | None = None) -> dict:
         """Send the fixed test sentence to the owner's saved phone. LookupError when not set up, PermissionError

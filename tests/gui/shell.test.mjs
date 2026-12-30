@@ -34,7 +34,7 @@ function loadPreload(env, argv = []) {
   return { exposed, invoked, listeners };
 }
 
-const KEYS = ['briefingKeeper', 'exportDesign', 'harnessToken', 'harnessUrl', 'managed', 'morningEmail', 'onOpenMusic', 'openVault', 'origin', 'pickDirectory', 'pickFile', 'saveMedia', 'setup', 'telnyxTexts', 'updates', 'version'];
+const KEYS = ['briefingKeeper', 'exportDesign', 'harnessToken', 'harnessUrl', 'managed', 'morningEmail', 'onOpenMusic', 'onOpenUnifi', 'openVault', 'origin', 'pickDirectory', 'pickFile', 'saveMedia', 'setup', 'telnyxTexts', 'updates', 'version'];
 
 test('preload exposes only the workspace controls and named settings groups', async () => {
   const { exposed, invoked } = loadPreload({ ZEN_HARNESS_URL: '' });
@@ -268,7 +268,7 @@ export function gateWiringProblems(src) {
   const problems = [];
   if (!/const gate = createGate\(\(\) => harnessToken\);/.test(src)) problems.push('no gate');
   if (/authHeaders\(/.test(src)) problems.push('headers made outside the gate');
-  if ((src.match(/headers: \(\) => gate\.headers\(\)/g) || []).length !== 4) problems.push('arrival, idle report, keeper and Save... do not all ask the gate');
+  if ((src.match(/headers: \(\) => gate\.headers\(\)/g) || []).length !== 5) problems.push('arrival, UniFi alerts, idle report, keeper and Save... do not all ask the gate');
   if (!/token: \(\) => gate\.token\(\)/.test(src)) problems.push('export does not ask the gate');
   if (/token: harnessToken,\n/.test(src) || /token: harnessToken \}/.test(src)) problems.push('a sender is given the token itself');
   if (!/startManaged\(\{[^\n]*token: harnessToken, gate \}\)/.test(src)) problems.push('the managed harness is not given the gate');

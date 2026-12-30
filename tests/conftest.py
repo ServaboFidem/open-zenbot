@@ -100,6 +100,49 @@ def _harness_http_offline(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _unifi_inert(monkeypatch):
+    """Clear UniFi env vars and keep default UniFiService HTTP/WS transports strictly offline in tests."""
+    import httpx
+    from src.unifi import service as unifi_service
+
+    for name in (
+        "UNIFI_API_KEY",
+        "UNIFI_LOCAL_HOST",
+        "UNIFI_LOCAL_PORT",
+        "UNIFI_LOCAL_VERIFY_SSL",
+        "UNIFI_LOCAL_CA_FILE",
+        "UNIFI_LOCAL_TLS_SERVER_NAME",
+        "UNIFI_DEFAULT_SITE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"unexpected UniFi HTTP request to {request.url.host}; supply a test transport", pytrace=False)
+
+    class _RefuseWS:
+        def __init__(self, url: str):
+            self.url = url
+
+        async def __aenter__(self):
+            pytest.fail(f"unexpected UniFi WebSocket request to {self.url}; supply a fake ws_connect", pytrace=False)
+
+        async def __aexit__(self, *args):
+            return False
+
+    def refuse_ws(url: str, **kwargs):
+        return _RefuseWS(url)
+
+    orig_init = unifi_service.UniFiService.__init__
+
+    def inert_init(self, *args, **kwargs):
+        kwargs.setdefault("transport", httpx.MockTransport(refuse))
+        kwargs.setdefault("ws_connect", refuse_ws)
+        orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(unifi_service.UniFiService, "__init__", inert_init)
+
+
+@pytest.fixture(autouse=True)
 def _lmstudio_inert(monkeypatch):
     """A harness built in a test makes a SummaryContext whose client would read a real LM Studio, llama.cpp or Ollama
     when the summary model is local. No test may reach one: the default client answers 404 to everything, which

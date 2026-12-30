@@ -388,6 +388,47 @@ test('importEvents and probeEvents use the same fetch stream', async () => {
   assert.deepEqual(calls.map(c => c.url), ['http://127.0.0.1:8765/vault/import/j1/events', 'http://127.0.0.1:8765/settings/providers/p/models/probe/q/events']);
 });
 
+test('unifiEvents ends with auth on 401 sign-in failure and marks signed out without retrying', async () => {
+  const { fetch, calls } = streamFetch({ status: 401, json: { detail: 'Sign in required.' } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 'old', fetch, onSignedOut: () => { signedOut++; } });
+  assert.equal(api.isSignedOut(), false);
+  const got = [];
+  api.unifiEvents(e => got.push(e));
+  await waitFor(() => got.length);
+  assert.equal(signedOut, 1);
+  assert.equal(api.isSignedOut(), true);
+  assert.deepEqual(got, [{ kind: 'end', state: 'auth' }]);
+  assert.equal(calls.length, 1);
+});
+
+test('unifiEvents ends with auth on 401 non-sign-in detail without signing out', async () => {
+  const { fetch, calls } = streamFetch({ status: 401, json: { detail: 'other' } });
+  let signedOut = 0;
+  const api = createApi({ baseUrl: 'http://127.0.0.1:8765', token: 't', fetch, onSignedOut: () => { signedOut++; } });
+  const got = [];
+  api.unifiEvents(e => got.push(e));
+  await waitFor(() => got.length);
+  assert.equal(signedOut, 0);
+  assert.equal(api.isSignedOut(), false);
+  assert.deepEqual(got, [{ kind: 'end', state: 'auth' }]);
+  assert.equal(calls.length, 1);
+});
+
+test('unifiEvents ends with lost on non-OK response or stream EOF', async () => {
+  const first = streamFetch({ status: 502 });
+  const gotFirst = [];
+  createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: first.fetch }).unifiEvents(e => gotFirst.push(e));
+  await waitFor(() => gotFirst.length);
+  assert.deepEqual(gotFirst, [{ kind: 'end', state: 'lost' }]);
+
+  const second = streamFetch({ status: 200, body: sse([ev({ kind: 'doorbell_ring' })]) });
+  const gotSecond = [];
+  createApi({ baseUrl: 'http://127.0.0.1:8765', fetch: second.fetch }).unifiEvents(e => gotSecond.push(e));
+  await waitFor(() => gotSecond.length >= 2);
+  assert.deepEqual(gotSecond, [{ kind: 'doorbell_ring' }, { kind: 'end', state: 'lost' }]);
+});
+
 function fakeWin({ bridge, hash = '', stored = null, throwing = false } = {}) {
   const store = new Map(stored === null ? [] : [['openzenbot.token', stored]]);
   const replaced = [];

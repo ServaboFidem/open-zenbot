@@ -5,6 +5,7 @@ const { saveMedia } = require('./save-media.cjs');
 const { exportDesign, pdfOptions, FREEZE_UNITS, TIMEOUT_MS: EXPORT_TIMEOUT_MS } = require('./export-design.cjs');
 const { loadEnvFile } = require('./env-file.cjs');
 const { createArrival } = require('./arrival.cjs');
+const { createUnifiAlerts } = require('./unifi-alerts.cjs');
 const { createIdleReport } = require('./idle-report.cjs');
 const { applySavedDsn, settingsDir } = require('./tracing-settings.cjs');
 const { registerMorningEmail } = require('./morning-email.cjs');
@@ -262,6 +263,28 @@ function startArrivalPolling() {
   });
   arrival.poll();
   setInterval(() => arrival.poll(), 60_000);
+  const unifiStore = path.join(app.getPath('userData'), 'unifi-notified.json');
+  const unifiAlerts = createUnifiAlerts({
+    headers: () => gate.headers(),
+    load: () => { try { const v = JSON.parse(fs.readFileSync(unifiStore, 'utf8')); return Array.isArray(v) ? v : null; } catch { return null; } },
+    save: ids => fs.writeFileSync(unifiStore, JSON.stringify(ids)),
+    get: async (p, headers) => { const r = await net.fetch(base + p, { headers }); if (!r.ok) throw new Error(String(r.status)); return r.json(); },
+    show: ({ title, body }) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({ title, body });
+      n.on('click', () => {
+        let win = BrowserWindow.getAllWindows()[0];
+        if (!win) { createWindow(); win = BrowserWindow.getAllWindows()[0]; }
+        if (win.isMinimized()) win.restore();
+        win.show(); win.focus();
+        const open = () => win.webContents.send('open-unifi');
+        if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(open, 500)); else open();
+      });
+      n.show();
+    },
+  });
+  unifiAlerts.poll();
+  setInterval(() => unifiAlerts.poll(), 3_000);
   startIdleReport();
 }
 // The computer's idle time goes to the harness every 60 s, and at once when the user comes back (checked every 5 s),

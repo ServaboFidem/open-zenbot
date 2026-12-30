@@ -7,6 +7,7 @@ import { createDiscoverApi } from './discover-api.js';
 import { createMailApi } from './mail-api.js';
 import { createPhoneApi } from './phone-api.js';
 import { createTelnyxApi } from './telnyx-api.js';
+import { createUnifiApi } from './unifi-api.js';
 import { createSonosApi } from './sonos-api.js';
 import { createBriefingsApi } from './briefings-api.js';
 import { createSpeakersApi } from './speakers-api.js';
@@ -127,7 +128,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
   // A 404 or a body that ends without `end` is {kind:'end', state:'lost'} (a harness restart). A network error is
   // {kind:'stream_error'}, then one more try after STREAM_RETRY_MS (what the browser's reconnect did); a second
   // network error is lost. A 401 is the signed-out signal. The returned function stops it, a pending retry too.
-  function stream(path, onEvent) {
+  function stream(path, onEvent, { authEnd = false } = {}) {
     const ac = new AbortController();
     let timer = null; let closed = false;
     const finish = state => { if (closed) return; closed = true; onEvent({ kind: 'end', state }); };
@@ -139,7 +140,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     };
     async function open(retried) {
       if (closed) return;
-      if (signedOut) { finish('lost'); return; }
+      if (signedOut) { finish(authEnd ? 'auth' : 'lost'); return; }
       let res;
       try {
         res = await doFetch(base + path, { method: 'GET', headers: { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: ac.signal });
@@ -153,7 +154,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
       if (res.status === 401) {
         let detail = ''; try { detail = (await res.json())?.detail; } catch { /* no body */ }
         if (detail === SIGN_IN_REQUIRED) markSignedOut();
-        finish('lost'); return;
+        finish(authEnd ? 'auth' : 'lost'); return;
       }
       if (!res.ok || !res.body) { finish('lost'); return; }
       try { await readEvents(res, deliver, ac.signal); }
@@ -166,6 +167,7 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
 
   return {
     baseUrl: base,
+    isSignedOut: () => signedOut,
     call,
     fetchUrl,
     music: createMusicApi(call),
@@ -173,6 +175,8 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     discover: createDiscoverApi(call),
     mail: createMailApi(call),
     telnyx: createTelnyxApi(call),
+    unifi: createUnifiApi(call),
+    unifiEvents: onEvent => stream('/unifi/events/stream', onEvent, { authEnd: true }),
     phones: createPhoneApi(call),
     sonos: createSonosApi(call),
     briefings: createBriefingsApi(call),

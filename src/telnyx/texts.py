@@ -96,3 +96,8 @@ def rundown(items: list[str]) -> str:
         if fits(text, 2):
             return text
     return cut("Tomorrow: " + items[0], 2, tail=f"; ...and {n - 1} more" if n > 1 else "")
+
+
+def alert_text(text: str) -> str:
+    """Clean an internal alert (e.g. doorbell ring) to one sanitized SMS segment (160 GSM-7 or 70 UCS-2)."""
+    return cut(clean(text), 1)

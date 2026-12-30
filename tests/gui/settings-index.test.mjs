@@ -85,7 +85,9 @@ test('Sonos is on the Speakers page, above Wi-Fi speakers, and the connected-app
   assert.equal(searchSettings('volume limit')[0]?.panel, 'speakers');
   const onSpeakers = SECTIONS.filter(s => s.panel === 'speakers').map(s => s.title);
   assert.deepEqual(onSpeakers.slice(0, 2), ['Sonos', 'Wi-Fi speakers']);
-  assert.deepEqual(SECTIONS.filter(s => s.panel === 'apps').map(s => s.title), ['AgentMail', 'Telnyx']);
+  assert.deepEqual(SECTIONS.filter(s => s.panel === 'apps').map(s => s.title), ['AgentMail', 'Telnyx', 'UniFi']);
+  assert.equal(searchSettings('doorbell')[0]?.panel, 'apps');
+  assert.equal(searchSettings('doorbell')[0]?.anchor, anchorId('apps', 'UniFi'));
   assert.deepEqual(searchSettings('mockup'), []);
 });
 test('Notifications holds the briefing, the morning digest and the texts, each on its tab', () => {
