@@ -867,6 +867,8 @@ def failed_record(g, text="Dana likes tea"):
 def test_failed_retains_get_a_new_round_on_start_on_a_key_change_and_hourly(tmp_path, monkeypatch):
     g, _ = graph(tmp_path, monkeypatch)
     monkeypatch.setattr(g, "reconcile", lambda: {})
+    now = [1000.0]
+    monkeypatch.setattr(g, "_clock", lambda: now[0])
     fid = failed_record(g)
     g.start()
     try:
@@ -874,18 +876,17 @@ def test_failed_retains_get_a_new_round_on_start_on_a_key_change_and_hourly(tmp_
         assert (rec["state"], rec["attempts"], rec["op"], rec["epoch"]) == ("unsent", 0, None, 1)  # on start
 
         rec.update(state="failed", attempts=4)
+        now[0] += 60
         monkeypatch.setenv("HS_TEST_KEY", "k1-new")
         g.rebind_key("env:HS_TEST_KEY")
         assert g._wait_rebind()
         assert (rec["state"], rec["attempts"], rec["epoch"]) == ("unsent", 0, 2)  # on a key change
 
         rec.update(state="failed", attempts=4)
-        now = [time.monotonic()]
-        g._clock = lambda: now[0]
-        g._failed_round_at = now[0]
+        now[0] += hs.RETRY_FAILED_S - 1
         g._tick()
         assert rec["state"] == "failed"  # not yet due
-        now[0] += hs.RETRY_FAILED_S
+        now[0] += 1
         g._tick()
         assert (rec["state"], rec["attempts"], rec["epoch"]) == ("unsent", 0, 3)  # the hourly round
     finally:
