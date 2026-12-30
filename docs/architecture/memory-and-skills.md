@@ -578,13 +578,14 @@ suggestion in Settings > Memory > Prompt refinements.
     `bot_id\0server\0casefold(server)`, independent of the instruction text, so a rejection sticks. Server cards have
     their own caps: `SERVER_SUGGESTIONS_PER_DAY = 2` (`PromptTunerState.server_suggestions_by_day`) and
     `SERVER_PENDING_MAX = 5` (`PromptSuggestionStore.count("server")`), separate from the prompt caps
-    (`SUGGESTIONS_PER_DAY`, `PENDING_MAX`). Evidence drafting does not use `BATCHES_PER_DAY`.
+    (`SUGGESTIONS_PER_DAY`, `PENDING_MAX`). Evidence drafting does not use `BATCHES_PER_DAY`. Judgement lists no servers (and accepts none) while the server caps are full, and each listed `use` is cut to 200 characters.
   - *Errors.* A drafting timeout or request error ends the evidence pass with error `model` and counts against the
     day's server cards (so an undraftable candidate is not retried every idle tick); `unreachable`/provider errors
-    pause the day like a batch error (`PAUSING_ERRORS`), and a store write failure ends the pass with `store`. After an
+    pause the day like a batch error, and so does a store write failure, which ends the pass with `store`
+    (`PAUSING_ERRORS` is `unreachable`, `model_provider`, `store`). After an
     evidence error or interruption the conversation loop is skipped for that pass.
   - *Waiting.* `waiting()` is the prompt count plus `evidence_waiting()`: candidates not yet known or pending while
-    `_server_room` allows, 0 on a paused day. The ledger window is cached for `EVIDENCE_REFRESH_S = 900`
+    `_server_room` allows, 0 on a paused day and 0 while PromptTuner is disabled (no ledger scan). The ledger window is cached for `EVIDENCE_REFRESH_S = 900`
     (refreshed by every `tune()`), because the dream tick asks often.
   - *Approve.* Same route. For a server card it returns 409 when the bot is gone, `asked_directly` or now `closed`
     ("is no longer available to update") or when the server is no longer in the catalog or became `own_only` ("is no
@@ -592,7 +593,8 @@ suggestion in Settings > Memory > Prompt refinements.
     unchanged); the 422 stays for prompt cards. A server already in `mcps` is not added twice (only the instruction is
     appended). `mcps` and instructions persist together via `persist_bot`, both rolled back if it fails. The `approved`
     ledger event carries `server`. Reject is unchanged. Ledger events `server_suggested` carry `server` and `source`.
-  - *Routes & GUI.* `GET /prompttuner/status` adds `pending_servers` and is computed with `asyncio.to_thread`
+  - *Routes & GUI.* `GET /prompttuner/status` adds `pending_servers` and `waiting_servers` (= `evidence_waiting()`; `waiting` stays the total, the GUI shows
+    `waiting - waiting_servers` quiet conversations and `waiting_servers` server suggestions ready) and is computed with `asyncio.to_thread`
     (`waiting()` can scan the ledger); `GET /suggestions` adds `mcp` and `source`, and `bot_exists` is false for a
     server card of a closed bot. The card shows `serverCardLine` ("Adds server: ...") and `serverSourceLine`, the same
     editable instruction box and preview, and an **Add server only** button (sends an empty `addition`);

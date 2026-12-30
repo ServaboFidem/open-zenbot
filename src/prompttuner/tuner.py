@@ -43,7 +43,13 @@ INSTRUCTIONS_MAX = 6000
 SERVER_SUGGESTIONS_PER_DAY = 2
 EVIDENCE_REFRESH_S = 900  # the dream tick asks `waiting()` often; the ledger is re-read at most this often
 PAUSING_ERRORS = ("unreachable", "model_provider", "store")
+USE_MAX = 200
 SERVERS_HEADING = "Servers this bot does not have (suggest one only if the owner's work clearly called for it):"
+
+
+def _cap_use(use: str) -> str:
+    use = " ".join(str(use or "").split())
+    return use if len(use) <= USE_MAX else use[: USE_MAX - 1].rstrip() + "\u2026"
 
 
 def _local_day(ts: float) -> str:
@@ -144,7 +150,10 @@ class PromptTuner:
 
     def _read_window(self, now: float) -> Window:
         since = datetime.fromtimestamp(now, timezone.utc) - timedelta(days=EVIDENCE_DAYS)
-        return read_window(self.ledger.iter(), since, self._group_of)
+        try:
+            return read_window(self.ledger.iter(), since, self._group_of)
+        except (ValueError, TypeError):  # a torn ledger line: no evidence this round
+            return Window()
 
     def _server_room(self, day: str) -> bool:
         return (self.store.count("server") < SERVER_PENDING_MAX
@@ -170,7 +179,7 @@ class PromptTuner:
     def evidence_waiting(self) -> int:
         now = self._clock()
         day = _local_day(now)
-        if self.state.paused_on(day) or not self._server_room(day):
+        if not self.settings().enabled or self.state.paused_on(day) or not self._server_room(day):
             return 0
         if self._window is None or now - self._window_at >= EVIDENCE_REFRESH_S:
             self._window, self._window_at = self._read_window(now), now
@@ -341,7 +350,8 @@ class PromptTuner:
                     done_count += len(group)
                     mark = end if done_count == len(kept) else kept[done_count - 1][1]
                     cur_instructions = self._instructions_for(bot)
-                    lacked = self._lacked(bot, slice_ex, window, {s.fingerprint for s in self.store.list()})
+                    lacked = (self._lacked(bot, slice_ex, window, {s.fingerprint for s in self.store.list()})
+                              if self._server_room(day) else [])
                     prompt = self._build_user_prompt(bot, group, cut_short=cut_short, instructions=cur_instructions,
                                                      servers=lacked)
                     msgs = [
@@ -465,7 +475,7 @@ class PromptTuner:
         cur = (instructions if instructions is not None else (bot.instructions or "").strip()[:INSTRUCTIONS_MAX]) or "(no custom instructions yet)"
         numbered = "\n".join(f"{i}. {m}" for i, m in enumerate(messages, 1))
         signal = f"\nNote: {cut_short} exchange(s) in this slice ended failed or cut short.\n" if cut_short else ""
-        listed = "\n".join(f"- {e.name}: {e.use}" for e in servers)
+        listed = "\n".join(f"- {e.name}: {_cap_use(e.use)}" for e in servers)
         offer = f"{SERVERS_HEADING}\n{listed}\n\n" if listed else ""
         return (
             f"Target bot: {bot.name} (role: {bot.role})\n\n"
@@ -482,6 +492,6 @@ class PromptTuner:
         return (
             f"Target bot: {bot.name} (role: {bot.role})\n\n"
             f"Current instructions (content only):\n<<<\n{instructions or '(no custom instructions yet)'}\n>>>\n\n"
-            f"Server: {entry.name}\nWhat it does: {entry.use}\nTools: {tools}\n\n"
+            f"Server: {entry.name}\nWhat it does: {_cap_use(entry.use)}\nTools: {tools}\n\n"
             'Answer {"addition": "..."} : a short instruction telling this bot when and how to use this server.'
         )

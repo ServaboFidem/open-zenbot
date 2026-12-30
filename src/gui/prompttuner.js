@@ -44,8 +44,13 @@ export function promptTunerStatusLine(status) {
   } else {
     parts.push('No pending suggestions');
   }
-  if (status.waiting > 0) {
-    parts.push(`${status.waiting} quiet ${status.waiting === 1 ? 'conversation' : 'conversations'} waiting`);
+  const servers = status.waiting_servers > 0 ? status.waiting_servers : 0;
+  const quiet = (status.waiting || 0) - servers;
+  if (quiet > 0) {
+    parts.push(`${quiet} quiet ${quiet === 1 ? 'conversation' : 'conversations'} waiting`);
+  }
+  if (servers > 0) {
+    parts.push(`${servers} server ${servers === 1 ? 'suggestion' : 'suggestions'} ready`);
   }
   if (status.last_pass_at) {
     parts.push(`last checked ${status.last_pass_at.replace('T', ' ').slice(0, 16)} UTC`);

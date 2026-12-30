@@ -442,10 +442,11 @@ def _server_tuner(tmp_path: Path, provider, *, bots: dict[str, Bot] | None = Non
 
 async def test_evidence_pass_queues_a_server_card_without_reading_conversations(tmp_path: Path):
     provider = _FakeProvider(DRAFT)
-    tuner = _server_tuner(tmp_path, provider)
+    conv = _quiet_conv("c1", "designer", ["My secret lake cabin plan is zanzibar-42."])
+    tuner = _server_tuner(tmp_path, provider, conversations=lambda: [conv])
     designer = tuner._bots()["designer"]
     _log_sessions(tuner.ledger, "designer", "pexels")
-    assert tuner.waiting() == 1
+    assert tuner.evidence_waiting() == 1
 
     counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
     assert counts["servers"] == 1 and counts["suggested"] == 0
@@ -454,10 +455,9 @@ async def test_evidence_pass_queues_a_server_card_without_reading_conversations(
     assert card.title == "Add pexels to Designer"
     assert card.addition == "Search Pexels when a design needs photos."
     assert card.reason == evidence_reason("Designer", Usage(6, 5))
-    assert len(provider.calls) == 1
-    user = provider.calls[0][1].content
+    user = provider.calls[0][1].content  # the evidence drafting call runs first
     assert "Make it nice." in user and "Stock photos." in user and "photos_search" in user
-    assert "Owner's messages" not in user
+    assert "Owner's messages" not in user and "zanzibar-42" not in user
     assert designer.instructions == "Make it nice." and designer.mcps == []
     assert tuner.state.server_suggestions_today(_local_day(tuner._clock())) == 1
     events = [e.data.get("event") for e in tuner.ledger.iter() if e.kind == "prompttuner"]
@@ -578,6 +578,69 @@ async def test_judgement_server_proposal_becomes_a_server_card(tmp_path: Path):
     day = _local_day(tuner._clock())
     assert tuner.state.server_suggestions_today(day) == 1 and tuner.state.suggestions_today(day) == 0
     assert tuner._bots()["designer"].mcps == []
+
+
+async def test_judgement_offers_no_servers_when_server_caps_are_reached(tmp_path: Path):
+    provider = _FakeProvider(json.dumps({"suggestions": [
+        {"title": "Add Pexels", "reason": "Photos.", "addition": "Search Pexels.", "mcp": "pexels"},
+        {"title": "Be brief", "reason": "Owner asks for short replies.", "addition": "- Be brief."},
+    ]}))
+    conv = _quiet_conv("c1", "designer", ["Find me a hero photo of a lake."])
+    tuner = _server_tuner(tmp_path, provider, conversations=lambda: [conv])
+    day = _local_day(tuner._clock())
+    tuner.state.inc_server_suggestions(day)
+    tuner.state.inc_server_suggestions(day)
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    [msgs] = provider.calls
+    assert SERVERS_HEADING not in msgs[1].content
+    assert counts["servers"] == 0 and counts["suggested"] == 1
+    [card] = tuner.store.list()
+    assert card.mcp == "" and card.addition == "- Be brief."
+
+
+async def test_a_torn_ledger_line_does_not_break_waiting_or_tune(tmp_path: Path):
+    provider = _FakeProvider(DRAFT)
+    tuner = _server_tuner(tmp_path, provider)
+    _log_sessions(tuner.ledger, "designer", "pexels")
+    ledger_files = [p for p in (tmp_path / "vault-ledger").rglob("*") if p.is_file() and p.suffix == ".jsonl"]
+    assert ledger_files
+    with ledger_files[0].open("a", encoding="utf-8") as f:
+        f.write('{"kind": "session", "bot\n[1, 2]\n')
+    assert tuner.waiting() == 0
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 0
+
+
+def test_evidence_waiting_is_zero_while_disabled_without_reading_the_ledger(tmp_path: Path):
+    tuner = _server_tuner(tmp_path, _FakeProvider(DRAFT))
+    _log_sessions(tuner.ledger, "designer", "pexels")
+    assert tuner.evidence_waiting() == 1
+    PromptTunerSettings(enabled=False).save(tmp_path / "vault")
+    reads: list[float] = []
+    tuner._read_window = lambda now: reads.append(now)  # type: ignore[method-assign]
+    tuner._window = None
+    assert tuner.evidence_waiting() == 0 and reads == []
+
+
+async def test_server_use_lines_are_capped_in_both_prompts(tmp_path: Path):
+    long_use = "Does everything. " * 40
+    big = CatalogEntry(kind="mcp", name="pexels", use=long_use, inputs=["photos_search"], ref="pexels")
+    provider = _FakeProvider(json.dumps({"suggestions": []}))
+    conv = _quiet_conv("c1", "designer", ["Find me a hero photo of a lake."])
+    tuner = _server_tuner(tmp_path, provider, servers=(big,), conversations=lambda: [conv])
+    await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    judge = provider.calls[0][1].content
+    line = next(ln for ln in judge.splitlines() if ln.startswith("- pexels: "))
+    assert len(line) <= len("- pexels: ") + 200 and line.endswith("\u2026")
+
+    provider2 = _FakeProvider(DRAFT)
+    (tmp_path / "two").mkdir()
+    tuner2 = _server_tuner(tmp_path / "two", provider2, servers=(big,))
+    _log_sessions(tuner2.ledger, "designer", "pexels")
+    await tuner2.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    draft = provider2.calls[0][1].content
+    what = next(ln for ln in draft.splitlines() if ln.startswith("What it does: "))
+    assert len(what) <= len("What it does: ") + 200 and what.endswith("\u2026")
 
 
 # -- server card routes ---------------------------------------------------------------------------------------------
@@ -722,3 +785,4 @@ async def test_suggestions_and_status_report_server_fields(tmp_path: Path):
     assert listed[server.id]["mcp"] == "pexels" and listed[server.id]["source"] == "evidence"
     assert listed[prompt.id]["mcp"] == "" and listed[prompt.id]["source"] == ""
     assert status["pending"] == 2 and status["pending_servers"] == 1
+    assert status["waiting_servers"] == 0 and status["waiting"] >= status["waiting_servers"]

@@ -685,7 +685,8 @@ class Dreamer:
         while not stop.is_set():
             try:
                 if (not self._paused() and self.ready() and self.machine_idle() and not self._busy()
-                        and (self.waiting() or self._tuner_waiting() or self._prompt_tuner_waiting())):
+                        and (self.waiting() or self._tuner_waiting()
+                             or await asyncio.to_thread(self._prompt_tuner_waiting))):
                     self.start(manual=False)
             except Exception as e:  # noqa: BLE001 - the loop outlives any one look
                 self.ledger.append(Kind.error, "", "", where="dream", error=type(e).__name__)

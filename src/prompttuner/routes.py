@@ -57,6 +57,7 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
             "pending": pt.store.count(),
             "pending_servers": pt.store.count("server"),
             "waiting": pt.waiting(),
+            "waiting_servers": pt.evidence_waiting(),
         }
 
     @r.get("/status")

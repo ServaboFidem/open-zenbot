@@ -10,6 +10,9 @@ test('promptTunerStatusLine and promptTunerErrorLine format status cleanly', () 
   assert.equal(promptTunerStatusLine({ enabled: false }), 'Off.');
   assert.equal(promptTunerStatusLine({ enabled: true, why_not: 'Switch on dreaming first.' }), 'Switch on dreaming first.');
   assert.match(promptTunerStatusLine({ enabled: true, pending: 2, waiting: 1 }), /2 suggestions waiting for your approval/);
+  assert.match(promptTunerStatusLine({ enabled: true, pending: 0, waiting: 3, waiting_servers: 1 }), /2 quiet conversations waiting · 1 server suggestion ready/);
+  assert.doesNotMatch(promptTunerStatusLine({ enabled: true, pending: 0, waiting: 2, waiting_servers: 2 }), /quiet/);
+  assert.match(promptTunerStatusLine({ enabled: true, pending: 0, waiting: 2, waiting_servers: 2 }), /2 server suggestions ready/);
   assert.match(promptTunerErrorLine({ error: 'unreachable' }), /could not be reached/);
   assert.equal(promptTunerErrorLine({ error: '' }), '');
 });
