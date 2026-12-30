@@ -10,6 +10,8 @@ the providers package, so this module imports no HTTP library.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from typing import Any
 
 from src.providers.interface import ProviderError
@@ -32,6 +34,32 @@ from ..interface import (
 KIND = "openrouter-decision-1"
 DECISIONS_PATH = "/alpha/decisions"
 DEFAULT_MODEL = "microsoft/microsoft-decision-1"
+_SAFE_KEY = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_UNSAFE_CHAR = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _wire_keys(keys: Iterable[str]) -> dict[str, str]:
+    """Map caller question keys to unique [A-Za-z0-9_-]{1,64} wire keys (Google Decisions requirement)."""
+    key_list = list(keys)
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
+    for key in key_list:
+        if _SAFE_KEY.fullmatch(key):
+            mapping[key] = key
+            used.add(key)
+    for key in key_list:
+        if key in mapping:
+            continue
+        base = (_UNSAFE_CHAR.sub("_", key) or "q")[:64]
+        candidate = base
+        n = 2
+        while candidate in used:
+            suffix = f"_{n}"
+            candidate = f"{base[:64 - len(suffix)]}{suffix}"
+            n += 1
+        mapping[key] = candidate
+        used.add(candidate)
+    return mapping
 
 
 class DecisionModelScorer(Scorer):
@@ -51,10 +79,11 @@ class DecisionModelScorer(Scorer):
     async def decide(self, request: DecisionRequest) -> DecisionResult:
         if not request.questions:
             raise ValueError("a decision needs at least one question")
+        wire = _wire_keys(request.questions)
         payload = {
             "model": self.model,
             "state": request.state if not isinstance(request.state, str) else {"text": request.state},
-            "questions": {k: question_to_dict(q) for k, q in request.questions.items()},
+            "questions": {wire[k]: question_to_dict(q) for k, q in request.questions.items()},
         }
         data = await self.http.post_json(DECISIONS_PATH, payload, what="decisions")
         raw_answers = data.get("answers")
@@ -62,7 +91,7 @@ class DecisionModelScorer(Scorer):
             raise ProviderError("decisions response has no answers")
         answers: dict[str, Answer] = {}
         for key in request.questions:
-            raw = raw_answers.get(key)
+            raw = raw_answers.get(wire[key])
             if raw is None:
                 raise ProviderError(f"decisions response lacks an answer for {key!r}")
             answers[key] = parse_answer(raw, request.questions[key].type)

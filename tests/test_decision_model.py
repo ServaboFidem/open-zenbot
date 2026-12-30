@@ -131,6 +131,35 @@ async def test_empty_questions_rejected():
         await scorer(lambda r: httpx.Response(200, json={})).decide(DecisionRequest(state="x", questions={}))
 
 
+async def test_nonconforming_question_keys_sanitized_and_mapped_back():
+    import re
+
+    safe = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+    long_a = "skill:" + "a" * 70
+    long_b = "skill:" + "a" * 71
+    orig_keys = ["skill:unifi-network", "mcp:unifi_monitor", "skill:foo", "skill_foo", "a:b", "a.b", long_a, long_b]
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen["keys"] = list(body["questions"])
+        answers = {k: {"type": "noul", "noul": round(0.1 * (i + 1), 2)} for i, k in enumerate(body["questions"])}
+        return httpx.Response(200, json={"answers": answers, "model": "m", "usage": {}})
+
+    req = DecisionRequest(state="check wifi", questions={k: NoulQuestion("?") for k in orig_keys})
+    res = await scorer(handler).decide(req)
+
+    wire_keys = seen["keys"]
+    assert len(wire_keys) == len(orig_keys)
+    assert len(set(wire_keys)) == len(orig_keys)
+    assert all(safe.fullmatch(k) for k in wire_keys)
+    assert "skill_foo" in wire_keys  # valid key preserved verbatim
+    assert set(res.answers) == set(orig_keys)
+    assert res.noul("skill:unifi-network").noul == pytest.approx(0.1)
+    assert res.noul("skill_foo").noul != res.noul("skill:foo").noul
+    assert res.noul(long_a).noul != res.noul(long_b).noul
+
+
 async def test_logs_probabilities_and_cost_through_the_ledger(ledger: Ledger):
     s = scorer(lambda r: httpx.Response(200, json=LIVE_RESPONSE))
     await decide_and_log(s, DecisionRequest(state="transcript", questions=SUPERVISOR_QUESTIONS, purpose="supervise"), ledger, "bot1", "s1")
