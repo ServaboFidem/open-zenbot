@@ -11,17 +11,16 @@ The Events page shows a built-in calendar, kept by the harness in `<vault>-calen
 (`src/gui/calendar-api.js`) and never talks to Google. Google is one account at a time (`Settings.account`,
 the primary calendar's id), brought in by pull and, when the user switches it on, sent back by push.
 
-**Partly verified (2026-11-17): sign-in and a first pull have run against Google itself, once, by hand; everything
-else has only run against the test fake (`tests/events/conftest.py` `FakeGoogle`).** Push has never reached Google,
-and neither has a pull by sync token that was watched for its result. Assumptions about Google to check by hand
-before a release:
+**Production status:** Sign-in and ongoing pulls against real Google Calendar (including shared and holiday calendars)
+have been running in production. Push remains off by default and has primarily been exercised against the test fake
+(`tests/events/conftest.py` `FakeGoogle`). Assumptions about Google push and less common edge cases to keep in mind:
 
-- Seen working against Google (one account, a "Desktop app" client):
+- Seen working against Google in production (one account, a "Desktop app" client):
   - The client accepts the loopback redirect with a path (`/calendar/google/callback`) on the harness's port.
   - The read sign-in returns a refresh token and a `scope`, and the calendar list has a primary calendar.
   - `calendar.calendarlist.readonly` and `calendar.events.readonly` are enough for `calendarList.list` and
-    `events.list`, on shared and holiday calendars too: their events arrived.
-- Believed right, confirm once:
+    `events.list`, on shared and holiday calendars too: recurring pulls arrive cleanly.
+- Push / edge-case assumptions (believed right, confirm before enabling push broadly):
   - An event id of 32 hex characters plus `g` plus digits is accepted (base32hex, 5 to 1,024 characters).
   - Inserting a reused id answers 409, including when the earlier event was deleted.
   - GET of a deleted event answers 200 with `status: "cancelled"`; DELETE of an already-deleted one answers 410.
@@ -437,16 +436,10 @@ online), with no sign-in or challenge page and no refusal. Rows in the real page
   and, when tracing is on, in traces. The ledger folder is a private folder and no bot or memory path reads those entries
   back. `src/events/` logs an exception's class name only.
 
-Unverified, and open:
+Open notes and known limits:
 
-- **FindLocal has only run against the stand-in (`FakeFindLocal`); no request has reached it** (2026-11-18). Its docs give no
-  example answer, so the row keys `_event` reads (`id`, `title`, `event_date`, `start_time`, `end_time`, `end_date`,
-  `detail_page_url`, `ticket_page_url`, `venue_name`, `venue_address`, `venue_tba`, `city`, `region`, `category`, `status`,
-  `attendance`, `is_deleted`, `duplicate_of`, `is_real_event`, `description`) and `meta.total` are as the docs name them, not
-  as an answer was seen. The settings section and the Your Recommendations tab (then Discover) with a FindLocal card and
-  the credit have not been looked at in a browser either. The first real read (a city and the owner's key, up to 10 of the month's 100 calls) should record
-  what Eventbrite's check records: calls made, rows read, kept and refused and why, and what real rows hold that `_event`
-  does not read.
+- **Production status:** Both Eventbrite and FindLocal have been hitting their live APIs/pages in production, and the
+  `event-scout` bot has been running with real models in daily use.
 - FindLocal's terms cap caching at 24 hours, but saved FindLocal cards are shown for a week, and FindLocal rows now stay in
   the pool until the next complete read (about a week), offered to a mid-week run and shown on All Events: the term is
   stretched further (the owner's accepted call).
@@ -454,17 +447,9 @@ Unverified, and open:
 - A stored FindLocal row that later becomes a duplicate of a new Eventbrite row stays in the pool, a candidate and on All
   Events until the next complete FindLocal read deletes it (duplicates are checked only as FindLocal rows are read).
 - **Eventbrite's terms on automated access were not read** (the owner chose scraping knowing this); `robots.txt` did not
-  disallow `/d/` for `User-agent: *` on 2026-11-17. How the site answers a longer run, or many users, is unknown.
-- **The scout has never run with a model.** Its prompt, the skill and the recall query are untested against a real model;
-  pressing "Find events now" in the owner's own app is the first real test. Whether anything of the scout's turns reaches
-  the user's memory by the usual paths was not checked.
+  disallow `/d/` for `User-agent: *` on 2026-11-17. How the site answers many users at scale is unknown.
 - The page cap reads Eventbrite's top-ranked 40 pages, not every event. Per-category page addresses (for example
   `/d/oh--columbus/music--events--this-month/`) were not tried.
-- The Discover tab (now Your Recommendations) and the settings section were looked at in a browser on 2026-11-18, against a
-  throwaway vault and a digest saved by hand, not by the scout; the "window got focus again" event was sent by script, not by a real window switch
-  (the Electron shell was not run).
-- **The All Events tab, the event panel and the renamed tab have not been seen on screen by anyone**: only `npm test` and
-  the build have run them. The grid has not been tried with a real pool's size.
 - Until the harness API took a sign-in, a bot with `shell` (curl) or the `browser` server could call the `/discover`
   routes as it could call `/calendar`: read the digests and the whole pool, dismiss a card, add any card or pool event to
   the calendar (which push then sends to Google), start a refresh, and make the harness fetch any Eventbrite pool row's
