@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { showsNav } from '../mail.js';
 import { showsSonos } from '../sonos-panel.js';
-import { UNIFI_STATUS_RETRY_MS, applyUnifiStatusResult, showsUnifi, subscribeUnifiEvents } from '../unifi.js';
+import { UNIFI_STATUS_RETRY_MS, applyUnifiStatusResult, scheduleSerialPoll, showsUnifi, subscribeUnifiEvents } from '../unifi.js';
 import { createLatest, waitingCount } from '../skilltuner.js';
 import { retiredMoves } from '../retired-models.js';
 import { weeklyArrival } from '../music/helpers.js';
@@ -23,6 +23,7 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   const unifiStatusRetry = unifiState.retry;
   const unifiOn = showsUnifi(unifiStatus);
   const unifiReads = useRef(createLatest()).current;
+  const unifiAlertReads = useRef(createLatest()).current;
   const setUnifiUnread = next => setUnifiState(prev => ({
     ...prev,
     unread: typeof next === 'function' ? next(prev.unread) : next,
@@ -67,11 +68,12 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   }
   async function dismissUnifiAlert() {
     const id = unifiAlert?.id;
+    const rev = unifiAlertReads.start();
     setUnifiAlert(null);
     if (id) {
       try {
         const res = await api.unifi.markRead(id);
-        setUnifiUnread(Number(res?.unread ?? 0));
+        if (unifiAlertReads.fresh(rev)) setUnifiUnread(Number(res?.unread ?? 0));
       } catch { /* banner stays dismissed for this load */ }
     }
   }
@@ -99,28 +101,32 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
 
   useEffect(() => {
     if (!online || signedOut || !unifiStatusRetry) return undefined;
-    const t = setInterval(refreshUnifi, UNIFI_STATUS_RETRY_MS);
-    return () => clearInterval(t);
+    return scheduleSerialPoll(refreshUnifi, UNIFI_STATUS_RETRY_MS);
   }, [online, signedOut, unifiStatusRetry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!online || signedOut || !unifiOn) return undefined;
     let alive = true;
     const syncUnread = () => {
+      const rev = unifiAlertReads.start();
       api.unifi.events({ unread: true, kind: 'doorbell_ring', limit: 1 }).then(res => {
-        if (!alive) return;
+        if (!alive || !unifiAlertReads.fresh(rev)) return;
         setUnifiUnread(Number(res?.unread ?? 0));
         if (res?.notify_desktop && res?.events?.[0]) setUnifiAlert(res.events[0]);
       }).catch(() => {});
     };
-    syncUnread();
+    if (typeof api.unifiEvents !== 'function') {
+      syncUnread();
+      return () => { alive = false; };
+    }
     const stop = subscribeUnifiEvents({
       subscribe: api.unifiEvents,
       isSignedOut: () => signedOut || Boolean(api.isSignedOut?.()),
-      onReconnect: () => { if (!alive) return; syncUnread(); refreshUnifi(); },
+      onOpen: () => { if (!alive) return; syncUnread(); refreshUnifi(); },
       onEvent: ev => {
         if (!alive) return;
         if (ev.kind === 'doorbell_ring' && !ev.read_at) {
+          unifiAlertReads.bump();
           if (ev.channels?.desktop === 'queued') setUnifiAlert(ev);
           setUnifiUnread(u => Math.max(u, 1));
         }
@@ -132,8 +138,7 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
 
   useEffect(() => {
     if (!online || signedOut || !unifiOn || unifiStatus?.watcher_state !== 'connecting') return undefined;
-    const t = setInterval(refreshUnifi, 2000);
-    return () => clearInterval(t);
+    return scheduleSerialPoll(refreshUnifi, 2000);
   }, [online, signedOut, unifiOn, unifiStatus?.watcher_state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

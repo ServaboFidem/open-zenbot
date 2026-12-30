@@ -169,6 +169,7 @@ def unifi_router(
         async def gen():
             q = service.subscribe()
             try:
+                yield 'data: {"kind": "connected"}\n\n'
                 while True:
                     try:
                         event = await asyncio.wait_for(q.get(), timeout=HEARTBEAT_S)

@@ -24,10 +24,27 @@ export function applyUnifiStatusResult(prev, { ok, status, error, signedOut = fa
   };
 }
 
+export function scheduleSerialPoll(fn, delayMs, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let alive = true;
+  let timer = null;
+  const arm = () => {
+    if (!alive) return;
+    timer = setTimer(async () => {
+      timer = null;
+      try { await fn(); } finally { arm(); }
+    }, delayMs);
+  };
+  arm();
+  return () => {
+    alive = false;
+    if (timer !== null) { clearTimer(timer); timer = null; }
+  };
+}
+
 export function subscribeUnifiEvents({
   subscribe,
   onEvent,
-  onReconnect,
+  onOpen,
   isSignedOut,
   baseDelayMs = UNIFI_STREAM_BACKOFF_MS,
   maxDelayMs = UNIFI_STREAM_MAX_BACKOFF_MS,
@@ -41,14 +58,17 @@ export function subscribeUnifiEvents({
   let retryTimer = null;
   let stopCurrent = null;
 
-  function connect(isRetry) {
+  function connect() {
     if (!alive || isSignedOut?.()) return;
     const openedAt = now();
     let sawEvent = false;
     let ended = false;
-    if (isRetry) onReconnect?.();
     const stop = subscribe(ev => {
       if (!alive || ended || !ev || ev.kind === 'stream_error') return;
+      if (ev.kind === 'connected') {
+        onOpen?.();
+        return;
+      }
       if (ev.kind === 'end') {
         ended = true;
         stopCurrent = null;
@@ -56,7 +76,7 @@ export function subscribeUnifiEvents({
         if (sawEvent || (now() - openedAt) >= maxDelayMs) attempt = 0;
         const delay = Math.min(maxDelayMs, baseDelayMs * (2 ** attempt));
         attempt += 1;
-        retryTimer = setTimer(() => { retryTimer = null; connect(true); }, delay);
+        retryTimer = setTimer(() => { retryTimer = null; connect(); }, delay);
         return;
       }
       sawEvent = true;
@@ -67,7 +87,7 @@ export function subscribeUnifiEvents({
     if (!ended) stopCurrent = stop || null;
   }
 
-  connect(false);
+  connect();
   return () => {
     alive = false;
     if (retryTimer !== null) { clearTimer(retryTimer); retryTimer = null; }

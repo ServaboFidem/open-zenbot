@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyUnifiStatusResult, channelLabel, doorbellBannerText, hostError, portError, showsUnifi, subscribeUnifiEvents, watcherLabel } from '../../src/gui/unifi.js';
+import { applyUnifiStatusResult, channelLabel, doorbellBannerText, hostError, portError, scheduleSerialPoll, showsUnifi, subscribeUnifiEvents, watcherLabel } from '../../src/gui/unifi.js';
 
 test('showsUnifi requires active status', () => {
   assert.equal(showsUnifi(null), false);
@@ -73,12 +73,12 @@ function fakeTimers() {
   };
 }
 
-test('subscribeUnifiEvents reconnects with capped backoff and resets after a real event', () => {
+test('subscribeUnifiEvents syncs on connected (including internal retries), backs off, and resets after a real event', () => {
   const timers = fakeTimers();
   const handlers = [];
   const stopped = [];
   const received = [];
-  let reconnects = 0;
+  let opens = 0;
 
   const stop = subscribeUnifiEvents({
     subscribe: onEvent => {
@@ -87,7 +87,7 @@ test('subscribeUnifiEvents reconnects with capped backoff and resets after a rea
       return () => stopped.push(idx);
     },
     onEvent: ev => received.push(ev),
-    onReconnect: () => { reconnects += 1; },
+    onOpen: () => { opens += 1; },
     baseDelayMs: 2000,
     maxDelayMs: 8000,
     setTimer: timers.setTimer,
@@ -96,32 +96,38 @@ test('subscribeUnifiEvents reconnects with capped backoff and resets after a rea
   });
 
   assert.equal(handlers.length, 1);
-  assert.equal(reconnects, 0);
+  assert.equal(opens, 0);
 
-  // stream_error is ignored; api.js handles its single retry before emitting end
+  // Server signals connected right after queue registration
+  handlers[0]({ kind: 'connected' });
+  assert.equal(opens, 1);
+  assert.deepEqual(received, []);
+
+  // Internal stream_error + recovery emits another connected event and triggers onOpen
   handlers[0]({ kind: 'stream_error' });
   assert.equal(timers.scheduled.length, 0);
+  handlers[0]({ kind: 'connected' });
+  assert.equal(opens, 2);
 
-  // Exponential backoff capped at 8000: 2000, 4000, 8000, 8000
+  // Exponential backoff capped at 8000: 2000, 4000, 8000, 8000 (even if connected fired before immediate EOF)
   handlers[0]({ kind: 'end', state: 'lost' });
   assert.equal(timers.scheduled[0].delay, 2000);
   timers.scheduled[0].fn();
-  assert.equal(reconnects, 1);
+  assert.equal(opens, 2);
+  handlers[1]({ kind: 'connected' });
+  assert.equal(opens, 3);
 
   handlers[1]({ kind: 'end', state: 'lost' });
   assert.equal(timers.scheduled[1].delay, 4000);
   timers.scheduled[1].fn();
-  assert.equal(reconnects, 2);
 
   handlers[2]({ kind: 'end', state: 'lost' });
   assert.equal(timers.scheduled[2].delay, 8000);
   timers.scheduled[2].fn();
-  assert.equal(reconnects, 3);
 
   handlers[3]({ kind: 'end', state: 'lost' });
   assert.equal(timers.scheduled[3].delay, 8000);
   timers.scheduled[3].fn();
-  assert.equal(reconnects, 4);
 
   // A real event resets backoff back to 2000
   handlers[4]({ kind: 'doorbell_ring', id: 'evt-1' });
@@ -134,6 +140,37 @@ test('subscribeUnifiEvents reconnects with capped backoff and resets after a rea
   assert.deepEqual(timers.cleared, [timers.scheduled[4].id]);
   timers.scheduled[4].fn();
   assert.equal(handlers.length, 5);
+});
+
+test('scheduleSerialPoll waits for completion before arming the next poll and stops on cleanup', async () => {
+  const timers = fakeTimers();
+  let calls = 0;
+  let release;
+  const stop = scheduleSerialPoll(() => {
+    calls += 1;
+    return new Promise(resolve => { release = resolve; });
+  }, 2000, { setTimer: timers.setTimer, clearTimer: timers.clearTimer });
+
+  assert.equal(timers.scheduled.length, 1);
+  assert.equal(timers.scheduled[0].delay, 2000);
+
+  // Start first poll; while in flight, no second timer is armed
+  const firstRun = timers.scheduled[0].fn();
+  assert.equal(calls, 1);
+  assert.equal(timers.scheduled.length, 1);
+
+  release();
+  await firstRun;
+  assert.equal(timers.scheduled.length, 2);
+  assert.equal(timers.scheduled[1].delay, 2000);
+
+  // Cleanup while a poll is in flight cancels re-arming
+  const secondRun = timers.scheduled[1].fn();
+  assert.equal(calls, 2);
+  stop();
+  release();
+  await secondRun;
+  assert.equal(timers.scheduled.length, 2);
 });
 
 test('subscribeUnifiEvents keeps auth failures terminal and stops active streams on cleanup', () => {

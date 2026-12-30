@@ -78,3 +78,25 @@ async def test_unifi_routes_key_settings_events_and_non_echo(vault, ledger):
         deleted = (await c.delete("/unifi/key")).json()
         assert deleted["key_set"] is False
     await svc.close()
+
+
+async def test_unifi_events_stream_signals_connected_after_subscribe(vault, ledger):
+    import json
+
+    svc = UniFiService(vault, ledger, env={})
+    router = unifi_router(svc)
+    [route] = [r for r in router.routes if r.path == "/unifi/events/stream"]
+    resp = await route.endpoint()
+    body = resp.body_iterator
+    try:
+        first = await anext(body)
+        assert first == 'data: {"kind": "connected"}\n\n'
+        # Queue is already registered when connected arrives
+        svc._emit({"kind": "doorbell_ring", "id": "evt-1"})
+        second = await anext(body)
+        assert second.startswith("data: ")
+        assert json.loads(second.removeprefix("data: ").strip()) == {"kind": "doorbell_ring", "id": "evt-1"}
+    finally:
+        await body.aclose()
+    assert len(svc._subs) == 0
+    await svc.close()
