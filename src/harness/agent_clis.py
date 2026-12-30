@@ -1,6 +1,6 @@
-"""Claude Code, Codex, and Antigravity as agents the harness can hand work to: where they are, whether they are
-signed in and can be confined, and the switches (on, ask, model) saved in vault-settings/agents.json. Running them
-is elsewhere; this module only detects and records."""
+"""Claude Code, Codex, Antigravity, and OpenCode v2 as agents the harness can hand work to: where they are, whether
+they are signed in and can be confined, and the switches (on, ask, model) saved in vault-settings/agents.json.
+Running them is elsewhere; this module only detects and records."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ class AgentCli:
     help_args: tuple[str, ...]   # prints the options this version has
     help_needs: tuple[str, ...]  # options a version must list for the harness to confine a run
     sign_in: str                 # the command the user runs in a terminal
+    auth_timeout: float | None = None  # optional longer timeout for slow auth probes
 
 
 AGENTS: dict[str, AgentCli] = {
@@ -40,6 +41,8 @@ AGENTS: dict[str, AgentCli] = {
                       ("--sandbox",), "codex login"),
     "antigravity": AgentCli("antigravity", tool_paths.ANTIGRAVITY, "Google", ("login", "--status"), ("--help",),
                             ("--sandbox", "--print"), "agy login"),
+    "opencode": AgentCli("opencode", tool_paths.OPENCODE, "OpenCode", ("auth", "list", "--standalone"),
+                         ("run", "--help"), ("--standalone", "--format"), "opencode auth login", auth_timeout=15.0),
 }
 
 # Non-empty: why this agent can be found but not run yet. Codex: its sandbox left direct network connections open
@@ -49,9 +52,10 @@ RUNNABLE: dict[str, str] = {
     "codex": "Codex is detected only: in testing on Windows its sandbox did not switch off network access, so a run "
              "could send files out.",
     "antigravity": "Antigravity is detected only: confinement and delegation for agy have not been verified yet.",
+    "opencode": "OpenCode is detected only: confinement and delegation for opencode v2 have not been verified yet.",
 }
 
-_DROPPED = ("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_", "CODEX_", "GEMINI_", "ANTIGRAVITY_")
+_DROPPED = ("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_", "CODEX_", "GEMINI_", "ANTIGRAVITY_", "OPENCODE_")
 _KEPT = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")  # compared upper-case, like the prefixes
 
 
@@ -66,7 +70,7 @@ def read_auth(key: str, output: str | None, *, returncode: int | None = None) ->
     """`subscription`, `api_key`, `none` or `unknown` from what the sign-in command printed."""
     if output is None:
         return "unknown"
-    if not output and not (key == "antigravity" and returncode == 0):
+    if not output and not (key in ("antigravity", "opencode") and returncode == 0):
         return "unknown"
     if key == "claude-code":
         start, end = output.find("{"), output.rfind("}")
@@ -96,6 +100,18 @@ def read_auth(key: str, output: str | None, *, returncode: int | None = None) ->
             return "subscription"
         if not output.strip() and returncode == 0:
             return "subscription"
+    if key == "opencode":
+        low = output.casefold()
+        if "no credentials" in low or "0 credentials" in low or "not logged in" in low or "not signed in" in low:
+            return "none"
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        cred_lines = [line for line in lines if re.search(r"\b(stored|environment)\b", line, re.IGNORECASE)]
+        if cred_lines:
+            if any(re.search(r"\boauth\b", line, re.IGNORECASE) for line in cred_lines):
+                return "subscription"
+            return "api_key"
+        if not lines and returncode == 0:
+            return "none"
     return "unknown"
 
 
@@ -174,7 +190,7 @@ def probe(vault_root: Path, key: str, timeout: float = 10.0) -> dict[str, Any]:
     if found:
         out = _run(path, agent.help_args, timeout)
         confinable = out is not None and all(n in out for n in agent.help_needs)
-        auth_out, auth_rc = _run_rc(path, agent.auth_args, timeout)
+        auth_out, auth_rc = _run_rc(path, agent.auth_args, max(timeout, agent.auth_timeout or 0.0))
         auth = read_auth(key, auth_out, returncode=auth_rc)
     why_not_run = RUNNABLE.get(key, "")
     sw = load_settings(vault_root)[key]

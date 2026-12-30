@@ -22,6 +22,7 @@ from src.harness.tool_paths import (
     CLAUDE_CODE,
     CODEX,
     IMAGEMAGICK,
+    OPENCODE,
     TOKRIM,
     canonical,
     find,
@@ -132,6 +133,31 @@ def test_verify_antigravity_checks_version_and_help_identity(tmp_path: Path, mon
         canonical(str(ok_exe)),
         True,
         "1.6.4",
+        None,
+    )
+
+
+def test_verify_opencode_requires_v2_and_rejects_v1(tmp_path: Path, monkeypatch):
+    v2 = fake(tmp_path / "v2", "opencode v2.6.7", "opencode")
+    assert verify(OPENCODE, str(v2)) == {"ok": True, "version": "2.6.7", "problem": None}
+    v1 = fake(tmp_path / "v1", "opencode v1.9.0", "opencode")
+    assert verify(OPENCODE, str(v1)) == {"ok": False, "version": "1.9.0", "problem": "too_old"}
+    v1_plain = fake(tmp_path / "v1p", "opencode 1.2.3", "opencode")
+    assert verify(OPENCODE, str(v1_plain)) == {"ok": False, "version": "1.2.3", "problem": "too_old"}
+    bad = fake(tmp_path / "bad", "something else 2.0.0", "opencode")
+    assert verify(OPENCODE, str(bad))["problem"] == "not_program"
+
+    monkeypatch.setattr(tool_paths.shutil, "which", lambda b, path=None: None)
+    monkeypatch.setitem(tool_paths.PROGRAMS, "opencode", dataclasses.replace(OPENCODE, candidates=lambda: [v1, v2]))
+    vault = tmp_path / "vault"
+    # find() skips v1 and selects v2
+    assert path_for(vault, "opencode") == canonical(str(v2))
+    st = status(vault, "opencode")
+    assert (st["source"], st["path"], st["ok"], st["version"], st["found"]) == (
+        "found",
+        canonical(str(v2)),
+        True,
+        "2.6.7",
         None,
     )
 

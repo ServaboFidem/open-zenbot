@@ -4,8 +4,8 @@ import { ProgramPathSection } from './ProgramPathSettings';
 import { anchorId } from './settings-index';
 import { agentStatus } from './agents';
 
-// Settings > Programs > Coding agents: which coding agents (Claude Code, Codex, Antigravity) bots may hand work to,
-// kept in vault-settings/agents.json. Each program's path is the ProgramPathSection under its card. ctx: { api, online, guard, notify }
+// Settings > Programs > Coding agents: which coding agents (Claude Code, Codex, Antigravity, OpenCode) bots may hand
+// work to, kept in vault-settings/agents.json. Each program's path is the ProgramPathSection under its card. ctx: { api, online, guard, notify }
 function AgentCard({ ctx, a, onChange, reload }) {
   const { api, online, guard, notify } = ctx;
   const [model, setModel] = useState(a.model || '');

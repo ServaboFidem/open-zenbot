@@ -192,12 +192,13 @@ this harness's skill contract. Don't drop the guard from `mcp.json`. Tests: `tes
 The `delegate(agent, task, folder?)` tool (`src/harness/delegation.py`) hands a job to the Claude Code command-line
 program on the user's own subscription; `skills/delegation/` tells bots when to use it. The tool exists only while an
 agent is switched on (`Delegator.register`; its description names which), and a call in a routine is refused before any approval opens, a skill rule's included (the tool is still listed; it answers that `delegate` works only in a conversation or a room turn). In a room, a turn's time budget (600 s of running time, `ZEN_TURN_DEADLINE_S`, `src/rooms/room.py`) is shorter than a run's limit, so a long run there is cut off; long jobs belong in a one-to-one conversation. Settings > Programs (`AgentSettings.jsx`; `GET /agents`, `PUT /settings/agents/{key}`) shows what `agent_clis.py` found: where the
-program is (`tool_paths.CLAUDE_CODE`, `CODEX`, and `ANTIGRAVITY`, keys `claude-code`, `codex`, and `antigravity`,
-with `use_found` so a copy in an install folder is used when nothing is saved and it is not on PATH), its version,
-and whether it is signed in (`read_auth`, from `auth status` / `login status` / `login --status`; the harness never
+program is (`tool_paths.CLAUDE_CODE`, `CODEX`, `ANTIGRAVITY`, and `OPENCODE`, keys `claude-code`, `codex`,
+`antigravity`, and `opencode` — requiring OpenCode v2+, `min_version=(2,)` — with `use_found` so a copy in an
+install folder is used when nothing is saved and it is not on PATH), its version, and whether it is signed in
+(`read_auth`, from `auth status` / `login status` / `login --status` / `auth list --standalone`; the harness never
 reads a CLI's credential files). The switches live in `vault-settings/agents.json`, never the vault: `enabled`
 (default off), `ask` (default on) and `model`. A model name comes only from there and must fully match
-`[A-Za-z0-9._-]{1,64}`. Saving or clearing the program path of `claude-code`, `codex`, or `antigravity`
+`[A-Za-z0-9._-]{1,64}`. Saving or clearing the program path of `claude-code`, `codex`, `antigravity`, or `opencode`
 (`PUT`/`DELETE /settings/tools/programs/{key}`) probes that agent again and re-registers the tool. Harness shutdown
 stops every run in flight (`Runner.stop_all`, from the `lifespan`).
 
@@ -264,12 +265,13 @@ stops every run in flight (`Runner.stop_all`, from the `lifespan`).
   what the bot could already do through `files`; the new things are spending and that the folder's contents go to
   Anthropic under the user's account. Prompt injection in a file the bot copies in can still steer the agent within
   that folder. A new Claude Code version can change any of this: re-run the checks when it does.
-- **Codex and Antigravity are detected only.** Tested on Windows (`docs/superpowers/specs/2026-11-16-codex-confinement-notes.md`):
+- **Codex, Antigravity, and OpenCode v2 are detected only.** Tested on Windows (`docs/superpowers/specs/2026-11-16-codex-confinement-notes.md`):
   Codex's sandbox refused writes outside the job folder and its plugins could be switched off, but network access
   stayed open (plain HTTP and raw TCP connections worked from inside the sandbox) and it can read any file the user's
-  account can. Antigravity (`agy`) has not yet undergone confinement verification. So `agent_clis.RUNNABLE["codex"]`
-  and `agent_clis.RUNNABLE["antigravity"]` hold reasons, both show in Settings, and neither can be switched on or run
-  until confinement is verified.
+  account can. Antigravity (`agy`) and OpenCode v2 (`opencode`, `min_version=(2,)`, rejecting v1) have not yet
+  undergone confinement verification. So `agent_clis.RUNNABLE["codex"]`, `RUNNABLE["antigravity"]`, and
+  `RUNNABLE["opencode"]` hold reasons; they show in Settings and cannot be switched on or run until confinement is
+  verified.
 
 Rules for contributors: never run either CLI with its checks off (`bypassPermissions`,
 `--dangerously-bypass-approvals-and-sandbox`, `danger-full-access`). Do not widen `CLAUDE_TOOLS` or drop `--restricted`

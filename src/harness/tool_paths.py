@@ -82,6 +82,14 @@ def _antigravity_candidates() -> list[Path]:
     return out
 
 
+def _opencode_candidates() -> list[Path]:
+    """Common install locations for OpenCode (`opencode`): CLI dirs (including ~/.bun/bin) plus ~/.opencode/bin."""
+    exe = "opencode.exe" if sys.platform == "win32" else "opencode"
+    out = _cli_candidates("opencode")()
+    out.append(Path.home() / ".opencode" / "bin" / exe)
+    return out
+
+
 def _tokrim_candidates() -> list[Path]:
     """Common install locations for Tokrim (`tkr`): CLI candidate dirs plus cargo, ~/.tokrim/bin, and WinGet."""
     exe = "tkr.exe" if sys.platform == "win32" else "tkr"
@@ -117,6 +125,18 @@ ANTIGRAVITY = Program(
     use_found=True,
     example=r"C:\Users\you\AppData\Local\agy\bin\agy.exe or /usr/local/bin/agy",
 )
+OPENCODE = Program(
+    key="opencode",
+    bin="opencode",
+    name="OpenCode",
+    min_version=(2,),
+    banner="opencode",
+    version_args=("--version",),
+    candidates=_opencode_candidates,
+    version_pattern=r"(?i)\bopencode\s+v?(\d+(?:\.\d+)+)",
+    use_found=True,
+    example=r"C:\Users\you\.bun\bin\opencode.exe or /usr/local/bin/opencode",
+)
 TOKRIM = Program(
     key="tokrim",
     bin="tkr",
@@ -129,7 +149,7 @@ TOKRIM = Program(
     use_found=True,
     example=r"C:\Users\you\.local\bin\tkr.exe or /usr/local/bin/tkr",
 )
-PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX, ANTIGRAVITY, TOKRIM)}
+PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX, ANTIGRAVITY, OPENCODE, TOKRIM)}
 
 
 # -- the saved setting --------------------------------------------------------------------------------------
