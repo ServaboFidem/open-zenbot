@@ -194,9 +194,11 @@ program on the user's own subscription; `skills/delegation/` tells bots when to 
 agent is switched on (`Delegator.register`; its description names which), and a call in a routine is refused before any approval opens, a skill rule's included (the tool is still listed; it answers that `delegate` works only in a conversation or a room turn). In a room, a turn's time budget (600 s of running time, `ZEN_TURN_DEADLINE_S`, `src/rooms/room.py`) is shorter than a run's limit, so a long run there is cut off; long jobs belong in a one-to-one conversation. Settings > Programs (`AgentSettings.jsx`; `GET /agents`, `PUT /settings/agents/{key}`) shows what `agent_clis.py` found: where the
 program is (`tool_paths.CLAUDE_CODE`, `CODEX`, `ANTIGRAVITY`, and `OPENCODE`, keys `claude-code`, `codex`,
 `antigravity`, and `opencode` — requiring OpenCode v2+, `min_version=(2,)` — with `use_found` so a copy in an
-install folder is used when nothing is saved and it is not on PATH), its version, and whether it is signed in
-(`read_auth`, from `auth status` / `login status` / `login --status` / `auth list --standalone`; the harness never
-reads a CLI's credential files). The switches live in `vault-settings/agents.json`, never the vault: `enabled`
+install folder is used when nothing is saved and it is not on PATH), its version, and its probe status. `agent_clis.probe`
+checks sign-in (`read_auth`, from `auth status` / `login status` / `login --status` / `auth list --standalone`; the
+harness never reads a CLI's credential files), while `agentStatus` in Settings returns the non-runnable reason before
+checking `auth`, so detected-only cards (Codex, Antigravity, OpenCode) display their detected-only reason rather than
+sign-in status. The switches live in `vault-settings/agents.json`, never the vault: `enabled`
 (default off), `ask` (default on) and `model`. A model name comes only from there and must fully match
 `[A-Za-z0-9._-]{1,64}`. Saving or clearing the program path of `claude-code`, `codex`, `antigravity`, or `opencode`
 (`PUT`/`DELETE /settings/tools/programs/{key}`) probes that agent again and re-registers the tool. Harness shutdown
