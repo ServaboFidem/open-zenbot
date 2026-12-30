@@ -9,5 +9,6 @@ test('each Windows path example is a real backslash path with no control charact
   }
   assert.ok(EXAMPLE['claude-code'].includes('C:\\Users\\you\\.local\\bin\\claude.exe'));
   assert.ok(EXAMPLE.codex.includes('\\npm\\codex.cmd'));
+  assert.ok(EXAMPLE.antigravity.includes('agy.exe'));
   assert.ok(EXAMPLE.tokrim.includes('tkr.exe'));
 });

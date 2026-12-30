@@ -1,6 +1,6 @@
-"""Claude Code and Codex as agents the harness can hand work to: where they are, whether they are signed in
-and can be confined, and the switches (on, ask, model) saved in vault-settings/agents.json. Running them is
-elsewhere; this module only detects and records."""
+"""Claude Code, Codex, and Antigravity as agents the harness can hand work to: where they are, whether they are
+signed in and can be confined, and the switches (on, ask, model) saved in vault-settings/agents.json. Running them
+is elsewhere; this module only detects and records."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ AGENTS: dict[str, AgentCli] = {
                             ("--restricted", "--strict-mcp-config"), "claude"),
     "codex": AgentCli("codex", tool_paths.CODEX, "OpenAI", ("login", "status"), ("exec", "--help"),
                       ("--sandbox",), "codex login"),
+    "antigravity": AgentCli("antigravity", tool_paths.ANTIGRAVITY, "Google", ("login", "--status"), ("--help",),
+                            ("--sandbox", "--print"), "agy login"),
 }
 
 # Non-empty: why this agent can be found but not run yet. Codex: its sandbox left direct network connections open
@@ -46,9 +48,10 @@ RUNNABLE: dict[str, str] = {
     "claude-code": "",
     "codex": "Codex is detected only: in testing on Windows its sandbox did not switch off network access, so a run "
              "could send files out.",
+    "antigravity": "Antigravity is detected only: confinement and delegation for agy have not been verified yet.",
 }
 
-_DROPPED = ("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_", "CODEX_")
+_DROPPED = ("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_", "CODEX_", "GEMINI_", "ANTIGRAVITY_")
 _KEPT = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")  # compared upper-case, like the prefixes
 
 
@@ -59,9 +62,11 @@ def run_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     return {k: v for k, v in env.items() if k.upper() in _KEPT or not k.upper().startswith(_DROPPED)}
 
 
-def read_auth(key: str, output: str | None) -> str:
+def read_auth(key: str, output: str | None, *, returncode: int | None = None) -> str:
     """`subscription`, `api_key`, `none` or `unknown` from what the sign-in command printed."""
-    if not output:
+    if output is None:
+        return "unknown"
+    if not output and not (key == "antigravity" and returncode == 0):
         return "unknown"
     if key == "claude-code":
         start, end = output.find("{"), output.rfind("}")
@@ -81,6 +86,16 @@ def read_auth(key: str, output: str | None) -> str:
             return "api_key"
         if "Not logged in" in output:
             return "none"
+    if key == "antigravity":
+        low = output.casefold()
+        if "not signed in" in low or "not logged in" in low or "please sign in" in low:
+            return "none"
+        if "api key" in low or "api_key" in low:
+            return "api_key"
+        if "signed in" in low or "logged in" in low or "authenticated" in low:
+            return "subscription"
+        if not output.strip() and returncode == 0:
+            return "subscription"
     return "unknown"
 
 
@@ -133,16 +148,21 @@ def save_settings(vault_root: Path, key: str, settings: AgentSettings) -> None:
 
 # -- probing ------------------------------------------------------------------------------------------------
 
-def _run(path: str, args: tuple[str, ...], timeout: float) -> str | None:
-    """Like host_deps._run_version, but with the vendor-free environment. Output of both streams, or None."""
+def _run_rc(path: str, args: tuple[str, ...], timeout: float) -> tuple[str | None, int | None]:
+    """Like host_deps._run_version, but with the vendor-free environment. (stdout+stderr, returncode), or (None, None)."""
     from .host_deps import no_cwd_search  # local: host_deps imports tool_paths, as this module does
 
     try:
         r = subprocess.run([path, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
                            env=no_cwd_search(run_env()))
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return (r.stdout or "") + "\n" + (r.stderr or "")
+        return None, None
+    return (r.stdout or "") + "\n" + (r.stderr or ""), r.returncode
+
+
+def _run(path: str, args: tuple[str, ...], timeout: float) -> str | None:
+    """Like host_deps._run_version, but with the vendor-free environment. Output of both streams, or None."""
+    return _run_rc(path, args, timeout)[0]
 
 
 def probe(vault_root: Path, key: str, timeout: float = 10.0) -> dict[str, Any]:
@@ -154,7 +174,8 @@ def probe(vault_root: Path, key: str, timeout: float = 10.0) -> dict[str, Any]:
     if found:
         out = _run(path, agent.help_args, timeout)
         confinable = out is not None and all(n in out for n in agent.help_needs)
-        auth = read_auth(key, _run(path, agent.auth_args, timeout))
+        auth_out, auth_rc = _run_rc(path, agent.auth_args, timeout)
+        auth = read_auth(key, auth_out, returncode=auth_rc)
     why_not_run = RUNNABLE.get(key, "")
     sw = load_settings(vault_root)[key]
     if not path:

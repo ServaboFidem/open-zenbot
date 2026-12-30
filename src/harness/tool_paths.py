@@ -34,6 +34,8 @@ class Program:
     version_args: tuple[str, ...]
     candidates: Callable[[], list[Path]]  # where installers put it, newest first, for when PATH does not have it
     version_pattern: str | None = None  # one group holding the version, for output that does not read "<banner> <version>"
+    identity_args: tuple[str, ...] = ()  # optional second check when --version prints only a bare version number
+    identity_markers: tuple[str, ...] = ()  # substrings required in identity_args output when identity_args is set
     use_found: bool = False  # run an install-folder copy when nothing is saved and PATH has none
     example: str = ""  # a full path to show in the "give the full path" hint
 
@@ -68,6 +70,18 @@ def _cli_candidates(name: str) -> Callable[[], list[Path]]:
     return candidates
 
 
+def _antigravity_candidates() -> list[Path]:
+    """Common install locations for Antigravity CLI (`agy`): Windows %LOCALAPPDATA%\\agy\\bin, ~/.agy/bin, and CLI dirs."""
+    exe = "agy.exe" if sys.platform == "win32" else "agy"
+    home = Path.home()
+    out: list[Path] = []
+    if sys.platform == "win32" and (localappdata := os.environ.get("LOCALAPPDATA")):
+        out.append(Path(localappdata) / "agy" / "bin" / "agy.exe")
+    out.append(home / ".agy" / "bin" / exe)
+    out.extend(_cli_candidates("agy")())
+    return out
+
+
 def _tokrim_candidates() -> list[Path]:
     """Common install locations for Tokrim (`tkr`): CLI candidate dirs plus cargo, ~/.tokrim/bin, and WinGet."""
     exe = "tkr.exe" if sys.platform == "win32" else "tkr"
@@ -89,6 +103,20 @@ CLAUDE_CODE = Program(key="claude-code", bin="claude", name="Claude Code", min_v
 CODEX = Program(key="codex", bin="codex", name="Codex", min_version=(0,), banner="codex-cli",
                 version_args=("--version",), candidates=_cli_candidates("codex"), use_found=True,
                 example=r"C:\Users\you\AppData\Roaming\npm\codex.cmd or /usr/local/bin/codex")
+ANTIGRAVITY = Program(
+    key="antigravity",
+    bin="agy",
+    name="Antigravity",
+    min_version=(0,),
+    banner="Agent Client Protocol",
+    version_args=("--version",),
+    candidates=_antigravity_candidates,
+    version_pattern=r"(?m)^\s*(\d+(?:\.\d+)+)\s*$",
+    identity_args=("--help",),
+    identity_markers=("Agent Client Protocol",),
+    use_found=True,
+    example=r"C:\Users\you\AppData\Local\agy\bin\agy.exe or /usr/local/bin/agy",
+)
 TOKRIM = Program(
     key="tokrim",
     bin="tkr",
@@ -101,7 +129,7 @@ TOKRIM = Program(
     use_found=True,
     example=r"C:\Users\you\.local\bin\tkr.exe or /usr/local/bin/tkr",
 )
-PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX, TOKRIM)}
+PROGRAMS: dict[str, Program] = {p.key: p for p in (IMAGEMAGICK, CLAUDE_CODE, CODEX, ANTIGRAVITY, TOKRIM)}
 
 
 # -- the saved setting --------------------------------------------------------------------------------------
@@ -166,10 +194,18 @@ def verify(prog: Program, path: str, timeout: float = 10.0) -> dict[str, Any]:
     if not p.is_file():
         return {"ok": False, "version": None, "problem": "not_found"}
     out = _run_version(str(p), list(prog.version_args), timeout)
-    if out is None or prog.banner not in out:
+    if out is None:
+        return {"ok": False, "version": None, "problem": "not_program"}
+    if prog.identity_args:
+        id_out = _run_version(str(p), list(prog.identity_args), timeout)
+        if id_out is None or not all(m in id_out for m in prog.identity_markers):
+            return {"ok": False, "version": None, "problem": "not_program"}
+    elif prog.banner not in out:
         return {"ok": False, "version": None, "problem": "not_program"}
     m = re.search(prog.version_pattern or re.escape(prog.banner) + r"\s+(\d+(?:\.\d+)*(?:-\d+)?)", out)
     version = m.group(1) if m else None
+    if version is None and prog.identity_args:
+        return {"ok": False, "version": None, "problem": "not_program"}
     v = parse_version(version or "")
     if v is None or v < prog.min_version:
         return {"ok": False, "version": version, "problem": "too_old"}

@@ -28,6 +28,9 @@ SUB = '{"loggedIn": true, "authMethod": "claude.ai"}'
 CLAUDE = {"--version": "2.1.0 (Claude Code)", "--help": "Usage: claude --restricted --strict-mcp-config", "auth": SUB}
 CODEX = {"--version": "codex-cli 0.5.0", "exec": "Usage: codex exec --sandbox MODE",
          "login": "Logged in using ChatGPT"}
+ANTIGRAVITY = {"--version": "1.6.4",
+               "--help": "Usage of agy: --sandbox --print acp Agent Client Protocol",
+               "login": "Signed in as user@example.com"}
 
 
 def fake_cli(d: Path, stem: str, answers: dict[str, str]) -> Path:
@@ -64,24 +67,31 @@ def only(monkeypatch, tmp_path):
 
 def test_run_env_drops_keys_and_vendor_variables():
     base = {"ANTHROPIC_API_KEY": "a", "ANTHROPIC_BASE_URL": "b", "OPENAI_API_KEY": "c", "CLAUDE_CODE_OAUTH_TOKEN": "d",
-            "CODEX_FOO": "e", "CODEX_HOME": "/h", "CLAUDE_CONFIG_DIR": "/c", "PATH": "/bin"}
+            "CODEX_FOO": "e", "GEMINI_API_KEY": "f", "ANTIGRAVITY_TOKEN": "g", "CODEX_HOME": "/h",
+            "CLAUDE_CONFIG_DIR": "/c", "PATH": "/bin"}
     assert run_env(base) == {"CODEX_HOME": "/h", "CLAUDE_CONFIG_DIR": "/c", "PATH": "/bin"}
 
 
-@pytest.mark.parametrize("key,out,want", [
-    ("claude-code", '{"loggedIn": true, "authMethod": "claude.ai"}', "subscription"),
-    ("claude-code", '{"loggedIn": true, "authMethod": "api_key"}', "api_key"),
-    ("claude-code", '{"loggedIn": false}', "none"),
-    ("claude-code", "not json", "unknown"),
-    ("codex", "Logged in using ChatGPT", "subscription"),
-    ("codex", "Logged in using an API key - sk-***", "api_key"),
-    ("codex", "Not logged in", "none"),
-    ("codex", "something else", "unknown"),
-    ("claude-code", None, "unknown"),
-    ("codex", "garbage", "unknown"),
+@pytest.mark.parametrize("key,out,rc,want", [
+    ("claude-code", '{"loggedIn": true, "authMethod": "claude.ai"}', None, "subscription"),
+    ("claude-code", '{"loggedIn": true, "authMethod": "api_key"}', None, "api_key"),
+    ("claude-code", '{"loggedIn": false}', None, "none"),
+    ("claude-code", "not json", None, "unknown"),
+    ("codex", "Logged in using ChatGPT", None, "subscription"),
+    ("codex", "Logged in using an API key - sk-***", None, "api_key"),
+    ("codex", "Not logged in", None, "none"),
+    ("codex", "something else", None, "unknown"),
+    ("claude-code", None, None, "unknown"),
+    ("codex", "garbage", None, "unknown"),
+    ("antigravity", "Signed in as user@example.com", 0, "subscription"),
+    ("antigravity", "", 0, "subscription"),
+    ("antigravity", "Authenticated with API key", 0, "api_key"),
+    ("antigravity", "Error: not signed in; run 'agy.exe login' to sign in", 1, "none"),
+    ("antigravity", "something else", 1, "unknown"),
+    ("antigravity", None, None, "unknown"),
 ])
-def test_read_auth(key, out, want):
-    assert read_auth(key, out) == want
+def test_read_auth(key, out, rc, want):
+    assert read_auth(key, out, returncode=rc) == want
 
 
 def test_settings_default_off_and_asking(tmp_path: Path):
@@ -157,6 +167,14 @@ def test_codex_is_not_runnable_yet(tmp_path: Path, only):
     assert not r["usable"] and r["reason"] == RUNNABLE["codex"]
 
 
+def test_antigravity_is_detected_but_not_runnable_yet(tmp_path: Path, only):
+    only("antigravity", ANTIGRAVITY)
+    r = probe(tmp_path / "v", "antigravity")
+    assert r["version"] == "1.6.4" and r["vendor"] == "Google" and r["sign_in"] == "agy login"
+    assert r["auth"] == "subscription" and r["confinable"] and not r["runnable"]
+    assert not r["usable"] and r["reason"] == RUNNABLE["antigravity"]
+
+
 async def test_on_needs_enabled_and_usable(tmp_path: Path, only):
     v = tmp_path / "v"
     only("claude-code", CLAUDE)
@@ -207,13 +225,13 @@ def app_h(tmp_path: Path, only):
     return create_app(h), h
 
 
-async def test_get_agents_lists_both(app_h, only):
+async def test_get_agents_lists_all(app_h, only):
     only("claude-code", CLAUDE)
     app, _ = app_h
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
         got = (await c.get("/agents")).json()["agents"]
-    assert [a["id"] for a in got] == ["claude-code", "codex"]
-    assert got[0]["usable"] and not got[1]["usable"]
+    assert [a["id"] for a in got] == ["claude-code", "codex", "antigravity"]
+    assert got[0]["usable"] and not got[1]["usable"] and not got[2]["usable"]
 
 
 async def test_put_enables_a_usable_agent(app_h, only):

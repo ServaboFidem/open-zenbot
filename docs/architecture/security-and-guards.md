@@ -192,13 +192,14 @@ this harness's skill contract. Don't drop the guard from `mcp.json`. Tests: `tes
 The `delegate(agent, task, folder?)` tool (`src/harness/delegation.py`) hands a job to the Claude Code command-line
 program on the user's own subscription; `skills/delegation/` tells bots when to use it. The tool exists only while an
 agent is switched on (`Delegator.register`; its description names which), and a call in a routine is refused before any approval opens, a skill rule's included (the tool is still listed; it answers that `delegate` works only in a conversation or a room turn). In a room, a turn's time budget (600 s of running time, `ZEN_TURN_DEADLINE_S`, `src/rooms/room.py`) is shorter than a run's limit, so a long run there is cut off; long jobs belong in a one-to-one conversation. Settings > Programs (`AgentSettings.jsx`; `GET /agents`, `PUT /settings/agents/{key}`) shows what `agent_clis.py` found: where the
-program is (`tool_paths.CLAUDE_CODE` and `CODEX`, keys `claude-code` and `codex`, with `use_found` so a copy in an
-install folder is used when nothing is saved and it is not on PATH), its version, and whether it is signed in
-(`read_auth`, from `auth status`; the harness never reads a CLI's credential files). The switches live in
-`vault-settings/agents.json`, never the vault: `enabled` (default off), `ask` (default on) and `model`. A model name
-comes only from there and must fully match `[A-Za-z0-9._-]{1,64}`. Saving or clearing the program path of
-`claude-code` or `codex` (`PUT`/`DELETE /settings/tools/programs/{key}`) probes that agent again and re-registers the
-tool. Harness shutdown stops every run in flight (`Runner.stop_all`, from the `lifespan`).
+program is (`tool_paths.CLAUDE_CODE`, `CODEX`, and `ANTIGRAVITY`, keys `claude-code`, `codex`, and `antigravity`,
+with `use_found` so a copy in an install folder is used when nothing is saved and it is not on PATH), its version,
+and whether it is signed in (`read_auth`, from `auth status` / `login status` / `login --status`; the harness never
+reads a CLI's credential files). The switches live in `vault-settings/agents.json`, never the vault: `enabled`
+(default off), `ask` (default on) and `model`. A model name comes only from there and must fully match
+`[A-Za-z0-9._-]{1,64}`. Saving or clearing the program path of `claude-code`, `codex`, or `antigravity`
+(`PUT`/`DELETE /settings/tools/programs/{key}`) probes that agent again and re-registers the tool. Harness shutdown
+stops every run in flight (`Runner.stop_all`, from the `lifespan`).
 
 - **The argument list is fixed** (`delegation.claude_argv`): `-p --restricted --strict-mcp-config --tools
   Read,Write,Edit,Glob,Grep --permission-mode acceptEdits --output-format stream-json --verbose
@@ -263,11 +264,12 @@ tool. Harness shutdown stops every run in flight (`Runner.stop_all`, from the `l
   what the bot could already do through `files`; the new things are spending and that the folder's contents go to
   Anthropic under the user's account. Prompt injection in a file the bot copies in can still steer the agent within
   that folder. A new Claude Code version can change any of this: re-run the checks when it does.
-- **Codex is detected only.** Tested on Windows (`docs/superpowers/specs/2026-11-16-codex-confinement-notes.md`): its
-  sandbox refused writes outside the job folder and its plugins could be switched off, but network access stayed open
-  (plain HTTP and raw TCP connections worked from inside the sandbox) and it can read any file the user's account can.
-  So `agent_clis.RUNNABLE["codex"]` holds a reason, Codex shows in Settings, and it cannot be switched on or run.
-  Making it runnable needs a proof that the network is closed, and the per-run approval the code already demands.
+- **Codex and Antigravity are detected only.** Tested on Windows (`docs/superpowers/specs/2026-11-16-codex-confinement-notes.md`):
+  Codex's sandbox refused writes outside the job folder and its plugins could be switched off, but network access
+  stayed open (plain HTTP and raw TCP connections worked from inside the sandbox) and it can read any file the user's
+  account can. Antigravity (`agy`) has not yet undergone confinement verification. So `agent_clis.RUNNABLE["codex"]`
+  and `agent_clis.RUNNABLE["antigravity"]` hold reasons, both show in Settings, and neither can be switched on or run
+  until confinement is verified.
 
 Rules for contributors: never run either CLI with its checks off (`bypassPermissions`,
 `--dangerously-bypass-approvals-and-sandbox`, `danger-full-access`). Do not widen `CLAUDE_TOOLS` or drop `--restricted`

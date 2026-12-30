@@ -9,6 +9,7 @@ import { EXAMPLE } from './program-paths';
 const SUMMARY = {
   'claude-code': 'The Claude Code program that bots hand coding jobs to. The harness runs it from this path.',
   codex: 'The Codex program that bots hand coding jobs to. The harness runs it from this path.',
+  antigravity: 'The Antigravity CLI (agy) that bots can hand coding jobs to. The harness runs it from this path.',
   imagemagick: 'Runs the image edits behind the magick tool: resizing, format changes, crops, contact sheets. The harness runs ImageMagick from this path, under its own security policy, not from PATH.',
   tokrim: 'Optional CLI compactor (tkr) that trims noisy shell and web tool outputs (JSON, HTML, diffs, logs) before they enter context. Built-in Python compaction runs automatically when Tokrim is not installed.',
 };
@@ -19,7 +20,7 @@ const UNSET = {
 };
 const unset = s => (UNSET[s.key] || (x => `Bots cannot hand work to ${x.name} until a path is set. Install ${x.name}, then enter the path below.`))(s);
 
-const PROGRAM_NAMES = { imagemagick: 'ImageMagick', 'claude-code': 'Claude Code', codex: 'Codex', tokrim: 'Tokrim' };
+const PROGRAM_NAMES = { imagemagick: 'ImageMagick', 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', tokrim: 'Tokrim' };
 
 export function ProgramPathSection({ ctx, programKey, onSaved }) {
   const { api, online, guard, notify } = ctx;

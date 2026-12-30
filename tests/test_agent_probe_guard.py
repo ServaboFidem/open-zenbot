@@ -32,6 +32,6 @@ async def test_lifespan_spawns_nothing_for_the_agents(tmp_path: Path, monkeypatc
     app = create_app(h)
     async with app.router.lifespan_context(app):
         await asyncio.sleep(0.2)  # the background refresh has run
-        assert set(h.agents.statuses) == {"claude-code", "codex"}
+        assert set(h.agents.statuses) == {"claude-code", "codex", "antigravity"}
         assert not any(h.agents.statuses[k]["usable"] for k in h.agents.statuses)
-    assert not [s for s in spawned if Path(s).stem.lower() in ("claude", "codex")]
+    assert not [s for s in spawned if Path(s).stem.lower() in ("claude", "codex", "agy")]
