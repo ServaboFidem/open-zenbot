@@ -16,7 +16,8 @@ from src.harness.bot_prompts import parse as parse_bot_prompt
 from src.harness.config import HarnessConfig
 from src.harness.conversations import Conversation, Exchange
 from src.memory.dream import DreamSettings
-from src.memory.ledger import Ledger
+from src.memory.ledger import Kind, Ledger
+from src.prompttuner.evidence import Usage, evidence_reason
 from src.prompttuner.store import (
     PromptSuggestionStore,
     PromptTunerSettings,
@@ -26,9 +27,9 @@ from src.prompttuner.store import (
     fingerprint,
     server_fingerprint,
 )
-from src.prompttuner.tuner import PromptTuner
+from src.prompttuner.tuner import PromptTuner, _local_day
 from src.providers.interface import Completion, Message
-from src.skills.catalog import Catalog
+from src.skills.catalog import Catalog, CatalogEntry
 from src.vault_settings import prompt_tuner_dir, user_bots_dir
 
 from .conftest import TEST_TOKEN
@@ -66,6 +67,7 @@ def test_shipped_prompt_tuner_bot_parses_and_is_asked_directly():
     assert bp.skills == []
     bot = Bot(bp.name, bp.role, bp.instructions, id=bp.id, tunes_prompts=bp.tunes_prompts)
     assert bot.asked_directly is True
+    assert '"mcp"' in bot.instructions
 
     with pytest.raises(ValueError, match="no skills"):
         parse_bot_prompt("---\nname: Bad\nrole: Bad\ntunes_prompts: true\nskills: [foo]\n---\nBody\n", "bad")
@@ -391,3 +393,188 @@ def test_server_suggestion_day_count_persists(tmp_path: Path):
     assert PromptTunerState(path).server_suggestions_today("2026-12-30") == 2
     state.inc_server_suggestions("2026-12-31")
     assert PromptTunerState(path).server_suggestions_today("2026-12-30") == 0
+
+
+PEXELS = CatalogEntry(kind="mcp", name="pexels", use="Stock photos.", inputs=["photos_search"], ref="pexels")
+HOUND = CatalogEntry(kind="mcp", name="hound", use="Finds files.", inputs=["hound_search"], ref="hound")
+MAPS = CatalogEntry(kind="mcp", name="maps", use="Directions.", inputs=["maps_route"], ref="maps")
+IMAGE = CatalogEntry(kind="mcp", name="image", use="Makes pictures.", inputs=["image_generate"], ref="image", own_only=True)
+TOOL_GROUP = {"photos_search": "pexels", "hound_search": "hound", "maps_route": "maps", "image_generate": "image"}
+DRAFT = json.dumps({"addition": "Search Pexels when a design needs photos."})
+
+
+def _log_sessions(ledger: Ledger, bot_id: str, server: str, *, routed: int = 6, used: int = 5) -> None:
+    tool = next(t for t, g in TOOL_GROUP.items() if g == server)
+    for i in range(routed):
+        sid = f"{bot_id}-{server}-{i}"
+        ledger.append(Kind.session, bot_id, sid, event="start", routed_mcps=[server])
+        if i < used:
+            ledger.append(Kind.tool_call, bot_id, sid, tool=tool, arguments={}, ok=True)
+
+
+def _designer() -> Bot:
+    return Bot("Designer", "Designs pages", "Make it nice.", id="designer")
+
+
+def _server_tuner(tmp_path: Path, provider, *, bots: dict[str, Bot] | None = None, servers=(PEXELS,),
+                  conversations=lambda: [], clock=None) -> PromptTuner:
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    pt_bot = Bot("PromptTuner", "Tunes prompts", "Return JSON.", id="prompt-tuner", tunes_prompts=True)
+    all_bots = {"prompt-tuner": pt_bot, **(bots if bots is not None else {"designer": _designer()})}
+    kw = {"clock": clock} if clock is not None else {}
+    PromptTunerSettings(enabled=True).save(vault)
+    return PromptTuner(
+        vault_root=vault,
+        state=PromptTunerState(tmp_path / "vault-ledger" / "prompttuner.json"),
+        store=PromptSuggestionStore(vault),
+        conversations=conversations,
+        bots=lambda: all_bots,
+        tuner_bot=lambda: pt_bot,
+        model=lambda: (provider, "test-model"),
+        clean=lambda text: "SECRET" not in text,
+        ledger=Ledger(vault),
+        servers=lambda: list(servers),
+        group_of=TOOL_GROUP.get,
+        **kw,
+    )
+
+
+async def test_evidence_pass_queues_a_server_card_without_reading_conversations(tmp_path: Path):
+    provider = _FakeProvider(DRAFT)
+    tuner = _server_tuner(tmp_path, provider)
+    designer = tuner._bots()["designer"]
+    _log_sessions(tuner.ledger, "designer", "pexels")
+    assert tuner.waiting() == 1
+
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 1 and counts["suggested"] == 0
+    [card] = tuner.store.list()
+    assert card.mcp == "pexels" and card.source == "evidence"
+    assert card.title == "Add pexels to Designer"
+    assert card.addition == "Search Pexels when a design needs photos."
+    assert card.reason == evidence_reason("Designer", Usage(6, 5))
+    assert len(provider.calls) == 1
+    user = provider.calls[0][1].content
+    assert "Make it nice." in user and "Stock photos." in user and "photos_search" in user
+    assert "Owner's messages" not in user
+    assert designer.instructions == "Make it nice." and designer.mcps == []
+    assert tuner.state.server_suggestions_today(_local_day(tuner._clock())) == 1
+    events = [e.data.get("event") for e in tuner.ledger.iter() if e.kind == "prompttuner"]
+    assert "server_suggested" in events
+    assert tuner.waiting() == 0
+
+
+async def test_evidence_runs_with_prompt_cards_full_and_caps_used(tmp_path: Path):
+    provider = _FakeProvider(DRAFT)
+    tuner = _server_tuner(tmp_path, provider)
+    for i in range(20):
+        _add(tuner.store, addition=f"Rule {i}.")
+    day = _local_day(tuner._clock())
+    for _ in range(3):
+        tuner.state.inc_batches(day)
+        tuner.state.inc_suggestions(day)
+    _log_sessions(tuner.ledger, "designer", "pexels")
+    assert tuner.waiting() > 0
+
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 1
+    assert tuner.store.count("server") == 1 and tuner.store.count("prompt") == 20
+
+
+async def test_evidence_respects_server_caps_and_known_fingerprints(tmp_path: Path):
+    import time as _time
+
+    offset = 0.0
+    provider = _FakeProvider(DRAFT)
+    tuner = _server_tuner(tmp_path, provider, servers=(PEXELS, HOUND, MAPS), clock=lambda: _time.time() + offset)
+    for server in ("pexels", "hound", "maps"):
+        _log_sessions(tuner.ledger, "designer", server)
+    assert tuner.evidence_waiting() == 3
+
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 2
+    assert sorted(c.mcp for c in tuner.store.list()) == ["hound", "maps"]
+    assert tuner.evidence_waiting() == 0  # the day's server cards are used up
+
+    tuner.state.mark_known(server_fingerprint("designer", "pexels"), "rejected")
+    offset = 86400.0
+    assert tuner.evidence_waiting() == 0
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 0 and tuner.store.count("server") == 2
+
+
+async def test_evidence_skips_closed_asked_directly_listed_and_own_only(tmp_path: Path):
+    provider = _FakeProvider(DRAFT)
+    bots = {
+        "shut": Bot("Shut", "Closed", "x", id="shut", closed=True),
+        "narrator": Bot("Narrator", "Asked", "x", id="narrator", tunes_prompts=True),
+        "lister": Bot("Lister", "Has it", "x", id="lister", mcps=["pexels"]),
+        "designer": _designer(),
+    }
+    tuner = _server_tuner(tmp_path, provider, bots=bots, servers=(PEXELS, IMAGE))
+    for bot_id in ("shut", "narrator", "lister"):
+        _log_sessions(tuner.ledger, bot_id, "pexels")
+    _log_sessions(tuner.ledger, "designer", "image")
+    _log_sessions(tuner.ledger, "designer", "maps")  # not connected
+    assert tuner.eligible_servers(bots["shut"]) == []
+    assert tuner.eligible_servers(bots["narrator"]) == []
+    assert tuner.eligible_servers(bots["lister"]) == []
+    assert tuner.eligible_servers(bots["designer"]) == [PEXELS]
+    assert tuner.waiting() == 0
+
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 0 and provider.calls == []
+
+
+async def test_unparseable_draft_queues_an_empty_instruction(tmp_path: Path):
+    provider = _FakeProvider("I think it should search photos.")
+    tuner = _server_tuner(tmp_path, provider)
+    _log_sessions(tuner.ledger, "designer", "pexels")
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 1
+    [card] = tuner.store.list()
+    assert card.mcp == "pexels" and card.addition == "" and card.proposed_instructions == "Make it nice."
+
+
+SERVERS_HEADING = "Servers this bot does not have"
+
+
+async def test_judgement_lists_only_servers_the_slice_lacked(tmp_path: Path):
+    def run(root: Path, routed):
+        root.mkdir()
+        provider = _FakeProvider(json.dumps({"suggestions": []}))
+        conv = _quiet_conv("c1", "designer", ["Find me a hero photo of a lake."])
+        tuner = _server_tuner(root, provider, servers=(PEXELS, HOUND), conversations=lambda: [conv])
+        tuner.ledger.append(Kind.session, "designer", "s-0", event="start", routed_mcps=routed)
+        return tuner, provider
+
+    tuner, provider = run(tmp_path / "a", ["hound"])
+    await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    [msgs] = provider.calls
+    prompt = msgs[1].content
+    assert SERVERS_HEADING in prompt
+    assert "- pexels: Stock photos." in prompt and "hound" not in prompt
+
+    tuner, provider = run(tmp_path / "b", None)
+    await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    [msgs] = provider.calls
+    assert SERVERS_HEADING not in msgs[1].content
+
+
+async def test_judgement_server_proposal_becomes_a_server_card(tmp_path: Path):
+    provider = _FakeProvider(json.dumps({"suggestions": [
+        {"title": "Add Pexels", "reason": "The owner keeps asking for real photos.",
+         "addition": "Search Pexels for photos.", "mcp": "pexels"},
+        {"title": "Add hound", "reason": "Not offered.", "addition": "x", "mcp": "hound"},
+    ]}))
+    conv = _quiet_conv("c1", "designer", ["Find me a hero photo of a lake."])
+    tuner = _server_tuner(tmp_path, provider, conversations=lambda: [conv])
+    counts = await tuner.tune(may_go=lambda: True, guarded=lambda coro: coro)
+    assert counts["servers"] == 1 and counts["suggested"] == 0
+    [card] = tuner.store.list()
+    assert card.mcp == "pexels" and card.source == "judgement" and card.conversation_id == "c1"
+    assert card.addition == "Search Pexels for photos."
+    day = _local_day(tuner._clock())
+    assert tuner.state.server_suggestions_today(day) == 1 and tuner.state.suggestions_today(day) == 0
+    assert tuner._bots()["designer"].mcps == []
