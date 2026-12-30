@@ -156,7 +156,7 @@ const firstOf = (args, keys) => { for (const k of keys) { const v = args?.[k]; i
 const plain = v => String(v ?? '').replace(/[#*_`>]+/g, '');  // model markdown, read as a one-line preview
 const argSummary = args => Object.entries(args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join(' · ');
 
-const AGENT_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex' };
+const AGENT_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
 const agentName = id => AGENT_NAMES[id] || 'The coding agent';
 
 // A delegated run's ledger entries (kind "delegate": start, file, end) as rows that follow the delegate tool's row.

@@ -4,8 +4,8 @@ import { ProgramPathSection } from './ProgramPathSettings';
 import { anchorId } from './settings-index';
 import { agentStatus } from './agents';
 
-// Settings > Programs > Coding agents: which of Claude Code and Codex bots may hand work to, kept in
-// vault-settings/agents.json. Each program's path is the ProgramPathSection under its card. ctx: { api, online, guard, notify }
+// Settings > Programs > Coding agents: which coding agents (Claude Code, Codex, Antigravity, OpenCode) bots may hand
+// work to, kept in vault-settings/agents.json. Each program's path is the ProgramPathSection under its card. ctx: { api, online, guard, notify }
 function AgentCard({ ctx, a, onChange, reload }) {
   const { api, online, guard, notify } = ctx;
   const [model, setModel] = useState(a.model || '');
@@ -27,7 +27,7 @@ function AgentCard({ ctx, a, onChange, reload }) {
     {error && <p className="form-error" role="alert">{error}</p>}
     <Switch checked={a.enabled} disabled={!online || busy || (!a.usable && !a.enabled)} label={`Bots may hand work to ${a.name}`} onChange={(e, d) => save({ enabled: d.checked })}/>
     {asks ? <Switch checked={a.ask} disabled={!online || busy} label="Ask me before each run" onChange={(e, d) => save({ ask: d.checked })}/>
-      : <p className="field-hint">Always asks: Codex can read files outside the job folder.</p>}
+      : <p className="field-hint">{a.id === 'codex' ? 'Always asks: Codex can read files outside the job folder.' : `Always asks before running ${a.name}.`}</p>}
     <form className="od-row" onSubmit={e => { e.preventDefault(); save({ model: model.trim() }, `${a.name}: model saved`); }}>
       <div className="od-fill"><Field label="Model" hint="Leave empty to use the program's own default.">
         <Input value={model} placeholder="Default" onChange={(e, d) => setModel(d.value)} autoComplete="off" spellCheck={false}/>

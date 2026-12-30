@@ -17,7 +17,21 @@ from src.harness import host_deps, tool_paths
 from src.harness.api import Harness, create_app
 from src.harness.config import HarnessConfig
 from src.harness.host_deps import Host, Requirement, parse_requires, probe
-from src.harness.tool_paths import CLAUDE_CODE, CODEX, IMAGEMAGICK, TOKRIM, canonical, find, path_for, save, saved, status, verify
+from src.harness.tool_paths import (
+    ANTIGRAVITY,
+    CLAUDE_CODE,
+    CODEX,
+    IMAGEMAGICK,
+    OPENCODE,
+    TOKRIM,
+    canonical,
+    find,
+    path_for,
+    save,
+    saved,
+    status,
+    verify,
+)
 from src.memory.ledger import Ledger
 from src.skills.catalog import Catalog
 from src.vault_settings import settings_dir
@@ -82,6 +96,70 @@ def test_verify_reads_a_version_printed_before_the_name(tmp_path: Path):
 def test_verify_codex_banner(tmp_path: Path):
     exe = fake(tmp_path / "x", "codex-cli 0.163.0", "codex")
     assert verify(CODEX, str(exe)) == {"ok": True, "version": "0.163.0", "problem": None}
+
+
+def test_verify_antigravity_checks_version_and_help_identity(tmp_path: Path, monkeypatch):
+    def fake_agy(d: Path, version: str, help_line: str) -> Path:
+        d.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            p = d / "agy.bat"
+            p.write_text(
+                f'@echo off\r\nif "%~1"=="--version" echo {version}\r\nif "%~1"=="--help" echo {help_line}\r\n',
+                encoding="utf-8",
+            )
+        else:
+            p = d / "agy"
+            p.write_text(
+                f'#!/bin/sh\ncase "$1" in\n  --version) echo \'{version}\';;\n  --help) echo \'{help_line}\';;\nesac\n',
+                encoding="utf-8",
+            )
+            p.chmod(0o755)
+        return p
+
+    ok_exe = fake_agy(tmp_path / "ok", "1.6.4", "acp Start the Agent Client Protocol (ACP) stdio server --sandbox --print")
+    assert verify(ANTIGRAVITY, str(ok_exe)) == {"ok": True, "version": "1.6.4", "problem": None}
+    impostor = fake_agy(tmp_path / "bad", "1.6.4", "Usage: unrelated-agy tool")
+    assert verify(ANTIGRAVITY, str(impostor))["problem"] == "not_program"
+    bad_ver = fake_agy(tmp_path / "nover", "not-a-version", "Agent Client Protocol")
+    assert verify(ANTIGRAVITY, str(bad_ver))["problem"] == "not_program"
+
+    monkeypatch.setattr(tool_paths.shutil, "which", lambda b, path=None: None)
+    monkeypatch.setitem(tool_paths.PROGRAMS, "antigravity", dataclasses.replace(ANTIGRAVITY, candidates=lambda: [ok_exe]))
+    vault = tmp_path / "vault"
+    assert path_for(vault, "antigravity") == canonical(str(ok_exe))
+    st = status(vault, "antigravity")
+    assert (st["source"], st["path"], st["ok"], st["version"], st["found"]) == (
+        "found",
+        canonical(str(ok_exe)),
+        True,
+        "1.6.4",
+        None,
+    )
+
+
+def test_verify_opencode_requires_v2_and_rejects_v1(tmp_path: Path, monkeypatch):
+    v2 = fake(tmp_path / "v2", "opencode v2.6.7", "opencode")
+    assert verify(OPENCODE, str(v2)) == {"ok": True, "version": "2.6.7", "problem": None}
+    v1 = fake(tmp_path / "v1", "opencode v1.9.0", "opencode")
+    assert verify(OPENCODE, str(v1)) == {"ok": False, "version": "1.9.0", "problem": "too_old"}
+    v1_plain = fake(tmp_path / "v1p", "opencode 1.2.3", "opencode")
+    assert verify(OPENCODE, str(v1_plain)) == {"ok": False, "version": "1.2.3", "problem": "too_old"}
+    bad = fake(tmp_path / "bad", "something else 2.0.0", "opencode")
+    assert verify(OPENCODE, str(bad))["problem"] == "not_program"
+
+    monkeypatch.setattr(tool_paths.shutil, "which", lambda b, path=None: None)
+    monkeypatch.setitem(tool_paths.PROGRAMS, "opencode", dataclasses.replace(OPENCODE, candidates=lambda: [v1, v2]))
+    vault = tmp_path / "vault"
+    # find() skips v1 and selects v2
+    assert path_for(vault, "opencode") == canonical(str(v2))
+    st = status(vault, "opencode")
+    assert (st["source"], st["path"], st["ok"], st["version"], st["found"]) == (
+        "found",
+        canonical(str(v2)),
+        True,
+        "2.6.7",
+        None,
+    )
 
 
 def test_verify_refuses_another_program_named_claude(tmp_path: Path):
