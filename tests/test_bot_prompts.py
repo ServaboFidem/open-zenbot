@@ -227,7 +227,7 @@ def test_studio_must_be_a_boolean():
 
 def test_the_designer_bot_file_is_a_studio_bot():
     p = parse(Path("bot-prompts/designer.md").read_text(encoding="utf-8"), "designer")
-    assert p.studio is True and p.skills[0] == "design-studio" and p.mcps == ["files"]
+    assert p.studio is True and p.skills[0] == "design-studio" and p.mcps == ["files", "pexels"]
     assert not {"frontend-design", "high-end-visual-design"} & set(p.skills)
     assert {"design-everyday-things", "hooked-ux", "improve-retention", "drive-motivation"} <= set(p.skills)
     assert "impeccable" in p.skills
@@ -236,6 +236,8 @@ def test_the_designer_bot_file_is_a_studio_bot():
     for must in ("designs/", "data-zen-id", "attach_file", "question-form", "create_directory", "edit_file", "every element that holds text"):
         assert must in p.instructions
     assert "When `design_add_image` is not among your tools (in a room), save the picture into the design's `images/` folder" in p.instructions
+    assert "photos_search" in p.instructions and "`src.large` address to `design_add_image`" in p.instructions
+    assert "on Pexels" in p.instructions
 
 
 def test_the_designers_tweaks_example_parses_as_a_style_sheet_and_a_manifest():

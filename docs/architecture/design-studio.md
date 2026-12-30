@@ -155,7 +155,12 @@ The harness side is `src/harness/design_studio.py` (the numbered copies of singl
   `BRIDGE_MAX_BYTES`. `images/` must be a real folder, a picture a regular file with one hard link, and a copy
   is never written through a link. `design_add_image(path, name?)` (`Harness.design_add_image`) copies a
   picture the bot may read (`attachable`) into the conversation's design folder and answers `images/<name>`,
-  never a disk path; a taken name gets `-2`, `-3`.... It is listed only to a studio bot's one-to-one task in a
+  never a disk path; a taken name gets `-2`, `-3`.... Given an `http(s)` address instead of a path
+  (`Harness.design_add_image_url`), it downloads the picture through `MediaProxy.picture`: only from a trusted
+  media host (`media.trusted_hosts`: Pexels, the museum hosts, `ZEN_MEDIA_TRUSTED_HOSTS`), never on a click, with
+  the proxy's public-address and redirect checks, at most 1,500,000 bytes, and an image type; it is written with
+  `design_images.write_out`, so the same picture twice is the same file. This is how Designer (`mcps: [files,
+  pexels]`) puts a Pexels photo into a page; the page never links the remote address. It is listed only to a studio bot's one-to-one task in a
   conversation it owns that has a design folder (`ToolRunner.register(offered=...)`, `specs(caller=...)`;
   `Harness._studio_session`) and to an `images` helper turn (below; its answer there says to place the picture
   with `design_set_image`), and its handler refuses any other caller. A picture is written to a temporary name in

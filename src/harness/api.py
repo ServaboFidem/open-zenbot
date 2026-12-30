@@ -18,11 +18,12 @@ import shutil
 import threading
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from urllib.parse import urlsplit
 
 import yaml
 from fastapi import FastAPI, HTTPException, Query
@@ -117,7 +118,7 @@ from .phone_speech_routes import phone_speech_router
 from .speech_routes import speech_router
 from .loop import Session, SessionState, TaskLoop
 from .scheduler import Routine, RoutineError, RoutineStore, Scheduler
-from .media import MediaConsent, MediaProxy, trusted_hosts
+from .media import MediaConsent, MediaProxy, MediaRefused, trusted_hosts
 from .pause import PauseController
 from src.context.compaction import Compactor
 from src.context.protected import ProtectedBlock, ScopeGuard
@@ -511,11 +512,13 @@ class Harness:
         self.tools.register(  # idempotent; offered only to a studio bot in its own design conversation
             "design_add_image",
             "Put a picture in this design's images folder so the page can show it. Give the path of a PNG, JPEG, "
-            "WebP or GIF you may read (an upload, or a file in the vault or an allowed folder). The answer is the "
+            "WebP or GIF you may read (an upload, or a file in the vault or an allowed folder), or the https address "
+            "of one on a trusted image host such as images.pexels.com, which is downloaded. The answer is the "
             "name to use: reference it as <img src=\"images/<name>\"> with the quotes, and never write a picture "
             "as data: text.",
             {"type": "object", "properties": {
-                "path": {"type": "string", "description": "the picture: a full path, or relative to your working folder"},
+                "path": {"type": "string", "description": "the picture: a full path, relative to your working folder, "
+                                                          "or an https address on a trusted image host"},
                 "name": {"type": "string", "description": "optional name for the picture; it is made lower case and kept safe"},
             }, "required": ["path"]},
             self._design_add_image_tool,
@@ -1427,31 +1430,66 @@ class Harness:
             return None
         return conv, conv.design_folder
 
-    def _design_add_image_tool(self, path: str, name: str = "") -> str:
+    def _design_add_image_tool(self, path: str, name: str = "") -> str | Awaitable[str]:
         from .tools import current_call
-        return self.design_add_image(current_call.get()[1], path, name)
+        session_id = current_call.get()[1]
+        if urlsplit(path.strip()).scheme in ("http", "https"):
+            return self.design_add_image_url(session_id, path.strip(), name)
+        return self.design_add_image(session_id, path, name)
 
-    def design_add_image(self, session_id: str, path: str, name: str = "") -> str:
-        """`design_add_image`: copy a picture the studio bot (or an image helper) may read into the design's
-        `images/` folder."""
+    def _design_target(self, session_id: str) -> tuple[Path, bool] | str:
+        """The design folder `design_add_image` writes into for this session, and whether the caller is a helper;
+        or the refusal."""
         found = self._studio_session(session_id)
         turn = self._part_turn(session_id, "images")
         if found is None and turn is None:
             return "design_add_image works only in a design conversation."
-        slug = found[1] if found is not None else turn.slug
+        folder = studio_helpers.design_dir(self.config.vault_root, found[1] if found is not None else turn.slug)
+        if folder is None:
+            return "Not added: the design folder is not a plain folder."
+        return folder, found is None
+
+    @staticmethod
+    def _added(ref: str, helper: bool) -> str:
+        if helper:  # a helper does not write the page: it places the picture
+            return f"Added as {ref}. Place it with design_set_image, path \"{ref}\"."
+        return f"Added as {ref}. Reference it as <img src=\"{ref}\"> (keep the quotes); do not write it as data: text."
+
+    def design_add_image(self, session_id: str, path: str, name: str = "") -> str:
+        """`design_add_image`: copy a picture the studio bot (or an image helper) may read into the design's
+        `images/` folder."""
+        target = self._design_target(session_id)
+        if isinstance(target, str):
+            return target
         source = self.attachable(path)
         if isinstance(source, str):
             return source
-        folder = studio_helpers.design_dir(self.config.vault_root, slug)
-        if folder is None:
-            return "Not added: the design folder is not a plain folder."
         try:
-            ref = design_images.add(folder, source, name)
+            return self._added(design_images.add(target[0], source, name), target[1])
         except design_images.ImageRefused as e:
             return f"Not added: {e}."
-        if found is None:  # a helper does not write the page: it places the picture
-            return f"Added as {ref}. Place it with design_set_image, path \"{ref}\"."
-        return f"Added as {ref}. Reference it as <img src=\"{ref}\"> (keep the quotes); do not write it as data: text."
+
+    async def design_add_image_url(self, session_id: str, url: str, name: str = "") -> str:
+        """`design_add_image` given an address: download a picture from a trusted media host (Pexels, the museum
+        hosts, ZEN_MEDIA_TRUSTED_HOSTS) through the media proxy's guarded fetch into the design's `images/`
+        folder. The same picture twice is the same file."""
+        target = self._design_target(session_id)
+        if isinstance(target, str):
+            return target
+        if self.media is None:
+            return "Not added: pictures cannot be downloaded here."
+        try:
+            data, _ = await self.media.picture(url, design_images.PICTURE_MAX_BYTES)
+        except MediaRefused as e:
+            if e.status == 413:
+                return (f"Not added: larger than {design_images.PICTURE_MAX_BYTES / 1_000_000:g} MB. "
+                        "Ask for a smaller size of it (for Pexels, its src.large or src.medium address).")
+            return f"Not added: {e}."
+        try:
+            ref = design_images.write_out(target[0], data, name or PurePosixPath(urlsplit(url).path).name)
+        except design_images.ImageRefused as e:
+            return f"Not added: {e}."
+        return self._added(ref, target[1])
 
     def _part_turn(self, session_id: str, kind: str) -> PartTurn | None:
         """The helper's turn this session is, when it places `kind` ("text" or "images")."""

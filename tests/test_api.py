@@ -2029,6 +2029,72 @@ async def test_design_add_image_copies_a_picture_into_the_design(harness: Harnes
     assert harness.design_add_image(chat.id, str(outside)) == harness.attachable(str(outside))
 
 
+def _pexels(handler):
+    from src.harness.media import MediaProxy
+
+    async def resolve(host: str) -> list[str]:
+        return ["93.184.216.34"]
+
+    return MediaProxy(("images.pexels.com",), client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                      resolve=resolve)
+
+
+async def test_design_add_image_downloads_a_picture_from_a_trusted_host(harness: Harness):
+    chat = _studio_chat(harness)
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(200, content=b"\xff\xd8\xff\xe0" + b"\0" * 20, headers={"Content-Type": "image/jpeg"})
+
+    harness.media = _pexels(handler)
+    url = "https://images.pexels.com/photos/1/pexels-photo-1.jpeg?auto=compress&h=650&w=940"
+    said = await harness.design_add_image_url(chat.id, url)
+    assert asked == [url] and 'src="images/pexels-photo-1.jpg"' in said
+    assert (harness.config.vault_root / "designs" / "site" / "images" / "pexels-photo-1.jpg").is_file()
+    assert await harness.design_add_image_url(chat.id, url, "Hero") == said.replace("pexels-photo-1", "hero")
+    assert "pexels-photo-1.jpg" in await harness.design_add_image_url(chat.id, url)  # the same picture is reused
+
+
+async def test_design_add_image_tool_sends_an_address_to_the_download(harness: Harness):
+    from src.harness.tools import current_call
+    from src.providers.interface import ToolCall
+
+    chat = _studio_chat(harness)
+    harness.media = _pexels(lambda r: httpx.Response(200, content=b"\x89PNG\r\n\x1a\n" + b"\0" * 20,
+                                                     headers={"Content-Type": "image/png"}))
+    token = current_call.set(("des", chat.id))
+    try:
+        result = await harness.tools.run(ToolCall("c1", "design_add_image", {"path": " https://images.pexels.com/p/sky.png "}))
+    finally:
+        current_call.reset(token)
+    assert result.ok and 'src="images/sky.png"' in result.output
+
+
+async def test_design_add_image_refuses_an_untrusted_host_a_non_picture_and_a_large_one(harness: Harness):
+    chat = _studio_chat(harness)
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if request.url.path == "/page":
+            return httpx.Response(200, text="<html></html>", headers={"Content-Type": "text/html"})
+        return httpx.Response(200, content=b"\xff\xd8\xff\xe0" + b"\0" * 1_600_000, headers={"Content-Type": "image/jpeg"})
+
+    harness.media = _pexels(handler)
+    assert await harness.design_add_image_url(chat.id, "https://example.com/a.jpg") == (
+        "Not added: that host is not on the trusted list.")
+    assert asked == []
+    assert (await harness.design_add_image_url(chat.id, "https://images.pexels.com/page")).startswith(
+        "Not added: not an image")
+    big = await harness.design_add_image_url(chat.id, "https://images.pexels.com/big.jpeg")
+    assert big.startswith("Not added: larger than 1.5 MB") and "src.large" in big
+    assert not (harness.config.vault_root / "designs" / "site" / "images").exists() or not any(
+        (harness.config.vault_root / "designs" / "site" / "images").iterdir())
+    plain_said = await harness.design_add_image_url("unknown", "https://images.pexels.com/x.jpeg")
+    assert plain_said == "design_add_image works only in a design conversation."
+
+
 async def test_design_add_image_refuses_outside_a_design_conversation(harness: Harness):
     from src.harness.loop import Session
 
