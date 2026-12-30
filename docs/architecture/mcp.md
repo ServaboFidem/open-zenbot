@@ -4,6 +4,8 @@
 
 > [Open interactive diagram](https://servabofidem.github.io/open-zenbot/architecture/diagrams/mcp.html) · [System overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html)
 
+Servers a bot keeps using once routed in, or that its owner's work called for but it lacked, can be suggested for its `mcps` by PromptTuner, approval-gated (see [Server suggestions](memory-and-skills.md#prompttuner)).
+
 ## Adding an MCP server that needs a key
 
 MCP servers live in `mcp.json` at the repo root (Claude Desktop shape). The
