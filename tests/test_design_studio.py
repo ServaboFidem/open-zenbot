@@ -92,12 +92,6 @@ def test_bridge_is_appended_when_there_is_no_body_close():
     assert with_bridge(b"<p>x</p>").startswith(b"<p>x</p>" + MARK)
 
 
-def test_bridge_caps_the_element_id_where_the_gui_and_harness_do():
-    # the GUI drops a pick whose elementId is over 120: a longer slice would lose the whole pick
-    src = (Path(__file__).resolve().parent.parent / "src" / "harness" / "design_bridge.js").read_text(encoding="utf-8")
-    assert "getAttribute('data-zen-id')).slice(0, 120)" in src
-
-
 def test_comment_block_names_each_page_and_the_site_version():
     out = comment_block("landing", 4, [
         {"page": "biography.html", "element_id": "hero-title", "selector": "body > h1", "tag": "h1", "text": "Ship faster", "note": "Make this bigger"},

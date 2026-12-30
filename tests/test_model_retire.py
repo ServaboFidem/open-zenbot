@@ -19,6 +19,8 @@ from src.providers.models import ModelInfo, ModelLister
 from src.providers.store import ProviderStore
 from src.vault_settings import settings_dir
 
+pytestmark = pytest.mark.usefixtures("offline_provider_http")
+
 OLD = "meta/muse-spark-1.3-contributor"
 NEW = "deepseek/deepseek-v4.1-flash-1214"
 SUMMARY = "scaledown/summarize"

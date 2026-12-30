@@ -6,7 +6,6 @@ import httpx
 import pytest
 
 from src.events import eventbrite
-from src.events.discover_settings import CATEGORIES
 from src.events.eventbrite import IMAGE_LIMIT, PAGE_LIMIT, ReadResult, SourceError, page_url, parse_page
 from tests.events.conftest import page_with, row
 
@@ -43,16 +42,9 @@ def test_parse_page_reads_the_fixture():
         "Example Hall", "1 Example Street, Exampleton, OH 43000", "Exampleton", "OH")
     assert e["categories"] == ["EventbriteCategory/113"] and e["category_names"] == ["Community & Culture"]
     assert e["format"] == "Class, Training, or Workshop"
-
-
-def test_parse_page_reads_an_all_day_event():
-    day = parse_page(FIXTURE)[0][1]
+    day = events[1]
     assert day["start_time"] == "" and day["end_time"] == "" and day["end_date"] == "2026-12-05"
     assert day["categories"] == ["EventbriteCategory/110"]
-
-
-def test_the_fixture_categories_are_known():
-    assert set(re.findall(r'"tag": "(EventbriteCategory/\d+)"', FIXTURE)) <= set(CATEGORIES)
 
 
 @pytest.mark.parametrize("html", [

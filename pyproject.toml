@@ -51,12 +51,14 @@ Changelog = "https://github.com/ServaboFidem/open-zenbot/blob/main/CHANGELOG.md"
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-xdist>=3.8",
 ]
 
 [tool.uv]
 package = false
 
 [tool.pytest.ini_options]
+addopts = "-n 4 --dist loadfile"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]

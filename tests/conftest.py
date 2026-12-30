@@ -68,6 +68,38 @@ def _speakers_inert(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _harness_http_offline(monkeypatch):
+    """Avoid building real HTTPS transports for the harness's default media, mail and SMS clients.
+
+    Patch the constructors used by Harness so tests can still build the real services with their own clients.
+    """
+    import httpx
+    from src.harness import api
+    from src.harness.media import MediaProxy
+    from src.mail.service import MailService
+    from src.telnyx.service import TelnyxService
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"unexpected HTTP request to {request.url.host}; supply a test transport", pytrace=False)
+
+    def offline_client() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(refuse), trust_env=False)
+
+    def media(hosts):
+        return MediaProxy(hosts, client=offline_client())
+
+    def mail(vault_root, ledger):
+        return MailService(vault_root, ledger, http=offline_client())
+
+    def telnyx(vault_root, ledger, calendar_store):
+        return TelnyxService(vault_root, ledger, calendar_store, http=offline_client())
+
+    monkeypatch.setattr(api, "MediaProxy", media)
+    monkeypatch.setattr(api, "MailService", mail)
+    monkeypatch.setattr(api, "TelnyxService", telnyx)
+
+
+@pytest.fixture(autouse=True)
 def _lmstudio_inert(monkeypatch):
     """A harness built in a test makes a SummaryContext whose client would read a real LM Studio, llama.cpp or Ollama
     when the summary model is local. No test may reach one: the default client answers 404 to everything, which
@@ -90,6 +122,37 @@ def _kokoro_inert(monkeypatch):
         pytest.fail("a test tried to load the Kokoro model", pytrace=False)
 
     monkeypatch.setattr(engine, "real_load", refuse)
+
+
+def pytest_addoption(parser):
+    parser.addoption("--live-openrouter", action="store_true", help="run tests that call the live OpenRouter API")
+
+
+@pytest.fixture
+def live_openrouter(pytestconfig):
+    if not pytestconfig.getoption("--live-openrouter"):
+        pytest.skip("pass --live-openrouter to call the live OpenRouter API")
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        pytest.skip("live OpenRouter tests need OPENROUTER_API_KEY")
+
+
+@pytest.fixture
+def offline_provider_http(monkeypatch):
+    """Keep provider construction and settings real while supplying a transport when a test has none."""
+    import httpx
+    from src.providers.openrouter import OpenRouterHttp
+
+    original = OpenRouterHttp.__init__
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"unexpected provider request to {request.url.host}; supply a test transport", pytrace=False)
+
+    def init(self, *args, transport=None, **kwargs):
+        if transport is None:
+            transport = httpx.MockTransport(refuse)
+        original(self, *args, transport=transport, **kwargs)
+
+    monkeypatch.setattr(OpenRouterHttp, "__init__", init)
 
 
 def pytest_configure(config):

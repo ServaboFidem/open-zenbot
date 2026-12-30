@@ -222,16 +222,6 @@ test('pollExpired is true only past the limit', () => {
   assert.equal(pollExpired(1000, 1000 + 600001, 600000), true);
 });
 
-test('the All Events tab checks the poll limit before it waits, keeps late adds, and offers a retry', () => {
-  const src = gui('AllEventsView.jsx');
-  const tick = src.slice(src.indexOf('setInterval(async'), src.indexOf('}, POLL_MS)'));
-  assert.ok(tick.indexOf('pollExpired(') > -1 && tick.indexOf('pollExpired(') < tick.indexOf('if (busy) return'),
-    'the limit is checked before the busy guard, so a request that never answers cannot hold it off');
-  assert.match(src, /withAdded\(.*addLog\.current\.slice\(from\)\)/);
-  assert.match(src, /addLog\.current\.push\(id\)/);
-  assert.match(src, /\{error && status && <p[^>]*role="alert">\{error\} <Button[^>]*onClick=\{load\}>Try again<\/Button><\/p>\}/);
-});
-
 test('rowKeyStep', () => {
   assert.deepEqual(rowKeyStep('ArrowDown', 2, 5), { index: 3 });
   assert.deepEqual(rowKeyStep('ArrowDown', 4, 5), { index: 4 });

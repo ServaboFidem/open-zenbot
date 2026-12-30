@@ -200,17 +200,18 @@ async def test_adding_twice_makes_one_event(client, card):
     assert a.json()["event"]["id"] == b.json()["event"]["id"] and len(await calendar_events(client)) == 1
 
 
-@pytest.mark.parametrize("start, end", [
-    ("2026-11-23T15:00:01Z", "2026-11-23T21:00:00Z"),      # the start is more than 14 hours from the listing's
-    ("2026-11-22T15:00:00Z", "2026-11-23T21:00:00Z"),      # the end is
-    ("2026-11-22", "2026-11-23"), ("garbage", "2026-11-22T21:00:00Z"),
-    ("2026-11-22T21:00:00Z", "2026-11-22T15:00:00Z"),      # the end is before the start
-    ("2026-11-22T15:00:00Z", "2026-11-22T15:00:00Z"),      # the end is not after the start
-])
-async def test_add_refuses_times_that_are_not_the_listings(client, card, start, end):
-    assert (await client.post(ADD.format(card["id"]), json={"start": start, "end": end})).status_code == 422
-    assert await calendar_events(client) == []
-    assert (await client.get("/discover/digests")).json()[0]["cards"][0]["state"] == "new"
+async def test_add_refuses_times_that_are_not_the_listings(client, card):
+    for start, end in (
+        ("2026-11-23T15:00:01Z", "2026-11-23T21:00:00Z"),  # start more than 14 hours from the listing's
+        ("2026-11-22T15:00:00Z", "2026-11-23T21:00:00Z"),  # end more than 14 hours from the listing's
+        ("2026-11-22", "2026-11-23"), ("garbage", "2026-11-22T21:00:00Z"),
+        ("2026-11-22T21:00:00Z", "2026-11-22T15:00:00Z"),  # end before start
+        ("2026-11-22T15:00:00Z", "2026-11-22T15:00:00Z"),  # end equals start
+    ):
+        r = await client.post(ADD.format(card["id"]), json={"start": start, "end": end})
+        assert r.status_code == 422, (start, end, r.text)
+        assert await calendar_events(client) == [], (start, end)
+        assert (await client.get("/discover/digests")).json()[0]["cards"][0]["state"] == "new", (start, end)
 
 
 async def test_add_accepts_the_edge_of_fourteen_hours(client, card):
@@ -359,14 +360,13 @@ async def test_put_key_saves_and_delete_forgets(client, harness):
     assert harness.discover.keys.findlocal == ""
 
 
-@pytest.mark.parametrize("kwargs", [{"json": {"key": "has space"}}, {"json": {"key": ""}}, {"json": {}},
-                                    {"json": {"key": 5}}, {}])
-async def test_a_bad_key_is_422(client, harness, kwargs):
-    r = await client.put("/discover/findlocal/key", **kwargs)
-    assert r.status_code == 422
-    assert harness.discover.keys.findlocal == ""
-    if kwargs.get("json", {}).get("key") == "has space":
-        assert r.json()["detail"] == "A FindLocal key is plain text with no spaces, at most 200 characters."
+async def test_a_bad_key_is_422(client, harness):
+    for kwargs in ({"json": {"key": "has space"}}, {"json": {"key": ""}}, {"json": {}}, {"json": {"key": 5}}, {}):
+        r = await client.put("/discover/findlocal/key", **kwargs)
+        assert r.status_code == 422, (kwargs, r.text)
+        assert harness.discover.keys.findlocal == "", kwargs
+        if kwargs.get("json", {}).get("key") == "has space":
+            assert r.json()["detail"] == "A FindLocal key is plain text with no spaces, at most 200 characters."
 
 
 async def test_settings_take_a_corrected_zone_and_keep_it_when_none_is_sent(client):

@@ -74,7 +74,7 @@ def test_block_flattens_and_caps(tmp_path):
     assert len(b) < WORKSHEET_MAX + 100 * len(s)
 
 
-@pytest.mark.parametrize("bad", ["", "   ", "a\x00b", "x" * (TEXT_MAX + 1)])
+@pytest.mark.parametrize("bad", ["", "   ", "a\x00b", "x" * (TEXT_MAX + 1), "a\u2028b", "a\u2029b", "a\x85b", "a\x1fb"])
 def test_check_text_refuses(bad):
     with pytest.raises(PartRefused):
         check_text(bad)
@@ -129,12 +129,6 @@ def test_a_line_break_shows_on_the_worksheet_and_a_newline_becomes_one(tmp_path)
     assert '- [big] "Big\\nIdea"' in b.split("\n") and "\\n" in b.split("\n")[0]
     assert apply(page, s, {"big": Change(text=check_text("New\nLine"))}) == '<h1 data-zen-id="big">New<br>Line</h1>'
     assert apply(page, s, {"big": Change(text=check_text("A\r\nB\rC"))}) == '<h1 data-zen-id="big">A<br>B<br>C</h1>'
-
-
-@pytest.mark.parametrize("bad", ["a\tb", "a b", "a b", "a\x85b", "a\x1fb"])
-def test_check_text_refuses_other_control_characters(bad):
-    with pytest.raises(PartRefused):
-        check_text(bad)
 
 
 def test_a_tab_is_refused_with_its_own_reason():

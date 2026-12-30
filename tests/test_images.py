@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 from pathlib import Path
 
 import httpx
@@ -237,7 +236,7 @@ def test_the_harness_gives_the_tool_only_to_bots_that_name_it_and_reads_pictures
     assert "There is no file" in read("uploads/chat/a/gone.png", 100)
 
 
-@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live: needs OPENROUTER_API_KEY")
+@pytest.mark.usefixtures("live_openrouter")
 async def test_live_generates_an_image(tmp_path: Path):
     gen = ImageGenerator(ImageConfig.from_env(), tmp_path, key_ref=lambda: "env:OPENROUTER_API_KEY")
     out = await gen.generate("a small watercolor of a zen garden with raked sand", resolution="1K")

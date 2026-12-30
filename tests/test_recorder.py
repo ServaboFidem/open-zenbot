@@ -229,7 +229,7 @@ async def test_replay_offers_only_the_browser_and_refuses_the_shell(ledger: Ledg
     assert provider.calls[1][-1].content == "error: shell is not available to this bot"
 
 
-@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live: needs OPENROUTER_API_KEY")
+@pytest.mark.usefixtures("live_openrouter")
 async def test_replay_live_on_openrouter(ledger: Ledger, tmp_path: Path):
     import src.providers.openrouter  # noqa: F401 - registers the provider
     from src.providers import registry
