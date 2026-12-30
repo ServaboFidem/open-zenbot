@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { showsNav } from '../mail.js';
 import { showsSonos } from '../sonos-panel.js';
+import { showsUnifi } from '../unifi.js';
 import { createLatest, waitingCount } from '../skilltuner.js';
 import { retiredMoves } from '../retired-models.js';
 import { weeklyArrival } from '../music/helpers.js';
@@ -9,13 +10,17 @@ const TUNER_POLL_MS = 15000;
 const RETIRED_POLL_MS = 60000;
 
 /**
- * Manages background status polling for AgentMail, Sonos, Music digests, SkillTuner, and retired models.
+ * Manages background status polling for AgentMail, Sonos, UniFi, Music digests, SkillTuner, and retired models.
  */
 export function useStatusPolls({ api, online, page, setPage, navigate }) {
   const [mailStatus, setMailStatus] = useState(null);
   const mailOn = showsNav(mailStatus);
   const [sonosStatus, setSonosStatus] = useState(null);
   const sonosOn = showsSonos(sonosStatus);
+  const [unifiStatus, setUnifiStatus] = useState(null);
+  const unifiOn = showsUnifi(unifiStatus);
+  const [unifiAlert, setUnifiAlert] = useState(null);
+  const [unifiUnread, setUnifiUnread] = useState(0);
   const [musicStatus, setMusicStatus] = useState(null);
   const [arrival, setArrival] = useState(null);
   const [arrivalDismissed, setArrivalDismissed] = useState([]);
@@ -28,12 +33,35 @@ export function useStatusPolls({ api, online, page, setPage, navigate }) {
 
   useEffect(() => { if (page === 'AgentMail' && !mailOn) setPage('Overview'); }, [page, mailOn, setPage]);
   useEffect(() => { if (page === 'Sonos' && sonosStatus && !sonosOn) setPage('Music'); }, [page, sonosStatus, sonosOn, setPage]);
+  useEffect(() => { if (page === 'UniFi' && unifiStatus && !unifiOn) setPage('Overview'); }, [page, unifiStatus, unifiOn, setPage]);
 
   async function refreshMail() {
     try { const st = await api.mail.status(); setMailStatus(st); return st; } catch { setMailStatus(null); return null; }
   }
   async function refreshSonos() {
     try { const st = await api.sonos.status(); setSonosStatus(st); return st; } catch { setSonosStatus(null); return null; }
+  }
+  async function refreshUnifi() {
+    try {
+      const st = await api.unifi.status();
+      setUnifiStatus(st);
+      setUnifiUnread(Number(st?.unread_alerts || 0));
+      return st;
+    } catch {
+      setUnifiStatus(null);
+      setUnifiUnread(0);
+      return null;
+    }
+  }
+  async function dismissUnifiAlert() {
+    const id = unifiAlert?.id;
+    setUnifiAlert(null);
+    if (id) {
+      try {
+        const res = await api.unifi.markRead(id);
+        setUnifiUnread(Number(res?.unread ?? 0));
+      } catch { /* banner stays dismissed for this load */ }
+    }
   }
   async function refreshMusic() {
     try { const st = await api.music.status(); setMusicStatus(st); return st; } catch { return null; }
@@ -56,6 +84,31 @@ export function useStatusPolls({ api, online, page, setPage, navigate }) {
     try { await api.ackRetiredModels(); } catch { /* the next read shows it again */ }
     refreshRetired();
   }
+
+  useEffect(() => {
+    if (!online || !unifiOn) return undefined;
+    let alive = true;
+    api.unifi.events({ unread: true, kind: 'doorbell_ring', limit: 1 }).then(res => {
+      if (!alive) return;
+      setUnifiUnread(Number(res?.unread ?? 0));
+      if (res?.notify_desktop && res?.events?.[0]) setUnifiAlert(res.events[0]);
+    }).catch(() => {});
+    const stop = api.unifiEvents?.(ev => {
+      if (!alive || !ev || ev.kind === 'end' || ev.kind === 'stream_error') return;
+      if (ev.kind === 'doorbell_ring' && !ev.read_at) {
+        if (ev.channels?.desktop === 'queued') setUnifiAlert(ev);
+        setUnifiUnread(u => Math.max(u, 1));
+      }
+      refreshUnifi();
+    });
+    return () => { alive = false; stop?.(); };
+  }, [api, online, unifiOn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!online || !unifiOn || unifiStatus?.watcher_state !== 'connecting') return undefined;
+    const t = setInterval(refreshUnifi, 2000);
+    return () => clearInterval(t);
+  }, [online, unifiOn, unifiStatus?.watcher_state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!online) { tunerReads.bump(); setTunerPending(0); return undefined; }
@@ -97,6 +150,12 @@ export function useStatusPolls({ api, online, page, setPage, navigate }) {
     return sub(() => { setMusicKey(k => k + 1); navigate('Music'); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const sub = window.openzenbot?.onOpenUnifi;
+    if (typeof sub !== 'function') return undefined;
+    return sub(() => navigate('UniFi'));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   return {
     mailStatus,
     setMailStatus,
@@ -106,6 +165,12 @@ export function useStatusPolls({ api, online, page, setPage, navigate }) {
     setSonosStatus,
     sonosOn,
     refreshSonos,
+    unifiStatus,
+    unifiOn,
+    unifiAlert,
+    unifiUnread,
+    refreshUnifi,
+    dismissUnifiAlert,
     musicStatus,
     setMusicStatus,
     arrival,

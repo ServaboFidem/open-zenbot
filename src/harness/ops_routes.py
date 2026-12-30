@@ -108,6 +108,10 @@ def ops_router(
             servers = []
             mcp_json_err = e
         shipped_names = {c.name for c in servers}
+        unifi_cfg = h.unifi.mcp_server_config() if getattr(h, "unifi", None) is not None else None
+        if unifi_cfg is not None and unifi_cfg.name not in shipped_names:
+            servers.append(unifi_cfg)
+            shipped_names.add(unifi_cfg.name)
         user_configs = [c for c in UserMcps.load(h.config.vault_root).to_server_configs(saved) if c.name not in shipped_names]
         config = next((c for c in [*servers, *user_configs] if c.name == name), None)
         if config is None and mcp_json_err is not None:
@@ -191,6 +195,8 @@ def ops_router(
         except ValueError:
             shipped = []
         reserved = {c.name for c in shipped}
+        if getattr(h, "unifi", None) is not None and h.unifi.mcp_server_config() is not None:
+            reserved.add("unifi")
         try:
             name = validate_name(body.name, reserved=reserved)
             url = validate_remote_url(body.url)

@@ -135,6 +135,7 @@ from src.mail.routes import mail_router
 from src.mail.service import MailService
 from src.telnyx.routes import telnyx_router
 from src.telnyx.service import TelnyxService
+from src.unifi import UniFiService, UniFiTools, unifi_router
 from src.sonos.routes import sonos_router
 from src.sonos.service import SonosService
 from src.sonos.tools import SonosTools
@@ -273,6 +274,8 @@ class Harness:
     discover: Discovery | None = None  # event discovery: the Eventbrite pool, the scout's tools and routine, the digests
     mail: MailService | None = None  # AgentMail: ZenBot's own inbox, read-only, the /agentmail routes (no bot tool)
     telnyx: TelnyxService | None = None  # Telnyx: calendar reminders by text to the owner's phone, the /telnyx routes (no bot tool)
+    unifi: UniFiService | None = None  # UniFi: read-only local console monitoring, Protect doorbell watcher, /unifi routes
+    unifi_tools: UniFiTools | None = field(default=None, repr=False)  # built-in read-only unifi_monitor tools
     sonos: SonosService | None = None  # Sonos: the speakers found on the home network, the sonos tools, the /sonos routes
     speakers: SpeakerService | None = None  # Wi-Fi speakers: AirPlay, Chromecast and DLNA found, the default speaker, /speakers
     sonos_tools: SonosTools | None = field(default=None, repr=False)  # built once; a rebind keeps it (one lock)
@@ -575,6 +578,19 @@ class Harness:
                 announce=lambda names, wav, volume: self.sonos_tools.announce(names, wav, volume),
                 sonos=self.sonos, speech_ready=lambda: self.speech.can_say() is None,
                 hosted=lambda: self.speech.hosted())
+        if self.unifi is None:  # built once; reads .env/saved key & delegates speech/Sonos/Telnyx at call time
+            self.unifi = UniFiService(
+                c.vault_root, self.ledger,
+                say=lambda text: self.speech.say(text),
+                announce=lambda names, wav, volume: self.sonos_tools.announce(names, wav, volume, title="ZenBot doorbell alert"),
+                sonos=self.sonos,
+                speech_ready=lambda: self.speech.can_say() is None,
+                send_sms=lambda key, kind, text: self.telnyx.send_alert(key, kind, text),
+                sms_ready=lambda: self.telnyx.alert_ready())
+        if self.unifi_tools is None:
+            self.unifi_tools = UniFiTools(self.unifi)
+        self.unifi.on_change = lambda _active: self.unifi_tools.register(self.tools, self.catalog)
+        self.unifi_tools.register(self.tools, self.catalog)
         if self.speakers is None:  # nothing listens until a speaker type is switched on
             self.speakers = SpeakerService(c.vault_root, self.ledger, sonos_addresses=self._sonos_addresses)
         if self.discover is None:
@@ -2318,9 +2334,21 @@ def create_app(h: Harness) -> FastAPI:
     scheduler.verifiers[EVENTS_MANAGED_BY] = h.discover.run_failure  # a scout run that saved no digest failed
     h.music.routines, h.music.scheduler = routines, scheduler
     h.discover.routines, h.discover.scheduler = routines, scheduler
+    async def sync_unifi_mcp() -> None:
+        if h.mcps is None or h.unifi is None:
+            return
+        cfg = h.unifi.mcp_server_config()
+        if cfg is not None:
+            await h.mcps.reconnect(cfg)
+            st = h.mcps.status()[cfg.name]
+            h.ledger.append(Kind.mcp, "", "", event=st["state"], server=cfg.name, transport=st["transport"], tools=st["tools"], error=st["error"])
+        else:
+            await h.mcps.remove("unifi")
+
     morning = MorningDigest(h)
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), obsidian_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
+                   unifi_router(h.unifi, sync_mcp=sync_unifi_mcp),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
                    briefing_router(h.briefing), upload_router(h), skilltuner_router(h),
                    prompttuner_router(h, persist_bot=_persist), phones_router(h),
@@ -2338,6 +2366,10 @@ def create_app(h: Harness) -> FastAPI:
             servers = []
             h.ledger.append(Kind.error, "", "", error=f"mcp config: {e}")
         shipped_names = {c.name for c in servers}
+        unifi_cfg = h.unifi.mcp_server_config() if h.unifi is not None else None
+        if unifi_cfg is not None and unifi_cfg.name not in shipped_names:
+            servers.append(unifi_cfg)
+            shipped_names.add(unifi_cfg.name)
         servers += [c for c in UserMcps.load(h.config.vault_root).to_server_configs(saved_mcp_keys) if c.name not in shipped_names]
         vault = h.config.vault_root
         # magick runs from the path in Settings > Programs (install-deps fills it in), else PATH
@@ -2366,6 +2398,7 @@ def create_app(h: Harness) -> FastAPI:
         await h.discover.start()  # the scout's tools and weekly routine, when discovery is on with a place
         h.calendar.spawn(h.calendar.start())  # a sync now and every 15 minutes, while Google is connected
         await h.sonos.start()  # a look now and every 10 minutes, while Sonos is on
+        await h.unifi.start()  # Protect doorbell watcher while UniFi is enabled and configured
         await h.speakers.start()  # a look for each speaker type that is on, and every 10 minutes after
         stop = asyncio.Event()
         extracting = asyncio.create_task(h.extract_queue.run(stop)) if h.extract_queue else None
@@ -2451,6 +2484,7 @@ def create_app(h: Harness) -> FastAPI:
             await h.discover.close()  # first: its background refresh reads through the calendar's HTTP client
             await h.calendar.close()
             await h.mail.close()
+            await h.unifi.close()  # before Sonos/Telnyx so in-flight doorbell alerts settle cleanly
             await h.telnyx.close()
             await h.sonos.close()
             await h.speakers.close()

@@ -20,6 +20,7 @@ and run the harness and the tests.
 | `src/skills/` | `SKILL.md` loader, catalog, and browser skill recorder |
 | `src/mail/` | AgentMail inbox settings, client, service, `/agentmail` routes, and scheduled morning digest email delivery |
 | `src/telnyx/` | Telnyx SMS calendar reminders: settings, client, segment counting, daily cap, send record, `/telnyx` routes |
+| `src/unifi/` | Read-only local UniFi Network & Protect monitoring, real-time doorbell watcher, SQLite alert history, multi-channel alerts (Desktop/SSE, Sonos, Telnyx), `unifi_*` tools, `/unifi` routes, and read-only `unifi-mcp-server` config |
 | `src/tailscale/` | Tailscale CLI wrapper, state reader, HTTPS serve port settings, background polling service, `/tailscale` routes |
 | `src/sonos/` | Sonos control over SoCo, volume ceiling, clip server, `sonos_*` tools, `/sonos` routes |
 | `src/speakers/` | Wi-Fi speaker discovery (AirPlay, Chromecast, DLNA; discovery only), `/speakers` routes |
