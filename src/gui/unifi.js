@@ -1,9 +1,79 @@
 // Pure helpers and copy for Settings > Connected apps > UniFi and the UniFi page.
 
 export const UNIFI_LINE = 'Monitor your local UniFi OS console (Network and Protect) read-only, with doorbell ring alerts on your desktop, Sonos speakers, and phone (Telnyx SMS).';
+export const UNIFI_STATUS_RETRY_MS = 5000;
+export const UNIFI_STREAM_BACKOFF_MS = 2000;
+export const UNIFI_STREAM_MAX_BACKOFF_MS = 30000;
 
 export function showsUnifi(status) {
   return !!(status && status.active);
+}
+
+export function isUnifiAuthError(err, signedOut = false) {
+  return Boolean(signedOut || err?.status === 401);
+}
+
+export function applyUnifiStatusResult(prev, { ok, status, error, signedOut = false }) {
+  if (ok) {
+    return { status, unread: Number(status?.unread_alerts || 0), retry: false };
+  }
+  return {
+    status: prev?.status ?? null,
+    unread: Number(prev?.unread || 0),
+    retry: !isUnifiAuthError(error, signedOut),
+  };
+}
+
+export function subscribeUnifiEvents({
+  subscribe,
+  onEvent,
+  onReconnect,
+  isSignedOut,
+  baseDelayMs = UNIFI_STREAM_BACKOFF_MS,
+  maxDelayMs = UNIFI_STREAM_MAX_BACKOFF_MS,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  now = Date.now,
+}) {
+  if (typeof subscribe !== 'function') return () => {};
+  let alive = true;
+  let attempt = 0;
+  let retryTimer = null;
+  let stopCurrent = null;
+
+  function connect(isRetry) {
+    if (!alive || isSignedOut?.()) return;
+    const openedAt = now();
+    let sawEvent = false;
+    let ended = false;
+    if (isRetry) onReconnect?.();
+    const stop = subscribe(ev => {
+      if (!alive || ended || !ev || ev.kind === 'stream_error') return;
+      if (ev.kind === 'end') {
+        ended = true;
+        stopCurrent = null;
+        if (ev.state === 'auth' || isSignedOut?.()) return;
+        if (sawEvent || (now() - openedAt) >= maxDelayMs) attempt = 0;
+        const delay = Math.min(maxDelayMs, baseDelayMs * (2 ** attempt));
+        attempt += 1;
+        retryTimer = setTimer(() => { retryTimer = null; connect(true); }, delay);
+        return;
+      }
+      sawEvent = true;
+      attempt = 0;
+      onEvent?.(ev);
+    });
+    if (!alive) { stop?.(); return; }
+    if (!ended) stopCurrent = stop || null;
+  }
+
+  connect(false);
+  return () => {
+    alive = false;
+    if (retryTimer !== null) { clearTimer(retryTimer); retryTimer = null; }
+    stopCurrent?.();
+    stopCurrent = null;
+  };
 }
 
 export function watcherLabel(status) {

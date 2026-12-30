@@ -170,7 +170,7 @@ function App() {
     musicStatus, arrival, musicKey, setMusicKey, refreshMusic, markArrivalRead,
     tunerPending, refreshTuner,
     retired, refreshRetired, dismissRetired,
-  } = useStatusPolls({ api, online, page, setPage, navigate });
+  } = useStatusPolls({ api, online, signedOut, page, setPage, navigate });
   // AgentMail shows beneath Conversations once a key is saved and an inbox chosen; Sonos beneath Music while it is on; UniFi while active
   const shownNav = useMemo(() => {
     const base = nav.map(([name, Icon, kids]) => {

@@ -479,6 +479,7 @@ def test_network_engineer_ships_read_only_with_unifi_skills_and_mcps():
         "unifi-channel-planning",
     ]
     assert p.name == "NetworkEngineer"
+    assert p.closed is True
     assert p.mcps == ["unifi_monitor", "unifi"]
     assert p.skills == expected_skills
     assert p.always_skills == ["unifi-discovery"]
@@ -489,6 +490,53 @@ def test_network_engineer_ships_read_only_with_unifi_skills_and_mcps():
     loaded = load_skills_dir(REPO / "skills" / "unifi")
     assert sorted(r.skill.slug for r in loaded if r.ok) == sorted(expected_skills)
     assert all(r.ok for r in loaded)
+
+
+async def test_network_engineer_closed_allowlist_blocks_other_tools(tmp_path: Path):
+    from src.harness.approvals import ApprovalStore
+    from src.harness.loop import SessionState, TaskLoop, offered_groups
+    from src.harness.tools import ToolRunner
+
+    from .conftest import ScriptedProvider, completion
+
+    p = parse((REPO / "bot-prompts" / "network-engineer.md").read_text(encoding="utf-8"), "network-engineer")
+    bot = Bot(id=p.id, name=p.name, role=p.role, instructions=p.instructions, mcps=p.mcps, closed=p.closed)
+    assert offered_groups(bot, {"bands": {"mcp": 1}, "mcps": ["music", "files"]}) == ({"unifi_monitor", "unifi"}, False)
+
+    ran: list[str] = []
+    provider = ScriptedProvider([
+        completion(calls=[
+            ("c1", "shell", {"command": "echo hi"}),
+            ("c2", "music_x", {}),
+            ("c3", "unifi_status", {}),
+            ("c4", "unifi.health_check", {}),
+        ]),
+        completion("done"),
+    ])
+    ledger = Ledger(tmp_path)
+    runner = ToolRunner(tmp_path, timeout=10)
+    obj = {"type": "object", "properties": {}}
+    runner.register("unifi_status", "d", obj, lambda: ran.append("unifi_monitor") or "ok", group="unifi_monitor")
+    runner.register("unifi.health_check", "d", obj, lambda: ran.append("unifi") or "ok", group="unifi")
+    runner.register("music_x", "d", obj, lambda: ran.append("music") or "ok", group="music")
+    runner.register("shell", "d", {"type": "object", "properties": {"command": {"type": "string"}}},
+                    lambda command: ran.append("shell") or "ok")
+
+    loop = TaskLoop(provider, ledger, ApprovalStore(), runner, max_steps=10)
+    s = await loop.run(bot, "check network")
+
+    assert set(provider.tools[0]) == {"unifi_status", "unifi.health_check"}
+    assert s.state == SessionState.done
+    results = {m.name: m.content for m in provider.calls[1] if m.role == "tool"}
+    assert "not available to this bot" in results["shell"]
+    assert "not available to this bot" in results["music_x"]
+    assert "ok" in results["unifi_status"]
+    assert "ok" in results["unifi.health_check"]
+    assert ran == ["unifi_monitor", "unifi"]
+    assert {e.data["tool"] for e in ledger.tail(kind="tool_start", session_id=s.id)} == {
+        "unifi_status",
+        "unifi.health_check",
+    }
 
 
 def test_narrates_is_read_and_written_and_must_be_a_bool():
