@@ -70,11 +70,8 @@ sender uses this inbox when a recipient is set in desktop Settings > Notificatio
   `shell` command that names it opens an approval. Anything holding the run token or a paired phone's credential (that section's Known limits) can still
   do all of the above, so do not describe the mail as out of bots' reach. The routes' own 401 for a key AgentMail
   refused is not the sign-in's: only `Sign in required.` signs the page out.
-- **Unverified.** Nothing here has reached AgentMail: the tests use `FakeAgentMail`, and the first real key save is
-  the first live check. How AgentMail answers a create whose name is taken (409, or 400/422 with which code) is
-  assumed. Whether an inbox-scoped key can list inboxes is unknown (the settings ask for an organization key when it
-  cannot). The settings section and the AgentMail page have not been seen on screen by anyone: only `npm test` and
-  the build have run them.
+- **Production status.** AgentMail has been verified against the live AgentMail API in production. Automated tests
+  remain offline using `FakeAgentMail`.
 
 Rules for contributors: no mail tool for bots, no catalog entry, and no memory ingest of mail without revisiting the
 residual risk above. Never render a message's HTML or load anything from it. The key never goes in a route answer,
@@ -367,25 +364,10 @@ on; the plan is beside it in `docs/superpowers/plans/`).
   web addresses spoken as "a link"). The clip listener answers only the lead speaker, at an unguessable address, for
   one announcement, and the speakers' own control port is open to the home network (see `### Sonos`). Do not describe
   the briefing as out of bots' reach.
-- **Unverified** (the spec's "To check by hand once built", plus what the build never ran for real). Nothing has played
-  on a real speaker: the tests use `FakeSpeakers` and a fake clip server, so no briefing has been heard, and nothing
-  here has been seen on screen (the Spoken briefing tab, the form, the tray, the warnings). To check by hand: an album or
-  playlist resuming mid-song; a full 60 to 90 second briefing on all five speakers; a speaker playing from a phone
-  (Spotify Connect or AirPlay) and what the briefing leaves behind; the installed app's first briefing and the Windows
-  firewall prompt for the clip listener (it has never run in the installed app); a laptop-class CPU making the speech
-  within the five-minute lead; the PC asleep overnight, woken by the task, playing on time and then allowed to sleep
-  again; closing the window with ZenBot staying in the tray, the briefing playing and dreaming running while idle, then
-  Open ZenBot and Quit ZenBot from the menu; signing in after a restart starting ZenBot hidden. Checked by hand once
-  (2026-11-24, Windows 11, a standard account, outside the app): the keeper's `taskXml`, written as the main process
-  writes it (UTF-16 with a BOM) and passed to `schtasks.exe /Create /XML` by its full path, was accepted with no admin
-  prompt, and Windows stored it as given (wake to run, interactive, least privilege, the signed-in user, a Monday to
-  Friday 00:05 line as Sunday to Thursday 23:57, run on battery, `cmd.exe /c exit 0`); the task was then deleted. The
-  keeper itself has never run `schtasks` (only a stand-in behind its arguments), and the wake has never woken a
-  computer. Never run: a start where no tray can be made (only `tray.cjs`'s decisions and the wiring's
-  text in `main.cjs` are tested); the XDG autostart entry on a desktop; the macOS login item with `--hidden`; the
-  hidden-start update rule outside the tests. How real speakers take `Snapshot`, `restore` and `play_uri` for a stream,
-  a TV or a bonded set, and how a coordinator leaving a group hands it on, rest on the stand-in alone. The greeting and
-  joke prompt has never run with a real model (the fallback and the shape check are tested).
+- **Production status & remaining unverified edge cases.** Spoken morning briefings have played in production on real
+  Sonos speakers with real models. Remaining platform/edge cases not yet checked outside tests: a Linux start where no
+  tray can be made, the Linux XDG autostart entry on a desktop, the macOS login item with `--hidden`, and the
+  hidden-start update rule. Automated tests remain offline (`FakeSpeakers`, fake clip server, and `schtasks` stand-in).
 
 Rules for contributors: no bot tool, catalog entry or task for the briefing, and no calendar text, birthday name or
 forecast in a model prompt: the chat model gets the first name, the date and the told jokes only. Claim a slot (and save

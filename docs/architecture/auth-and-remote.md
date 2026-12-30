@@ -264,16 +264,13 @@ and `export-design.test.mjs`.
 A paired phone can reach ZenBot over the owner's tailnet: `tailscale serve` publishes
 `https://<machine>.<tailnet>.ts.net:<https port>/` (the owner's port, 8443 by default, so ZenBot sits beside other
 serve handlers on 443; the bare name when the port is 443) and forwards it to `http://127.0.0.1:<port>`, and the harness keeps listening on `127.0.0.1` only. This piece is the
-computer's side and API only: the harness serves no page to a phone, no phone app exists, and the check is
-`GET /health` in a phone's browser (which answers `{"ok": true}` bare) and `curl` over the tailnet for pairing and an
-authorized route. A phone signs in with a long-lived credential of its own, given once at pairing, which the owner can
+computer's side and API (used by the companion phone app in `apps/zenbot-mobile`): the harness serves no page to a phone. A phone signs in with a long-lived credential of its own, given once at pairing, which the owner can
 take back. It has the desktop's rights, Settings that control the computer included: no per-route rights, no scoped
-or read-only credential (the owner's decision; the design studio is left out of a future phone app only for its
+or read-only credential (the owner's decision; the design studio is left out of the phone app only for its
 screen size). What lives only in the desktop app's own process stays out of a phone's reach: where Telnyx texts go,
 Save…, PDF and PNG export, the idle report dreaming depends on, and Browse your vault. Design:
 `docs/superpowers/specs/2026-11-29-tailscale-phone-pairing-design.md` (git-ignored, on the computer the work was done
-on). **No `tailscale` command has run against a real Tailscale and no phone has paired**: everything below has run
-only in tests, against a fake CLI (see Unverified).
+on). Tailscale serve and phone pairing with `apps/zenbot-mobile` are running in production.
 
 - **Where things live.** `vault-settings/phones.json` (`PhoneStore`, `src/harness/phones.py`): `{"phones": [...]}`,
   each phone `{id (16 random hex), name, paired_at, last_seen_at (null until first written), hash}`, times as
@@ -505,22 +502,13 @@ only in tests, against a fake CLI (see Unverified).
     again.
   - A `Foreground` session (a serve run without `--bg`) holding exactly ZenBot's handler does not stop a port change:
     ZenBot did not make it and cannot switch it off, and once the port moves the host check refuses that name and port.
-- **Unverified.**
-  - No `tailscale` command has run against a real Tailscale, on Windows or Linux: the command shapes and JSON fields
-    (`BackendState`, `Self.DNSName`, `CurrentTailnet.MagicDNSEnabled`, `CertDomains`, `Web`, `TCP`, `AllowFunnel`,
-    the `Handlers` shape) are from Tailscale's documentation, and the fixtures in `tests/tailscale/fixtures/` are
-    written to that shape, not recorded. Not checked: whether a standard Windows user can run `tailscale serve`
-    without admin, what Linux answers without operator rights, and how funnel shows in `serve status --json`.
-  - No phone has paired, reached `https://<machine>.<tailnet>.ts.net/health`, or called an authorized route.
-  - The host check and the drop of the name under Funnel assume `tailscale serve` passes the client's `Host` header
-    through unchanged (`<name>:<https port>`; bare or with `:443` when the port is 443). Serving on a port other than
-    443 has never run against a real Tailscale.
-  - `tailscale serve --bg` on a tailnet where Serve is not enabled may print a link to enable it and wait; that would
-    end at the 10 s timeout as `unknown`, with no fix shown.
+- **Remaining unverified edge cases.**
+  - Linux `tailscale` operator-rights stderr wording, `Foreground` sessions, and non-boolean `AllowFunnel` values in
+    real `serve status --json` output.
+  - `tailscale serve --bg` on a tailnet where Serve is not yet enabled (may print an enable link and hit the 10 s
+    timeout as `unknown` with no fix shown).
   - The `curl` line's single-quoted JSON works in a POSIX shell, not in Windows PowerShell 5.1.
-  - How a `Foreground` session and a non-boolean `AllowFunnel` value look in a real `serve status --json`.
-  - The Settings section has not been seen on screen: only `npm test` and the build have run it, and
-    `PhoneSettings.jsx` has no unit tests (its decisions and the code actions in `phone.js` do).
+  - `PhoneSettings.jsx` has no component unit tests (its decisions and code actions in `phone.js` do).
 
 Rules for contributors: only `src/tailscale/cli.py` runs `tailscale`, from an argument array with no shell, and only the
 four commands above; never `funnel`, never `sudo`, never an admin prompt. Never change a serve setup ZenBot did not

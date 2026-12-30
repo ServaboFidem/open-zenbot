@@ -252,9 +252,9 @@ Reading announcements and digests through the default speaker comes later. Desig
   `### Signing in to the harness API`; as the code behaves, not yet seen against a real bot), and no route answers an
   address either way. The speakers' own control ports are open to anything on the home network, such a bot's `shell`
   included. Do not describe the speakers as out of bots' reach.
-- **Unverified.** No real device has been found: the tests use stand-ins and fakes. Whether Windows asks about the
-  firewall when a type is switched on, how Bonjour on the machine shares the mDNS port, and a Linux install of the
-  three libraries are unchecked. The panel has not been seen on screen: only `npm test` and the build have run it.
+- **Production status.** Wi-Fi speaker discovery has found real hardware on the home network in production (discovery
+  only; playback to AirPlay, Chromecast, and DLNA is not yet built). Linux packaging of the three discovery libraries
+  remains unchecked; automated tests stay offline using stand-in finders.
 
 Rules for contributors: only `finders.py` imports pyatv, pychromecast, async_upnp_client or zeroconf. No address in a
 route answer, a ledger entry or a log line, and no name or model in a ledger entry or a log line. The DLNA description

@@ -149,8 +149,8 @@ done on).
   - Dreamt facts go into memory with no review step; the list with Forget is the control. Cost is nearly zero, not
     zero: each fact is one Hindsight retain on OpenRouter, until Hindsight's own model can be pointed at a local one
     (not built).
-- **Unverified.** Dreaming has never run with a real model, local or hosted: the tests use a fake provider. The settings
-  section has never been seen on screen, and the Electron idle report has only run in tests, not in a real window.
+- **Production status.** Dreaming has been running in production with real models and desktop idle reporting in daily
+  use. The automated test suite remains offline and uses a fake provider.
 
 Rules for contributors: only `Exchange.user` goes in a prompt, never `addendum`, `comments`, `reply`, attachments,
 `summary` or `note`. No dream tool for bots, no catalog entry for one, and no organization registered from a dream. Every
@@ -483,14 +483,9 @@ task, session, tools, conversation, skills or MCPs. Design: `docs/superpowers/sp
     looked for again for 30 days.
   - On Windows, a vault in a OneDrive-backed folder has its discovered skills refused: OneDrive's placeholders read as
     reparse points, which the watcher refuses as it does junctions.
-- **Unverified.** No pass has run with a real model or decider: the tests use a fake provider, a fake scorer and
-  `FakeCaseMark` and `FakeGitHub` (`httpx.MockTransport`s). Nothing has reached GitHub's API or raw host; the real
-  answers' shapes (the tree, the commit, the licence field, a large index) are as GitHub's documentation says. How a small local dreaming model writes needs and `use` lines, and how the
-  decider scores finance summaries, are not known. The free tier's real daily limit and whether every skill in the
-  library carries one of the accepted licences are not known (two were Apache-2.0). The GUI (the section, the cards, the
-  Which-bots step, Remove) has not been seen on screen: only `npm test` and the build have run it, and its components have
-  no unit tests. The installed app's packaging with `src/skilltuner` has not been run. The shipped bot's prompt has only
-  been parsed.
+- **Production status.** SkillTuner has been running in production with real models, the decider, and live external
+  sources (CaseMark and GitHub repositories). The automated test suite remains offline (`FakeCaseMark`, `FakeGitHub`,
+  fake provider/scorer), and the React components themselves do not have component unit tests.
 
 Rules for contributors: SkillTuner gets no tool, task, session, room or catalog entry. Only `Exchange.user` feeds a need;
 no message, topic, need words or skill text in a `skilltuner` ledger entry or a log line. Requests go only to
