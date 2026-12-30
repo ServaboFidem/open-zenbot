@@ -24,6 +24,7 @@ from src.prompttuner.store import (
     append_addition,
     clean_suggestions,
     fingerprint,
+    server_fingerprint,
 )
 from src.prompttuner.tuner import PromptTuner
 from src.providers.interface import Completion, Message
@@ -327,3 +328,66 @@ async def test_prompt_tuner_counts_a_failed_batch_and_skips_it_after_max_attempt
     assert _Model.good_calls == 1
     assert tuner.state.mark("c2") == 1
     assert build().waiting() == 0
+
+
+def _add(store, **kw):
+    base = dict(
+        bot_id="designer", bot_name="Designer", title="Add Pexels", reason="Placeholders.",
+        addition="Use it well.", current_instructions="Base.", conversation_id="c1",
+    )
+    base.update(kw)
+    return store.add(**base)
+
+
+def test_old_cards_load_as_prompt_cards(tmp_path: Path):
+    store = PromptSuggestionStore(tmp_path / "vault")
+    item = _add(store)
+    path = prompt_tuner_dir(tmp_path / "vault") / f"{item.id}.json"
+    d = json.loads(path.read_text(encoding="utf-8"))
+    d.pop("mcp", None)
+    d.pop("source", None)
+    path.write_text(json.dumps(d), encoding="utf-8")
+    got = store.get(item.id)
+    assert got is not None and not got.is_server and got.mcp == "" and got.source == ""
+
+
+def test_server_card_fingerprint_ignores_the_instruction(tmp_path: Path):
+    store = PromptSuggestionStore(tmp_path / "vault")
+    a = _add(store, mcp="pexels", source="evidence")
+    assert a.fingerprint == server_fingerprint("designer", "pexels")
+    assert a.is_server and a.source == "evidence"
+    assert a.proposed_instructions == "Base.\n\nUse it well."
+    b = _add(store, mcp="pexels", source="judgement", addition="Different.")
+    assert b.fingerprint == a.fingerprint
+    assert store.count("server") == 2 and store.count("prompt") == 0
+    _add(store)
+    assert store.count("prompt") == 1 and store.count() == 3
+
+
+def test_empty_addition_only_for_server_cards(tmp_path: Path):
+    store = PromptSuggestionStore(tmp_path / "vault")
+    card = _add(store, mcp="pexels", source="judgement", addition="")
+    assert card.proposed_instructions == "Base."
+    with pytest.raises(ValueError):
+        _add(store, addition="")
+
+
+def test_clean_suggestions_keeps_only_offered_servers():
+    raw = {"suggestions": [
+        {"title": "Add Pexels", "reason": "Placeholders.", "addition": "Search Pexels.", "mcp": "pexels"},
+        {"title": "Add image", "reason": "x", "addition": "y", "mcp": "image"},
+        {"title": "Add Pexels again", "reason": "x", "addition": "z", "mcp": "pexels"},
+        {"title": "Tone", "reason": "Asked twice.", "addition": "Be brief."}]}
+    out = clean_suggestions(raw, max_items=3, servers={"pexels"})
+    assert [o.get("mcp") for o in out] == ["pexels", None]
+    assert [o["title"] for o in clean_suggestions(raw, max_items=3)] == ["Tone"]
+
+
+def test_server_suggestion_day_count_persists(tmp_path: Path):
+    path = tmp_path / "vault-ledger" / "prompttuner.json"
+    state = PromptTunerState(path)
+    state.inc_server_suggestions("2026-12-30")
+    state.inc_server_suggestions("2026-12-30")
+    assert PromptTunerState(path).server_suggestions_today("2026-12-30") == 2
+    state.inc_server_suggestions("2026-12-31")
+    assert PromptTunerState(path).server_suggestions_today("2026-12-30") == 0
