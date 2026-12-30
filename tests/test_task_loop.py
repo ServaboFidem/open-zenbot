@@ -11,7 +11,7 @@ import pytest
 
 from src.harness.approvals import ApprovalState, ApprovalStore, needs_approval
 from src.harness.bot import Bot
-from src.harness.loop import Session, SessionState, TaskLoop, offered_groups
+from src.harness.loop import Session, SessionState, TaskLoop, offered_groups, routed_mcps
 from src.harness.tools import ToolRunner
 from src.memory.ledger import Ledger
 from src.providers.interface import ProviderUnavailable, ToolCall
@@ -737,3 +737,37 @@ async def test_a_failing_provider_error_hook_changes_nothing(ledger: Ledger, tmp
     assert pause.resume(session.id)
     s = await task
     assert s.state == SessionState.done
+
+
+def test_routed_mcps_lists_only_servers_beyond_the_bots_own():
+    bot = Bot("D", "r", id="d", mcps=["files"])
+    route = {"mcps": ["files", "pexels", "hound"], "bands": {"mcp": {}}}
+    assert routed_mcps(bot, route) == ["pexels", "hound"]
+
+
+def test_routed_mcps_is_none_when_no_router_decided_servers():
+    assert routed_mcps(Bot("D", "r", id="d"), {"mcps": [], "bands": {}}) is None
+    assert routed_mcps(Bot("D", "r", id="d"), None) is None
+
+
+def test_routed_mcps_for_a_routine_and_a_closed_bot():
+    assert routed_mcps(Bot("D", "r", id="d", mcps=["files"]), {"pinned": True, "mcps": ["files", "exa"]}) == ["exa"]
+    assert routed_mcps(Bot("C", "r", id="c", mcps=["events"], closed=True), {"mcps": ["exa"], "bands": {"mcp": {}}}) == []
+
+
+class _McpSelect:
+    async def select(self, bot, task, session_id=""):
+        from src.harness.stubs import Selection
+        return Selection([], {"skills": [], "outcome": "act", "mcps": ["exa"], "bands": {"mcp": {}}})
+
+    async def recall(self, bot, task, session_id=""):
+        return []
+
+
+async def test_session_start_records_the_routed_mcps(ledger: Ledger, tmp_path: Path):
+    loop = make_loop(ScriptedProvider([completion("done")]), ledger, tmp_path)
+    loop.selector = _McpSelect()
+    loop.recall = loop.selector
+    s = await loop.run(Bot(name="B", role="r", id="b"), "go")
+    start = ledger.tail(kind="session", session_id=s.id)[0]
+    assert start.data["event"] == "start" and start.data["routed_mcps"] == ["exa"]

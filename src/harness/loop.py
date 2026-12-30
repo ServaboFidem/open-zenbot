@@ -256,6 +256,7 @@ class TaskLoop:
             injected=session.injected, selector=getattr(self.selector, "kind", "?"), recall=getattr(self.recall, "kind", "?"),
             route_outcome=selection.detail.get("outcome"), route_cached=selection.detail.get("cached"), route_fallback=selection.detail.get("fallback"),
             images=len(images or []), files=files, images_sent=bool(images),
+            routed_mcps=routed_mcps(bot, session.route),
         )
         try:
             await self._drive(bot, session, skills)
@@ -599,6 +600,17 @@ def allowed_tool_groups(route: dict[str, Any] | None) -> set[str] | None:
     if "mcp" not in bands:
         return None
     return set(route.get("mcps") or [])
+
+
+def routed_mcps(bot: Bot, route: dict[str, Any] | None) -> list[str] | None:
+    """The servers the router added beyond the bot's own `mcps`, in route order; `None` when the route made no
+    decision about servers (see `allowed_tool_groups`); a closed bot is never widened, so `[]`."""
+    if bot.closed:
+        return []
+    if allowed_tool_groups(route) is None:
+        return None
+    own = set(bot.mcps)
+    return [m for m in (route or {}).get("mcps") or [] if m not in own]
 
 
 def _summary(args: dict[str, Any]) -> str:
