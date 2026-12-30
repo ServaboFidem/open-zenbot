@@ -578,3 +578,147 @@ async def test_judgement_server_proposal_becomes_a_server_card(tmp_path: Path):
     day = _local_day(tuner._clock())
     assert tuner.state.server_suggestions_today(day) == 1 and tuner.state.suggestions_today(day) == 0
     assert tuner._bots()["designer"].mcps == []
+
+
+# -- server card routes ---------------------------------------------------------------------------------------------
+
+
+def _server_app(tmp_path: Path, *, bot: Bot | None = None, entries=(PEXELS,), persist=None):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    catalog = Catalog()
+    for e in entries:
+        catalog.add_mcp(e)
+    h = Harness(HarnessConfig(vault_root=vault, api_token=TEST_TOKEN), None, Ledger(vault), catalog)
+    bot = bot or Bot("Designer", "Designs", "Make it nice.", id="designer")
+    h.add_bot(bot)
+    if persist is not None:
+        import src.harness.api as api_mod
+
+        orig = api_mod._persist
+        api_mod._persist = persist
+        try:
+            app = create_app(h)
+        finally:
+            api_mod._persist = orig
+    else:
+        app = create_app(h)
+    return h, bot, app, vault
+
+
+def _client(app):
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+        headers={"Authorization": f"Bearer {TEST_TOKEN}"},
+    )
+
+
+def _server_card(h: Harness, bot: Bot, **kw):
+    base = dict(
+        bot_id=bot.id, bot_name=bot.name, title="Add Pexels", reason="Placeholders.",
+        addition="Use Pexels for photos.", current_instructions=bot.instructions, conversation_id="",
+        mcp="pexels", source="evidence",
+    )
+    base.update(kw)
+    return h.prompt_suggestions.add(**base)
+
+
+async def test_approve_server_card_adds_server_and_instruction(tmp_path: Path):
+    h, bot, app, vault = _server_app(tmp_path)
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={})
+    assert r.status_code == 200
+    assert bot.mcps == ["pexels"] and "Use Pexels for photos." in bot.instructions
+    saved = parse_bot_prompt((user_bots_dir(vault) / "designer.md").read_text(encoding="utf-8"), "designer")
+    assert saved.mcps == ["pexels"] and "Use Pexels for photos." in saved.instructions
+    assert h.prompt_suggestions.get(card.id) is None
+    assert h.prompt_tuner_state.known[card.fingerprint] == "approved"
+
+
+async def test_approve_server_card_with_empty_instruction_adds_server_only(tmp_path: Path):
+    h, bot, app, vault = _server_app(tmp_path)
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={"addition": "  "})
+    assert r.status_code == 200
+    assert bot.mcps == ["pexels"] and bot.instructions == "Make it nice."
+    assert h.prompt_suggestions.get(card.id) is None
+
+
+async def test_approve_server_card_when_already_listed_appends_only(tmp_path: Path):
+    bot = Bot("Designer", "Designs", "Make it nice.", id="designer", mcps=["pexels"])
+    h, bot, app, _ = _server_app(tmp_path, bot=bot)
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={})
+    assert r.status_code == 200
+    assert bot.mcps.count("pexels") == 1 and "Use Pexels for photos." in bot.instructions
+
+
+async def test_approve_server_card_for_a_disconnected_server_is_409(tmp_path: Path):
+    h, bot, app, vault = _server_app(tmp_path, entries=(HOUND,))
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={})
+    assert r.status_code == 409 and r.json()["detail"] == "Server 'pexels' is no longer connected."
+    assert bot.mcps == [] and bot.instructions == "Make it nice."
+    assert not (user_bots_dir(vault) / "designer.md").exists()
+    assert h.prompt_suggestions.get(card.id) is not None
+
+
+async def test_approve_server_card_for_an_own_only_server_is_409(tmp_path: Path):
+    h, bot, app, _ = _server_app(tmp_path, entries=(IMAGE,))
+    card = _server_card(h, bot, mcp="image")
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={})
+    assert r.status_code == 409 and bot.mcps == []
+
+
+async def test_approve_server_card_for_a_closed_bot_is_409(tmp_path: Path):
+    bot = Bot("Designer", "Designs", "Make it nice.", id="designer", closed=True)
+    h, bot, app, _ = _server_app(tmp_path, bot=bot)
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={})
+    assert r.status_code == 409 and r.json()["detail"] == "Bot 'Designer' is no longer available to update."
+    assert bot.mcps == []
+
+
+async def test_approve_rolls_back_mcps_and_instructions_on_persist_failure(tmp_path: Path):
+    def boom(h, bot):
+        raise OSError("disk full")
+
+    h, bot, app, _ = _server_app(tmp_path, persist=boom)
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        with pytest.raises(OSError):
+            await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={})
+    assert bot.mcps == [] and bot.instructions == "Make it nice."
+    assert h.prompt_suggestions.get(card.id) is not None
+
+
+async def test_prompt_card_empty_addition_is_still_422(tmp_path: Path):
+    h, bot, app, _ = _server_app(tmp_path)
+    card = h.prompt_suggestions.add(
+        bot_id="designer", bot_name="Designer", title="T", reason="R", addition="- Be brief.",
+        current_instructions=bot.instructions, conversation_id="c1",
+    )
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={"addition": "  "})
+    assert r.status_code == 422 and bot.instructions == "Make it nice."
+
+
+async def test_suggestions_and_status_report_server_fields(tmp_path: Path):
+    h, bot, app, _ = _server_app(tmp_path)
+    server = _server_card(h, bot)
+    prompt = h.prompt_suggestions.add(
+        bot_id="designer", bot_name="Designer", title="T", reason="R", addition="- Be brief.",
+        current_instructions=bot.instructions, conversation_id="c1",
+    )
+    async with _client(app) as c:
+        listed = {i["id"]: i for i in (await c.get("/prompttuner/suggestions")).json()}
+        status = (await c.get("/prompttuner/status")).json()
+    assert listed[server.id]["mcp"] == "pexels" and listed[server.id]["source"] == "evidence"
+    assert listed[prompt.id]["mcp"] == "" and listed[prompt.id]["source"] == ""
+    assert status["pending"] == 2 and status["pending_servers"] == 1

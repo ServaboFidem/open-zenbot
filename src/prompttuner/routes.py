@@ -55,12 +55,13 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
             "last_pass_at": pt.state.last_pass_at,
             "error": pt.state.error,
             "pending": pt.store.count(),
+            "pending_servers": pt.store.count("server"),
             "waiting": pt.waiting(),
         }
 
     @r.get("/status")
     async def get_status() -> dict[str, Any]:
-        return status_out()
+        return await asyncio.to_thread(status_out)  # `waiting()` can scan the whole ledger: keep it off the loop
 
     @r.put("/settings")
     async def put_settings(body: PromptTunerSettingsIn) -> dict[str, Any]:
@@ -72,7 +73,7 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
         except OSError:
             raise HTTPException(500, "The setting could not be saved.") from None
         h.ledger.append(Kind.settings, "", "", event="prompttuner", enabled=body.enabled)
-        return status_out()
+        return await asyncio.to_thread(status_out)
 
     @r.post("/run")
     async def run_now(_: NothingIn) -> dict[str, Any]:
@@ -90,7 +91,7 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
             raise HTTPException(409, "A dreaming pass is already running.")
         if not h.dreamer.start_prompt_tuner():
             raise HTTPException(409, "A dreaming pass is already running.")
-        return status_out()
+        return await asyncio.to_thread(status_out)
 
     @r.get("/suggestions")
     async def list_suggestions() -> list[dict[str, Any]]:
@@ -102,7 +103,9 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
                 "id": item.id,
                 "bot_id": item.bot_id,
                 "bot_name": bot.name if bot is not None else item.bot_name,
-                "bot_exists": bot is not None and not bot.asked_directly,
+                "bot_exists": bot is not None and not bot.asked_directly and not (item.is_server and bot.closed),
+                "mcp": item.mcp,
+                "source": item.source,
                 "title": item.title,
                 "reason": item.reason,
                 "addition": item.addition,
@@ -120,26 +123,35 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
             if item is None:
                 raise HTTPException(404, "No such suggestion.")
             bot = h.bots.get(item.bot_id)
-            if bot is None or bot.asked_directly:
+            if bot is None or bot.asked_directly or (item.is_server and bot.closed):
                 raise HTTPException(409, f"Bot {item.bot_name!r} is no longer available to update.")
+            if item.is_server:
+                entry = next((e for e in h.catalog.mcps() if e.ref == item.mcp), None)
+                if entry is None or entry.own_only:
+                    raise HTTPException(409, f"Server {item.mcp!r} is no longer connected.")
             addition = item.addition
             if body.addition is not None:
                 cleaned = _clean_multiline(body.addition, ADDITION_MAX)
-                if not cleaned:
+                if not cleaned and not item.is_server:
                     raise HTTPException(422, f"Proposed addition must be 1 to {ADDITION_MAX} characters of plain text.")
-                addition = cleaned
+                addition = cleaned or ""
             previous = bot.instructions
+            previous_mcps = list(bot.mcps)
             bot.instructions = append_addition(previous, addition)
+            if item.is_server and item.mcp not in bot.mcps:
+                bot.mcps = [*bot.mcps, item.mcp]
             try:
                 persist_bot(h, bot)
             except Exception:
                 bot.instructions = previous
+                bot.mcps = previous_mcps
                 raise
             pt.store.delete(suggestion_id)
             pt.state.mark_known(item.fingerprint, "approved")
-            if addition != item.addition:
+            if addition and addition != item.addition:
                 pt.state.mark_known(fingerprint(bot.id, addition), "approved")
-            h.ledger.append(Kind.prompttuner, bot.id, "", event="approved", suggestion_id=suggestion_id)
+            h.ledger.append(Kind.prompttuner, bot.id, "", event="approved", suggestion_id=suggestion_id,
+                        **({"server": item.mcp} if item.is_server else {}))
             return {"suggestion_id": suggestion_id, "bot": bot.to_dict()}
 
     @r.post("/suggestions/{suggestion_id}/reject")
