@@ -289,21 +289,30 @@ class MediaProxy:
         self._thumbs.put(key, *result)
         return result
 
-    async def _picture(self, url: str, clicked: bool) -> tuple[bytes, str]:
-        """The whole of a picture through `open`, at most `thumbnails.MAX_SOURCE` bytes, as (bytes, content type)."""
+    async def picture(self, url: str, limit: int) -> tuple[bytes, str]:
+        """A picture from a trusted host (never on a click: a bot asks, not the user), at most `limit` bytes, as
+        (bytes, content type). `open`'s address and redirect checks hold. Raises MediaRefused: 403 for a host off
+        the trusted list, 415 for anything but an image, 413 past `limit`."""
+        if not host_trusted(url, self.hosts):
+            raise MediaRefused(403, "that host is not on the trusted list")
+        return await self._picture(url, False, limit, "too large")
+
+    async def _picture(self, url: str, clicked: bool, limit: int = thumbnails.MAX_SOURCE,
+                       too_large: str = "too large to preview") -> tuple[bytes, str]:
+        """The whole of a picture through `open`, at most `limit` bytes, as (bytes, content type)."""
         stream = await self.open(url, clicked, None)
         try:
             kind = stream.headers.get("content-type", "").split(";", 1)[0].strip().lower()
             if not kind.startswith("image/"):
                 raise MediaRefused(415, f"not an image ({kind or 'no type'})")
             declared = stream.headers.get("content-length", "")
-            if declared.isdigit() and int(declared) > thumbnails.MAX_SOURCE:
-                raise MediaRefused(413, "too large to preview")
+            if declared.isdigit() and int(declared) > limit:
+                raise MediaRefused(413, too_large)
             data = bytearray()
             async for chunk in stream.body:
                 data += chunk
-                if len(data) > thumbnails.MAX_SOURCE:
-                    raise MediaRefused(413, "too large to preview")
+                if len(data) > limit:
+                    raise MediaRefused(413, too_large)
         except HTTP_FAILURES as e:
             raise MediaRefused(502, f"the host did not answer ({type(e).__name__})") from None
         finally:

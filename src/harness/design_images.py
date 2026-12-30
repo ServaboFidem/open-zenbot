@@ -185,7 +185,7 @@ def add(folder: Path, source: Path, name: str = "") -> str:
 
 
 def write_out(folder: Path, data: bytes, name: str) -> str:
-    """Write picture bytes (from a `data:` URI in an older design) into `folder/images/` and return
+    """Write picture bytes (from a `data:` URI in an older design, or downloaded) into `folder/images/` and return
     `images/<name>`. A file there with the same bytes is reused; other bytes are never overwritten."""
     if len(data) > PICTURE_MAX_BYTES:
         raise ImageRefused("too large")
