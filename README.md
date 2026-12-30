@@ -10,35 +10,55 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**An open-source, local-first AI agent harness for your desktop** — self-learning, approval-gated, bring-your-own-models, and built to be genuinely useful in daily life.
+**An open-source, local-first AI agent harness for your desktop** — self-learning, approval-gated, bring-your-own-models, and engineered as a daily-driver personal OS.
 
-> **Just want to run it?** [Download the 1.0.2 installer](https://github.com/ServaboFidem/open-zenbot/releases/tag/v1.0.2) for Windows (`.exe`) or Ubuntu/Debian (`.deb`) — no Python, Node.js, or developer tools required. To run from source, see [Run from source](#run-from-source).
+> **Just want to run it?** [Download the 1.0.2 installer](https://github.com/ServaboFidem/open-zenbot/releases/tag/v1.0.2) for Windows (`.exe`) or Ubuntu/Debian (`.deb`) — no Python, Node.js, or developer tools required. Start in 5 minutes with a single OpenRouter key or local LM Studio/Ollama server, and enable optional modules as you need them. To run from source, see [Run from source](#run-from-source).
 >
-> **On Android?** Pair with [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile) over your own [Tailscale](https://tailscale.com) tailnet.
+> **On Android?** Pair with [zenbot-mobile](https://github.com/ServaboFidem/zenbot-mobile) over your own [Tailscale](https://tailscale.com) tailnet (with on-device Phonon TTS and STT/VAD).
 >
-> **Status: experimental.** open-zenbot is a passion project built in spare time. Expect rough edges and rapid iteration. See the [wiki](https://github.com/ServaboFidem/open-zenbot/wiki), [AGENTS.md](AGENTS.md), and the [Architecture Guides & Diagrams](#architecture-guides--interactive-diagrams) below.
+> **Exploring the engineering?** Start with [Engineering Highlights](#engineering-highlights), the [interactive System Architecture Overview](https://servabofidem.github.io/open-zenbot/architecture/diagrams/system-overview.html), and [AGENTS.md](AGENTS.md).
 
 ![The Overview page: your bots, your routines, and what is waiting for your approval](docs/screenshots/overview.png)
 
 ---
 
-## What the Harness Does
+## Engineering Highlights
 
-open-zenbot is not a chat wrapper around a single model. It is a **local multi-agent runtime** (`127.0.0.1:8765`) paired with an Electron + React Fluent 2 desktop workspace where specialist bots run real tools, collaborate in rooms, execute scheduled routines, learn over time, and record every step in a redacted append-only ledger.
+open-zenbot is not a chat wrapper around a single model. It is a **local multi-agent runtime** (`127.0.0.1:8765`, Python/FastAPI) paired with an Electron + React Fluent 2 desktop workspace and an Android companion app. Five core architectural patterns hold the system together:
 
-### Why It's Useful
+1. **Zero-Trust Local API & Defense-in-Depth** ([auth-and-remote.md](docs/architecture/auth-and-remote.md), [security-and-guards.md](docs/architecture/security-and-guards.md))
+   - Pure ASGI `AuthMiddleware` (`src/harness/auth.py`) with per-run tokens passed over `--token-stdin` (never env vars or CLI args), cross-language HMAC-SHA256 signed URLs verified by shared test vectors, `HostCheck` DNS-rebinding protection, and `_UntilRevoked` live ASGI stream cutoffs when a paired Tailscale phone is revoked.
+   - Strict separation between the bot-writable `vault/` and **vault-adjacent private folders** (`vault-settings/`, `vault-ledger/`, `vault-bots/`, `vault-skills/`, `vault-prompttuner/`, etc.). Untrusted external content (event listings) is isolated inside `closed` bots with zero filesystem/shell/browser tools; destructive or out-of-bounds shell commands pause for approval and can run inside an optional OS sandbox (`bwrap` / `sandbox-exec`).
+2. **Calibrated Prose-Free Decision Routing** ([models-and-context.md](docs/architecture/models-and-context.md))
+   - Instead of stuffing every skill manual, MCP schema, and memory into context, a calibrated scoring model (`microsoft/microsoft-decision-1` on OpenRouter, or local `letter-logprobs` / `systemone` scorers) scores capabilities and memory per task and supervises long runs—nudging or halting with a structured stop diagnosis and best-effort wrap-up.
+3. **Deterministic Verification Gates ("LLM Proposes, Harness Verifies")** ([audio-and-speakers.md](docs/architecture/audio-and-speakers.md), [events-and-calendar.md](docs/architecture/events-and-calendar.md), [memory-and-skills.md](docs/architecture/memory-and-skills.md))
+   - High-stakes and self-modifying flows never trust raw model output: `src/music/check.py` verifies Discogs ownership, obscurity cutoffs, and tracklists before saving an album digest; `events_save_digest` validates candidate IDs and snapshots from the pool; `SkillTuner` verifies SPDX/full-text licences before staging skills; and `PromptTuner` applies deterministic, append-only instruction refinements only after explicit approval.
+4. **Resilient Multi-Model Runtime & Idle Self-Tuning** ([bots-and-chat.md](docs/architecture/bots-and-chat.md), [memory-and-skills.md](docs/architecture/memory-and-skills.md))
+   - `TaskLoop` streams tokens over SSE, executes independent non-approval tool calls concurrently under a bounded semaphore, and runs provider-calibrated token compaction using live context-length probes for LM Studio, llama.cpp, and Ollama.
+   - Idle **Dreaming** extracts lasting facts from user-only messages into a local [Hindsight](https://github.com/vectorize-io/hindsight) knowledge graph, while **SkillTuner** and **PromptTuner** queue approval-gated upgrades. Shipped bot updates are merged into `<vault>-bots/` via a 3-way diff3 merge (`src/harness/bot_merge.py`) so releases never overwrite user or PromptTuner edits.
+5. **Packaged Delivery, Hermetic Testing & Living Architecture Docs** ([installed-app.md](docs/architecture/installed-app.md))
+   - Ships as signed-ready `.exe` / `.deb` installers with SHA-256-pinned runtime bootstrapping (`pins.json`), **300+ hermetic offline test files** (216 Python `pytest` + 92 Node GUI/Electron suites, zero real network or hardware calls), 40-char SHA-pinned GitHub Actions, and 12 subsystem architecture guides with interactive Archify diagrams.
 
-- **Local-first & private by construction.** Your vault, conversations, calendar, music database, and memory live under `~/.zen-agents/` on your own disk. API keys, settings, bot definitions, skills, and tuner queues stay in **vault-adjacent private folders** (`vault-settings/`, `vault-ledger/`, `vault-bots/`, `vault-skills/`, `vault-prompttuner/`, etc.) that bots cannot read or overwrite.
-- **Progressive disclosure via a calibrated decider.** Instead of stuffing every skill manual, MCP tool schema, and remembered fact into every prompt, a calibrated scoring model (`microsoft/microsoft-decision-1` on OpenRouter, or experimental local `letter-logprobs` / `systemone` scorers) scores each capability and memory item per task — loading only what actually helps.
-- **Fast, resilient execution.** `TaskLoop` streams tokens live over SSE to the GUI, runs independent non-approval tool calls concurrently under a bounded semaphore, pins the user's goal during provider-calibrated token compaction, and monitors long runs with a loop supervisor that nudges or pauses rather than silently failing.
-- **You stay in charge.** Destructive or out-of-bounds shell commands, protected-folder reads, and memory/prompt/skill changes pause for explicit approval. An optional OS shell sandbox (`ZEN_SHELL_SANDBOX`, Linux `bwrap` / macOS `sandbox-exec`) can confine shell commands further, and coding jobs can be delegated to Claude Code or Codex inside scoped job folders.
-- **Bring any model, bring any MCP server.** Mix hosted providers (OpenRouter, NVIDIA NIM, OpenAI, Groq, etc.) with local servers (LM Studio, Ollama, vLLM, llama.cpp) on your machine or Tailscale network — with automatic capability fingerprinting (vision, tools, JSON, reasoning, context length). Add built-in `mcp.json` servers or connect custom remote HTTP/SSE MCP servers right from **Settings > MCP servers** with automatic transport and auth probing.
-- **Self-learning while you're away (Dreaming).** Backed by a local [Hindsight](https://github.com/vectorize-io/hindsight) knowledge graph, idle **Dreaming** extracts lasting facts from your own messages, **SkillTuner** discovers and converts matching skills from CaseMark and GitHub repositories for your approval, and **PromptTuner** proposes approval-gated refinements to your bots' instructions.
-- **Useful for daily life, not just code.**
-  - **Design Studio:** Co-create multi-page offline HTML sites beside the chat with point-and-click comments, direct text/image edits, theme tweaks, immutable version history, and a zero-network preview sandbox.
-  - **Events & Calendar:** Local SQLite master calendar with optional Google Calendar sync, weekly Eventbrite/FindLocal event discovery, and an observe-only Facebook helper extension.
-  - **Music Discovery:** Scan your Discogs collection onto a Soundlore genre taste map and get weekly verified album recommendations.
-  - **Mail, SMS & Audio:** Dedicated AgentMail inbox + morning digest email, capped Telnyx SMS calendar reminders, Sonos speaker control + spoken morning briefings, and local Kokoro ONNX Read Aloud / Phonon phone speech.
+---
+
+## Core Runtime & Optional Modules
+
+Start with the core workspace (chat, rooms, routines, memory, MCPs, and skills) and turn on whichever daily-life modules fit your workflow:
+
+- **Bring any model, bring any MCP server.** Mix hosted providers (OpenRouter, NVIDIA NIM, OpenAI, Groq, etc.) with local servers (LM Studio, Ollama, vLLM, llama.cpp) on your machine or Tailscale network — with automatic capability fingerprinting (vision, tools, JSON, reasoning, context length). Connect built-in `mcp.json` servers or add custom remote HTTP/SSE MCP servers in **Settings > MCP servers** with automatic transport/auth probing.
+- **Coding & Knowledgebase Integration.** Delegate scoped coding jobs to Claude Code, Codex, or Antigravity (`agy`), and connect a local Obsidian vault as a searchable knowledgebase via the Librarian bot and `memory_search`.
+- **Design Studio.** Co-create multi-page offline HTML sites beside chat with point-and-click comments, direct text/image edits, theme tweaks, immutable `.versions/` history, embedded OFL fonts, and a zero-network preview sandbox.
+- **Events & Calendar.** Local SQLite master calendar with optional Google Calendar sync, read-only calendar tools for ZenBot, weekly Eventbrite/FindLocal event discovery via the closed `event-scout` bot, and an observe-only Facebook helper extension.
+- **Music Discovery & Home Audio.** Scan your Discogs collection onto a Soundlore genre taste map for verified weekly album recommendations; control Sonos speakers with volume ceilings; discover AirPlay/Chromecast/DLNA speakers; and listen with local Kokoro ONNX Read Aloud, spoken morning briefings, or on-device Phonon phone speech.
+- **Mail & SMS.** Dedicated AgentMail inbox + scheduled morning digest email, and capped Telnyx SMS calendar reminders.
+
+### Workspace Tour
+
+| Design Studio | Event Recommendations |
+| --- | --- |
+| ![Design Studio](docs/screenshots/design-studio.png) | ![Event Recommendations](docs/screenshots/events-recommendations.png) |
+| **Music Taste Map** | **Routines & Automation** |
+| ![Music Taste Map](docs/screenshots/music-taste-map.png) | ![Routines](docs/screenshots/routines.png) |
 
 ---
 
