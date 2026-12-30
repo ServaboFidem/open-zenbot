@@ -139,7 +139,8 @@ Assign separate models per role (**chat**, **summary**, **decision**, **dream**,
 
 ```sh
 uv sync --group dev
-uv run pytest                       # offline Python test suite (no API key needed)
+uv run pytest                       # offline Python tests with four workers
+uv run pytest -n 0                  # run the Python tests serially when debugging
 uv run ruff check src               # Python lint check
 npm test                            # GUI & Electron Node test suite
 npm run build                       # build GUI bundle into dist/

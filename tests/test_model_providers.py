@@ -26,6 +26,8 @@ from src.vault_settings import settings_dir
 
 from .conftest import ScriptedProvider
 
+pytestmark = pytest.mark.usefixtures("offline_provider_http")
+
 KEY = "sk-groq-testkey0123456789abcdefghij"
 
 OR_MODELS = {"data": [

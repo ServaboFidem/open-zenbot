@@ -176,7 +176,7 @@ async def test_malformed_body_is_provider_error():
         await p.complete([Message("user", "hi")])
 
 
-@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live check needs OPENROUTER_API_KEY")
+@pytest.mark.usefixtures("live_openrouter")
 async def test_live_openrouter_answers():
     p = OpenRouterProvider.from_env(model=os.environ.get("OPENROUTER_MODEL") or "deepseek/deepseek-v4.1-flash-1214")
     try:

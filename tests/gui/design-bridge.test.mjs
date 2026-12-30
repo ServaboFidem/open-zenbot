@@ -47,16 +47,31 @@ function setup(inline = {}) {
   const window = { parent, addEventListener: (t, f) => { handlers[t] = f; }, pageXOffset: 0, pageYOffset: 0 };
   vm.runInNewContext(SRC, { window, document, parent });
   const post = (data, source = parent) => handlers.message({ data, source });
-  // a click on a link with this href, outside pick mode: the event as the bridge left it
-  const click = (href) => {
-    const a = new Node_('A'); a.attrs.href = href; body.appendChild(a);
-    const e = { target: a, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
-    a.closest = (sel) => (sel === 'a[href]' ? a : null);
+  const clickTarget = (target) => {
+    const e = { target, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
     docHandlers.click(e);
     return e;
   };
-  return { p, img, ta, props, important, sent, post, click };
+  // a click on a link with this href, outside pick mode: the event as the bridge left it
+  const click = (href) => {
+    const a = new Node_('A'); a.attrs.href = href; body.appendChild(a);
+    a.closest = (sel) => (sel === 'a[href]' ? a : null);
+    return clickTarget(a);
+  };
+  return { p, img, ta, props, important, sent, post, click, clickTarget };
 }
+
+test('bridge: clicking a picked element sends an ID the GUI can accept', () => {
+  const { p, sent, post, clickTarget } = setup();
+  const id = 'element-'.repeat(20);
+  p.setAttribute('data-zen-id', id);
+  p.closest = (selector) => selector === '[data-zen-id]' ? p : null;
+  p.getBoundingClientRect = () => ({ left: 0, top: 0, width: 10, height: 10 });
+  post({ zen: 'mode', pick: true });
+  clickTarget(p);
+  assert.equal(sent.at(-1).zen, 'pick');
+  assert.equal(sent.at(-1).elementId, id.slice(0, 120));
+});
 
 test('bridge: text becomes text nodes and br, never markup', () => {
   const { p, post } = setup();

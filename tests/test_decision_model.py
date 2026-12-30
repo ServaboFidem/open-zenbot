@@ -5,7 +5,6 @@ microsoft-decision-1 supports choice, noul, and score."""
 from __future__ import annotations
 
 import json
-import os
 
 import httpx
 import pytest
@@ -142,7 +141,7 @@ async def test_logs_probabilities_and_cost_through_the_ledger(ledger: Ledger):
     assert "transcript" not in json.dumps(e.data)
 
 
-@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="live check needs OPENROUTER_API_KEY")
+@pytest.mark.usefixtures("live_openrouter")
 async def test_live_decision_1_supports_choice_noul_and_score():
     """The open verification from plan 04, closed."""
     s = DecisionModelScorer.from_env()
