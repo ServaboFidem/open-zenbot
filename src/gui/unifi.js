@@ -158,3 +158,105 @@ export function formatAlertTime(iso) {
   if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
+
+export const UNIFI_LIVE_POLL_MS = 15000;
+
+export function formatUptime(seconds) {
+  if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return '—';
+  const total = Math.max(0, Math.floor(Number(seconds)));
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m ${s}s`;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+export function formatBitrate(bps) {
+  if (bps === null || bps === undefined || Number.isNaN(Number(bps))) return '—';
+  const n = Math.max(0, Number(bps));
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} Gbps`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e8 ? 1 : 2)} Mbps`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)} Kbps`;
+  return `${Math.round(n)} bps`;
+}
+
+export function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '—';
+  const n = Math.max(0, Number(bytes));
+  if (n >= 1e12) return `${(n / 1e12).toFixed(2)} TB`;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e11 ? 1 : 2)} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)} KB`;
+  return `${Math.round(n)} B`;
+}
+
+export function deviceKindLabel(kind) {
+  switch (kind) {
+    case 'gateway': return 'Gateway';
+    case 'switch': return 'Switch';
+    case 'ap': return 'Access point';
+    default: return 'Device';
+  }
+}
+
+export function protectCameraUrl(status, cameraId) {
+  const host = String(status?.host || '').trim();
+  const id = String(cameraId || '').trim();
+  if (!host || !id) return '';
+  const safeHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  const port = Number(status?.port);
+  const portPart = Number.isInteger(port) && port > 0 && port !== 443 ? `:${port}` : '';
+  return `https://${safeHost}${portPart}/protect/devices/${encodeURIComponent(id)}`;
+}
+
+export function buildStepChartPaths(samples, width = 320, height = 76) {
+  const list = Array.isArray(samples) ? samples.filter(Boolean) : [];
+  if (list.length === 0) {
+    return { rxLine: '', rxArea: '', txLine: '', txArea: '', maxBps: 0 };
+  }
+  const padTop = 6;
+  const baseline = height - 2;
+  const usableH = Math.max(8, baseline - padTop);
+  const maxBps = Math.max(
+    1000,
+    ...list.map(s => Math.max(Number(s.rx_bps || 0), Number(s.tx_bps || 0))),
+  );
+
+  const yFor = bps => {
+    const clamped = Math.max(0, Number(bps || 0));
+    const ratio = clamped / maxBps;
+    return Number((baseline - ratio * usableH).toFixed(1));
+  };
+
+  const makeSeries = key => {
+    const pts = list.length === 1 ? [list[0], list[0]] : list;
+    const stepW = width / pts.length;
+    const segs = [];
+    for (let i = 0; i < pts.length; i += 1) {
+      const x0 = Number((i * stepW).toFixed(1));
+      const x1 = Number(((i + 1) * stepW).toFixed(1));
+      const y = yFor(pts[i][key]);
+      if (i === 0) {
+        segs.push(`M ${x0} ${y} H ${x1}`);
+      } else {
+        segs.push(`V ${y} H ${x1}`);
+      }
+    }
+    const line = segs.join(' ');
+    const area = `${line} V ${baseline} H 0 Z`;
+    return { line, area };
+  };
+
+  const rx = makeSeries('rx_bps');
+  const tx = makeSeries('tx_bps');
+  return {
+    rxLine: rx.line,
+    rxArea: rx.area,
+    txLine: tx.line,
+    txArea: tx.area,
+    maxBps,
+  };
+}

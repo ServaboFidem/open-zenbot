@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from src.events.routes import NothingIn
@@ -46,6 +46,8 @@ def _http_for(err: UniFiError) -> HTTPException:
         return HTTPException(401, "UniFi did not accept this API key.")
     if err.kind == "forbidden":
         return HTTPException(403, "This API key lacks permission for that UniFi endpoint.")
+    if err.kind == "not_found":
+        return HTTPException(404, "That UniFi resource was not found on the console.")
     if err.kind == "rate_limit":
         return HTTPException(429, "UniFi rate-limited the request. Try again shortly.")
     if err.kind == "tls":
@@ -132,6 +134,20 @@ def unifi_router(
         except UniFiError as err:
             raise _http_for(err) from None
         return service.status()
+
+    @r.get("/cameras/{camera_id}/snapshot")
+    async def camera_snapshot(camera_id: str, high_quality: bool = False) -> Response:
+        if not service.active:
+            raise HTTPException(409, "UniFi is not enabled and configured.")
+        try:
+            raw, media_type = await service.camera_snapshot(camera_id, high_quality=high_quality)
+        except LookupError as e:
+            raise HTTPException(409, str(e)) from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        except UniFiError as err:
+            raise _http_for(err) from None
+        return Response(content=raw, media_type=media_type, headers={"Cache-Control": "no-store"})
 
     @r.get("/events")
     async def events(limit: int = 50, kind: str = "", unread: bool = False) -> dict[str, Any]:

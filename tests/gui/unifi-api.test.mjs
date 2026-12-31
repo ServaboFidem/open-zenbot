@@ -27,4 +27,15 @@ test('createUnifiApi sends required JSON bodies and encodes event ids', async ()
     ['POST', '/unifi/events/read-all', {}],
     ['POST', '/unifi/test-alert', {}],
   ]);
+
+  const blobCalls = [];
+  const apiWithBlob = createUnifiApi(async () => ({}), {
+    fetchBlob: async (...args) => { blobCalls.push(args); return { size: 12 }; },
+  });
+  await apiWithBlob.cameraSnapshot('cam/1');
+  await apiWithBlob.cameraSnapshot('cam-2', { highQuality: true });
+  assert.deepEqual(blobCalls, [
+    ['/unifi/cameras/cam%2F1/snapshot', undefined, 'image/jpeg', undefined],
+    ['/unifi/cameras/cam-2/snapshot', { high_quality: 'true' }, 'image/jpeg', undefined],
+  ]);
 });

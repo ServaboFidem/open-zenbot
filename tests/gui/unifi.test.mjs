@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyUnifiStatusResult, channelLabel, doorbellBannerText, hostError, portError, scheduleSerialPoll, showsUnifi, subscribeUnifiEvents, watcherLabel } from '../../src/gui/unifi.js';
+import {
+  applyUnifiStatusResult,
+  buildStepChartPaths,
+  channelLabel,
+  deviceKindLabel,
+  doorbellBannerText,
+  formatBitrate,
+  formatBytes,
+  formatUptime,
+  hostError,
+  portError,
+  protectCameraUrl,
+  scheduleSerialPoll,
+  showsUnifi,
+  subscribeUnifiEvents,
+  watcherLabel,
+} from '../../src/gui/unifi.js';
 
 test('showsUnifi requires active status', () => {
   assert.equal(showsUnifi(null), false);
@@ -232,4 +248,50 @@ test('subscribeUnifiEvents handles synchronous end during subscribe', () => {
   timers.scheduled[0].fn();
   assert.equal(calls, 2);
   stop();
+});
+
+test('overview formatters and stepped throughput chart paths handle normal and empty inputs', () => {
+  assert.equal(formatUptime(null), '—');
+  assert.equal(formatUptime(115461), '1d 8h 4m 21s');
+  assert.equal(formatUptime(3665), '1h 1m 5s');
+  assert.equal(formatUptime(42), '42s');
+
+  assert.equal(formatBitrate(null), '—');
+  assert.equal(formatBitrate(5_320_000), '5.32 Mbps');
+  assert.equal(formatBitrate(66_300), '66.3 Kbps');
+  assert.equal(formatBitrate(1_500_000_000), '1.50 Gbps');
+  assert.equal(formatBitrate(500), '500 bps');
+
+  assert.equal(formatBytes(null), '—');
+  assert.equal(formatBytes(2_150_000_000_000), '2.15 TB');
+  assert.equal(formatBytes(4_500_000_000), '4.50 GB');
+
+  assert.equal(deviceKindLabel('gateway'), 'Gateway');
+  assert.equal(deviceKindLabel('switch'), 'Switch');
+  assert.equal(deviceKindLabel('ap'), 'Access point');
+  assert.equal(deviceKindLabel('other'), 'Device');
+
+  const empty = buildStepChartPaths([]);
+  assert.equal(empty.rxLine, '');
+  assert.equal(empty.maxBps, 0);
+
+  const single = buildStepChartPaths([{ rx_bps: 2_000_000, tx_bps: 500_000 }], 200, 60);
+  assert.match(single.rxLine, /^M 0 /);
+  assert.match(single.rxArea, /Z$/);
+  assert.equal(single.maxBps, 2_000_000);
+
+  const multi = buildStepChartPaths([
+    { rx_bps: 1_000_000, tx_bps: 100_000 },
+    { rx_bps: 5_000_000, tx_bps: 250_000 },
+    { rx_bps: 2_500_000, tx_bps: 150_000 },
+  ], 300, 76);
+  assert.equal(multi.maxBps, 5_000_000);
+  assert.match(multi.rxLine, /V /);
+  assert.match(multi.txLine, /V /);
+
+  assert.equal(protectCameraUrl({ host: '192.168.1.1', port: 443 }, 'cam-1'), 'https://192.168.1.1/protect/devices/cam-1');
+  assert.equal(protectCameraUrl({ host: '192.168.1.1', port: 8443 }, 'cam/1'), 'https://192.168.1.1:8443/protect/devices/cam%2F1');
+  assert.equal(protectCameraUrl({ host: 'fd00::1', port: 443 }, 'cam-1'), 'https://[fd00::1]/protect/devices/cam-1');
+  assert.equal(protectCameraUrl({ host: '' }, 'cam-1'), '');
+  assert.equal(protectCameraUrl({ host: '192.168.1.1' }, ''), '');
 });

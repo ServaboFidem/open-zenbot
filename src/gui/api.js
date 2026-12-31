@@ -175,7 +175,9 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
     discover: createDiscoverApi(call),
     mail: createMailApi(call),
     telnyx: createTelnyxApi(call),
-    unifi: createUnifiApi(call),
+    unifi: createUnifiApi(call, {
+      fetchBlob: async (path, params, accept, signal) => (await send('GET', path, undefined, params, accept, signal)).blob(),
+    }),
     unifiEvents: onEvent => stream('/unifi/events/stream', onEvent, { authEnd: true }),
     phones: createPhoneApi(call),
     sonos: createSonosApi(call),

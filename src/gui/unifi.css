@@ -1,0 +1,598 @@
+/* UniFi graphical overview page (UnifiPage.jsx) */
+
+.unifi-status-bar {
+  flex-wrap: wrap;
+  margin-bottom: var(--s5);
+}
+
+.unifi-layout {
+  display: grid;
+  grid-template-columns: minmax(310px, 360px) minmax(0, 1fr);
+  gap: var(--s5);
+  align-items: start;
+}
+
+@media (max-width: 1023px) {
+  .unifi-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Left column: UniFi-inspired dark console & WAN overview card */
+.unifi-console {
+  background: #14171c;
+  color: #edf1f7;
+  border: 1px solid #262c36;
+  border-radius: 12px;
+  padding: 18px;
+  display: grid;
+  gap: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+
+.unifi-console-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.unifi-console-icon {
+  flex: none;
+  width: 58px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+}
+
+.unifi-console-title {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f3f6fa;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unifi-live-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.28);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.unifi-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+/* Topology summary strip */
+.unifi-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 8px 2px 12px;
+  border-bottom: 1px solid #242a34;
+}
+
+.unifi-topo-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6ecf5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.unifi-topo-node svg {
+  width: 17px;
+  height: 17px;
+  color: #38bdf8;
+}
+
+.unifi-topo-link {
+  flex: 1 1 8px;
+  height: 1px;
+  min-width: 6px;
+  border-top: 1px solid #2b4e73;
+}
+
+.unifi-topo-link.dotted {
+  border-top-style: dotted;
+  border-top-width: 2px;
+}
+
+/* Key-value spec rows */
+.unifi-kv-list {
+  display: grid;
+  gap: 10px;
+}
+
+.unifi-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.unifi-kv-label {
+  color: #b4becb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unifi-kv-val {
+  color: #eef2f7;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.unifi-kv-val.ok {
+  color: #9aa7b8;
+}
+
+.unifi-kv-val.good {
+  color: #4ade80;
+  font-weight: 600;
+}
+
+.unifi-kv-val.warn {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+/* CPU / Memory mini meters */
+.unifi-meters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.unifi-meter {
+  display: grid;
+  gap: 4px;
+}
+
+.unifi-meter-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #9aa4b2;
+  font-variant-numeric: tabular-nums;
+}
+
+.unifi-meter-head strong {
+  color: #e6ecf5;
+  font-weight: 600;
+}
+
+.unifi-meter-track {
+  height: 5px;
+  border-radius: 999px;
+  background: #232833;
+  overflow: hidden;
+}
+
+.unifi-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #38bdf8;
+}
+
+.unifi-meter-fill.mem {
+  background: #a78bfa;
+}
+
+.unifi-divider {
+  height: 1px;
+  background: #242a34;
+}
+
+/* WAN / ISP section */
+.unifi-isp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.unifi-isp-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #60a5fa;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unifi-isp-name svg {
+  width: 18px;
+  height: 18px;
+  color: #38bdf8;
+}
+
+.unifi-isp-pct {
+  font-size: 14px;
+  font-weight: 600;
+  color: #4ade80;
+  font-variant-numeric: tabular-nums;
+}
+
+.unifi-throughput-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.unifi-throughput-vals {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.unifi-rx {
+  color: #38bdf8;
+}
+
+.unifi-tx {
+  color: #a78bfa;
+}
+
+/* Stepped SVG chart */
+.unifi-chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 76px;
+  border-radius: 6px;
+  background: #101318;
+  border: 1px solid #202630;
+  overflow: hidden;
+}
+
+.unifi-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.unifi-chart-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: #7d8796;
+}
+
+/* Latency monitor pills */
+.unifi-monitors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.unifi-monitor-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #1b2029;
+  border: 1px solid #282f3b;
+  font-size: 12px;
+  font-weight: 500;
+  color: #e6ecf5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.unifi-mon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* Bottom card action buttons */
+.unifi-card-actions {
+  display: grid;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.unifi-card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  color: #60a5fa;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background var(--duration) ease-out, border-color var(--duration) ease-out;
+}
+
+.unifi-card-btn:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.18);
+  border-color: #3b82f6;
+}
+
+.unifi-card-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.unifi-card-foot {
+  font-size: 11px;
+  color: #7d8796;
+  text-align: center;
+}
+
+/* Right column: native Fluent 2 panels */
+.unifi-main {
+  display: grid;
+  gap: var(--s5);
+  min-width: 0;
+}
+
+.unifi-clients-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s4) var(--s5);
+  display: grid;
+  gap: var(--s3);
+}
+
+.unifi-clients-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #e8eef5;
+  overflow: hidden;
+  display: flex;
+}
+
+.unifi-clients-wired {
+  background: var(--brand);
+  height: 100%;
+}
+
+.unifi-clients-wifi {
+  background: #7c3aed;
+  height: 100%;
+}
+
+.unifi-clients-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4);
+  font-size: var(--tiny);
+  color: var(--muted);
+}
+
+.unifi-legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.unifi-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+.unifi-filter-chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: var(--tiny);
+  font-weight: 600;
+}
+
+.unifi-filter-chip.active {
+  background: #dce9f4;
+  border-color: var(--brand);
+  color: #0b548e;
+}
+
+.unifi-dev-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #16a34a;
+}
+
+.unifi-dev-dot.offline {
+  background: #dc2626;
+}
+
+.unifi-dev-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: var(--tiny);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cameras & doorbells thumbnail card grid */
+.unifi-cam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: var(--s4);
+}
+
+.unifi-cam-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.unifi-cam-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #14171c;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.unifi-cam-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.unifi-cam-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: #8b95a5;
+  font-size: var(--tiny);
+  padding: var(--s3);
+  text-align: center;
+}
+
+.unifi-cam-placeholder svg {
+  width: 28px;
+  height: 28px;
+  color: #5b6575;
+}
+
+.unifi-cam-overlay {
+  position: absolute;
+  inset: 8px 8px auto 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.unifi-cam-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 19, 24, 0.78);
+  color: #eef2f7;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+
+.unifi-cam-pill.doorbell {
+  background: rgba(15, 108, 189, 0.88);
+  color: #fff;
+}
+
+.unifi-cam-body {
+  padding: var(--s4);
+  display: grid;
+  gap: var(--s3);
+  flex: 1;
+}
+
+.unifi-cam-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.unifi-cam-meta strong {
+  font-size: var(--body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unifi-cam-meta span {
+  font-size: var(--tiny);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unifi-cam-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: auto;
+}
+
+.unifi-protect-link {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--small-radius);
+  border: 1px solid var(--brand);
+  background: #edf4fb;
+  color: var(--brand);
+  font-size: var(--small);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--duration) ease-out, color var(--duration) ease-out;
+}
+
+.unifi-protect-link:hover {
+  background: var(--brand);
+  color: #fff;
+}
+
+.unifi-protect-link svg {
+  width: 16px;
+  height: 16px;
+}
+

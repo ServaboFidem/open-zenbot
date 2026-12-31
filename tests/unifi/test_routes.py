@@ -34,6 +34,8 @@ async def test_unifi_routes_key_settings_events_and_non_echo(vault, ledger):
             return httpx.Response(200, json={"data": [{}]})
         if req.url.path == "/proxy/protect/integration/v1/cameras":
             return httpx.Response(200, json=[{"id": "db1", "name": "Front Door", "featureFlags": {"isDoorbell": True}}])
+        if req.url.path == "/proxy/protect/integration/v1/cameras/db1/snapshot":
+            return httpx.Response(200, content=b"\xff\xd8\xff\xe0img", headers={"content-type": "image/jpeg"})
         return httpx.Response(404)
 
     svc = UniFiService(vault, ledger, env={}, transport=httpx.MockTransport(handler))
@@ -65,6 +67,14 @@ async def test_unifi_routes_key_settings_events_and_non_echo(vault, ledger):
         assert probe["network_ok"] is True and probe["protect_ok"] is True and probe["doorbell_count"] == 1
         refreshed = (await c.post("/unifi/refresh", json={})).json()
         assert refreshed["snapshot"]["devices_online"] == 1
+
+        # Camera snapshot proxy
+        snap_res = await c.get("/unifi/cameras/db1/snapshot")
+        assert snap_res.status_code == 200
+        assert snap_res.content == b"\xff\xd8\xff\xe0img"
+        assert snap_res.headers["content-type"].startswith("image/jpeg")
+        assert snap_res.headers["cache-control"] == "no-store"
+        assert (await c.get("/unifi/cameras/missing/snapshot")).status_code == 404
 
         # Test alert + mark read
         ev = (await c.post("/unifi/test-alert", json={})).json()["event"]
