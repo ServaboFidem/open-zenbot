@@ -960,6 +960,37 @@ async def test_the_loop_starts_nothing_when_neither_is_waiting(d, monkeypatch):
     assert stub.passes == 0
 
 
+async def test_the_loop_checks_prompt_tuner_waiting_off_the_event_loop(d, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(dream_mod, "TICK_S", 0.02)
+    threads: list[int] = []
+
+    class Watcher:
+        def ready(self):
+            return True
+
+        def waiting(self):
+            threads.append(threading.get_ident())
+            return 0
+
+    d.dreamer.prompt_tuner = Watcher()
+    d.dreamer.report_idle(600)
+    stop = asyncio.Event()
+    loop = asyncio.ensure_future(d.dreamer.run(stop))
+
+    async def checked():
+        while not threads:
+            await asyncio.sleep(0.01)
+
+    try:
+        await asyncio.wait_for(checked(), 5.0)
+    finally:
+        stop.set()
+        await asyncio.wait_for(loop, 1.0)
+    assert threading.get_ident() not in threads
+
+
 class SwitchedTuner(StubTuner):
     """A tuner whose model call hangs until it is cancelled; `on` is its switch."""
 

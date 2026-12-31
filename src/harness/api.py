@@ -638,6 +638,8 @@ class Harness:
                 model=self._prompt_tuner_model,
                 clean=self._tuner_clean,
                 ledger=self.ledger,
+                servers=self.catalog.mcps,
+                group_of=self.tools.group_of,
             )
         if self.dreamer is None:  # once: a rebind keeps it, and what it asks for is read from the harness at call time
             self.dreamer = Dreamer(vault_root=c.vault_root, marks=DreamMarks(ledger_path_for(c.vault_root) / "dreams.json"),

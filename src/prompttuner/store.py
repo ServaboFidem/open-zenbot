@@ -16,6 +16,7 @@ import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Collection
 from typing import Any
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from src.vault_settings import prompt_tuner_dir, settings_dir
 
 SETTINGS_FILE = "prompttuner.json"
 PENDING_MAX = 20
+SERVER_PENDING_MAX = 5
 TITLE_MAX = 100
 REASON_MAX = 300
 ADDITION_MAX = 1000
@@ -72,6 +74,12 @@ def fingerprint(bot_id: str, addition: str) -> str:
     return hashlib.sha256(f"{bot_id}\0{norm}".encode("utf-8")).hexdigest()[:24]
 
 
+def server_fingerprint(bot_id: str, server: str) -> str:
+    """Stable hash of `(bot_id, server)`: a server card is the same card whatever instruction it carries.
+    The name is hashed as is, since the config and catalog keep `Docs` and `docs` apart."""
+    return hashlib.sha256(f"{bot_id}\0server\0{server}".encode("utf-8")).hexdigest()[:24]
+
+
 def append_addition(current_instructions: str, addition: str) -> str:
     """Deterministically append an approved addition without deleting existing instructions or duplicating it."""
     base = (current_instructions or "").rstrip()
@@ -117,6 +125,7 @@ class PromptTunerState:
         self._attempts: dict[str, int] = {}  # conversation -> failed tries at its next batch, in a row
         self._batches_by_day: dict[str, int] = {}
         self._suggestions_by_day: dict[str, int] = {}
+        self._server_suggestions_by_day: dict[str, int] = {}
         self.pause_until: str = ""
         self.last_pass_at: str = ""
         self.error: str = ""
@@ -136,6 +145,7 @@ class PromptTunerState:
             attempts = {str(k): int(v) for k, v in d.get("attempts", {}).items() if _whole(v)}
             batches = {str(k): int(v) for k, v in d.get("batches_by_day", {}).items() if _whole(v)}
             suggs = {str(k): int(v) for k, v in d.get("suggestions_by_day", {}).items() if _whole(v)}
+            server_suggs = {str(k): int(v) for k, v in d.get("server_suggestions_by_day", {}).items() if _whole(v)}
             known = {str(k): str(v) for k, v in d.get("known", {}).items() if v in ("suggested", "approved", "rejected")}
             pause_until = str(d.get("pause_until") or "")
             last_pass_at = str(d.get("last_pass_at") or "")
@@ -150,6 +160,7 @@ class PromptTunerState:
         self._attempts = attempts
         self._batches_by_day = batches
         self._suggestions_by_day = suggs
+        self._server_suggestions_by_day = server_suggs
         self.known = known
         self.pause_until = pause_until
         self.last_pass_at = last_pass_at
@@ -163,6 +174,7 @@ class PromptTunerState:
                 "attempts": self._attempts,
                 "batches_by_day": self._batches_by_day,
                 "suggestions_by_day": self._suggestions_by_day,
+                "server_suggestions_by_day": self._server_suggestions_by_day,
                 "pause_until": self.pause_until,
                 "last_pass_at": self.last_pass_at,
                 "error": self.error,
@@ -206,6 +218,15 @@ class PromptTunerState:
             self._suggestions_by_day = {day: self._suggestions_by_day.get(day, 0) + 1}
             self._save()
 
+    def server_suggestions_today(self, day: str) -> int:
+        with self._lock:
+            return self._server_suggestions_by_day.get(day, 0)
+
+    def inc_server_suggestions(self, day: str) -> None:
+        with self._lock:
+            self._server_suggestions_by_day = {day: self._server_suggestions_by_day.get(day, 0) + 1}
+            self._save()
+
     def is_known(self, fp: str) -> bool:
         with self._lock:
             return fp in self.known
@@ -243,6 +264,12 @@ class PromptSuggestion:
     fingerprint: str
     conversation_id: str
     created_at: str
+    mcp: str = ""
+    source: str = ""  # "evidence" | "judgement" for server cards
+
+    @property
+    def is_server(self) -> bool:
+        return bool(self.mcp)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -261,6 +288,8 @@ class PromptSuggestion:
             fingerprint=str(d["fingerprint"]),
             conversation_id=str(d.get("conversation_id", "")),
             created_at=str(d.get("created_at", "")),
+            mcp=str(d.get("mcp") or ""),
+            source=str(d.get("source") or ""),
         )
 
 
@@ -291,8 +320,13 @@ class PromptSuggestionStore:
             out.sort(key=lambda s: s.created_at, reverse=True)
             return out
 
-    def count(self) -> int:
-        return len(self.list())
+    def count(self, kind: str | None = None) -> int:
+        items = self.list()
+        if kind == "prompt":
+            items = [s for s in items if not s.is_server]
+        elif kind == "server":
+            items = [s for s in items if s.is_server]
+        return len(items)
 
     def get(self, suggestion_id: str) -> PromptSuggestion | None:
         path = self._path(suggestion_id)
@@ -316,9 +350,13 @@ class PromptSuggestionStore:
         addition: str,
         current_instructions: str,
         conversation_id: str,
+        mcp: str = "",
+        source: str = "",
     ) -> PromptSuggestion:
+        if not addition.strip() and not mcp:
+            raise ValueError("a prompt suggestion needs an addition")
         sid = uuid4().hex[:16]
-        fp = fingerprint(bot_id, addition)
+        fp = server_fingerprint(bot_id, mcp) if mcp else fingerprint(bot_id, addition)
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         item = PromptSuggestion(
             id=sid,
@@ -332,6 +370,8 @@ class PromptSuggestionStore:
             fingerprint=fp,
             conversation_id=conversation_id,
             created_at=now,
+            mcp=mcp,
+            source=source,
         )
         with self._lock:
             _replace_file(self.dir / f"{sid}.json", item.to_dict())
@@ -349,8 +389,11 @@ class PromptSuggestionStore:
                 return False
 
 
-def clean_suggestions(raw: Any, *, max_items: int = 2) -> list[dict[str, str]]:
-    """Validate and sanitize the JSON answer from the PromptTuner model."""
+def clean_suggestions(raw: Any, *, max_items: int = 2, servers: Collection[str] = ()) -> list[dict[str, str]]:
+    """Validate and sanitize the JSON answer from the PromptTuner model.
+
+    An item naming an `mcp` is kept only when that server was offered; its addition may then be empty.
+    """
     if not isinstance(raw, dict):
         raise ValueError("answer is not a JSON object")
     items = raw.get("suggestions")
@@ -366,6 +409,14 @@ def clean_suggestions(raw: Any, *, max_items: int = 2) -> list[dict[str, str]]:
         title = _clean_single_line(item.get("title"), TITLE_MAX)
         reason = _clean_single_line(item.get("reason"), REASON_MAX)
         addition = _clean_multiline(item.get("addition"), ADDITION_MAX)
+        mcp = item.get("mcp")
+        if isinstance(mcp, str) and mcp.strip():
+            mcp = mcp.strip()
+            if not (title and reason) or mcp not in servers or f"mcp:{mcp}" in seen:
+                continue
+            seen.add(f"mcp:{mcp}")
+            out.append({"title": title, "reason": reason, "addition": addition or "", "mcp": mcp})
+            continue
         if not (title and reason and addition):
             continue
         key = " ".join(addition.casefold().split())

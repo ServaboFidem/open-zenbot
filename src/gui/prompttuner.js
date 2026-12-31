@@ -1,7 +1,17 @@
 // Pure helpers and API client for PromptTuner (approval-gated bot prompt refinements while ZenBot dreams).
 
 export const PROMPT_TUNER_PRIVACY =
-  'Reads the messages you typed in quiet one-to-one bot conversations along with that bot\u2019s current instructions (filtered for secrets) using PromptTuner\u2019s model or your dreaming model. No bot prompt is ever changed until you review and approve a suggestion below.';
+  'Reads the messages you typed in quiet one-to-one bot conversations along with that bot\u2019s current instructions (filtered for secrets), and counts from the activity log which servers each bot used, using PromptTuner\u2019s model or your dreaming model. No bot prompt or server list is ever changed until you review and approve a suggestion below.';
+
+export function serverCardLine(item) {
+  return item?.mcp ? `Adds server: ${item.mcp}` : '';
+}
+
+export function serverSourceLine(item) {
+  if (item?.source === 'evidence') return 'From your usage';
+  if (item?.source === 'judgement') return 'From your conversations';
+  return '';
+}
 
 export function promptTunerApi(call) {
   const enc = encodeURIComponent;
@@ -34,8 +44,13 @@ export function promptTunerStatusLine(status) {
   } else {
     parts.push('No pending suggestions');
   }
-  if (status.waiting > 0) {
-    parts.push(`${status.waiting} quiet ${status.waiting === 1 ? 'conversation' : 'conversations'} waiting`);
+  const servers = status.waiting_servers > 0 ? status.waiting_servers : 0;
+  const quiet = (status.waiting || 0) - servers;
+  if (quiet > 0) {
+    parts.push(`${quiet} quiet ${quiet === 1 ? 'conversation' : 'conversations'} waiting`);
+  }
+  if (servers > 0) {
+    parts.push(`${servers} server ${servers === 1 ? 'suggestion' : 'suggestions'} ready`);
   }
   if (status.last_pass_at) {
     parts.push(`last checked ${status.last_pass_at.replace('T', ' ').slice(0, 16)} UTC`);

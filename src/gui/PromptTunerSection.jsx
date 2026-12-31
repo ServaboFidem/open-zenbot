@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Field, Textarea } from '@fluentui/react-components';
 import { anchorId } from './settings-index';
-import { PROMPT_TUNER_PRIVACY, promptTunerErrorLine, promptTunerStatusLine } from './prompttuner.js';
+import { PROMPT_TUNER_PRIVACY, promptTunerErrorLine, promptTunerStatusLine, serverCardLine, serverSourceLine } from './prompttuner.js';
 import { createLatest } from './skilltuner.js';
 
 const POLL_MS = 10000;
@@ -65,16 +65,16 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
     }
   }
 
-  async function approve(item) {
+  async function approve(item, serverOnly = false) {
     setError('');
     setBusyId(item.id);
     try {
       const edited = drafts[item.id];
-      const res = await api.promptTuner.approve(item.id, edited !== undefined ? edited : item.addition);
+      const res = await api.promptTuner.approve(item.id, serverOnly ? '' : edited !== undefined ? edited : item.addition);
       latest.bump();
       setSuggestions(list => (list || []).filter(x => x.id !== item.id));
       if (res?.bot && onBotUpdated) onBotUpdated(res.bot);
-      notify(`Updated ${item.bot_name}'s prompt`);
+      notify(item.mcp ? `Updated ${item.bot_name}` : `Updated ${item.bot_name}'s prompt`);
       refresh();
     } catch (e) {
       setError(e?.message || 'Could not apply prompt tweak.');
@@ -139,12 +139,17 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
               {suggestions.map(s => {
                 const draft = drafts[s.id] !== undefined ? drafts[s.id] : s.addition;
                 const busy = busyId === s.id;
+                const isServer = Boolean(s.mcp);
+                const cleared = !draft.trim();
+                const sourceLine = serverSourceLine(s);
                 return (
                   <article className="resource-row od-stack" key={s.id}>
                     <div className="od-row">
                       <Badge appearance="tint" color="brand" size="small">{s.bot_name}</Badge>
                       <strong className="od-fill">{s.title}</strong>
                     </div>
+                    {isServer && <p className="quiet-label">{serverCardLine(s)}</p>}
+                    {isServer && sourceLine && <p className="quiet-label">{sourceLine}</p>}
                     <p>{s.reason}</p>
                     <Field label="Proposed addition (editable before approval)">
                       <Textarea
@@ -161,17 +166,26 @@ export function PromptTunerSection({ ctx, onBotUpdated }) {
                         <p className="quiet-label">Current instructions</p>
                         <pre className="full-text">{s.current_instructions || '(none)'}</pre>
                         <p className="quiet-label">After approval</p>
-                        <pre className="full-text">{s.current_instructions ? `${s.current_instructions.trimEnd()}\n\n${draft.trim()}` : draft.trim()}</pre>
+                        <pre className="full-text">{cleared ? 'No change to the prompt' : s.current_instructions ? `${s.current_instructions.trimEnd()}\n\n${draft.trim()}` : draft.trim()}</pre>
                       </div>
                     </details>
                     <div className="od-row">
                       <Button
                         appearance="primary"
-                        disabled={!online || busy || !s.bot_exists || !draft.trim()}
+                        disabled={!online || busy || !s.bot_exists || (cleared && !isServer)}
                         onClick={() => approve(s)}
                       >
                         {busy ? 'Applying…' : 'Approve & apply'}
                       </Button>
+                      {isServer && (
+                        <Button
+                          appearance="outline"
+                          disabled={!online || busy || !s.bot_exists}
+                          onClick={() => approve(s, true)}
+                        >
+                          Add server only
+                        </Button>
+                      )}
                       <Button
                         appearance="outline"
                         disabled={!online || busy}
