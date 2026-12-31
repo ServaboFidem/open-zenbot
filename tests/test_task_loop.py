@@ -771,3 +771,22 @@ async def test_session_start_records_the_routed_mcps(ledger: Ledger, tmp_path: P
     s = await loop.run(Bot(name="B", role="r", id="b"), "go")
     start = ledger.tail(kind="session", session_id=s.id)[0]
     assert start.data["event"] == "start" and start.data["routed_mcps"] == ["exa"]
+
+
+async def test_a_tool_call_records_its_server_even_if_the_tool_is_dropped_mid_call(ledger: Ledger, tmp_path: Path):
+    provider = ScriptedProvider([
+        completion(calls=[("c1", "exa.search", {}), ("c2", "plain", {})]),
+        completion("done"),
+    ])
+    loop = make_loop(provider, ledger, tmp_path)
+    obj = {"type": "object", "properties": {}}
+
+    def search():
+        loop.tools.unregister("exa.search")  # a reconnect can swap the registry while the call is out
+        return "ok"
+
+    loop.tools.register("exa.search", "s", obj, search, group="exa")
+    loop.tools.register("plain", "p", obj, lambda: "ok")
+    s = await loop.run(Bot(name="B", role="r", id="b"), "go")
+    groups = {e.data["tool"]: e.data["group"] for e in ledger.tail(kind="tool_call", session_id=s.id)}
+    assert groups == {"exa.search": "exa", "plain": None}

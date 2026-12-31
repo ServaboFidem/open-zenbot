@@ -978,10 +978,16 @@ async def test_the_loop_checks_prompt_tuner_waiting_off_the_event_loop(d, monkey
     d.dreamer.report_idle(600)
     stop = asyncio.Event()
     loop = asyncio.ensure_future(d.dreamer.run(stop))
-    while not threads:
-        await asyncio.sleep(0.01)
-    stop.set()
-    await asyncio.wait_for(loop, 1.0)
+
+    async def checked():
+        while not threads:
+            await asyncio.sleep(0.01)
+
+    try:
+        await asyncio.wait_for(checked(), 5.0)
+    finally:
+        stop.set()
+        await asyncio.wait_for(loop, 1.0)
     assert threading.get_ident() not in threads
 
 

@@ -19,6 +19,7 @@ from src.memory.dream import DreamSettings
 from src.memory.ledger import Kind, Ledger
 from src.prompttuner.evidence import Usage, evidence_reason
 from src.prompttuner.store import (
+    ADDITION_MAX,
     PromptSuggestionStore,
     PromptTunerSettings,
     PromptTunerState,
@@ -366,6 +367,10 @@ def test_server_card_fingerprint_ignores_the_instruction(tmp_path: Path):
     assert store.count("prompt") == 1 and store.count() == 3
 
 
+def test_server_fingerprint_keeps_names_that_differ_by_case_apart():
+    assert server_fingerprint("designer", "Docs") != server_fingerprint("designer", "docs")
+
+
 def test_empty_addition_only_for_server_cards(tmp_path: Path):
     store = PromptSuggestionStore(tmp_path / "vault")
     card = _add(store, mcp="pexels", source="judgement", addition="")
@@ -622,6 +627,18 @@ def test_evidence_waiting_is_zero_while_disabled_without_reading_the_ledger(tmp_
     assert tuner.evidence_waiting() == 0 and reads == []
 
 
+async def test_tune_reads_no_ledger_when_the_guard_is_already_closed(tmp_path: Path):
+    provider = _FakeProvider(DRAFT)
+    tuner = _server_tuner(tmp_path, provider)
+    _log_sessions(tuner.ledger, "designer", "pexels")
+    before = len(list(tuner.ledger.iter()))
+    reads: list[float] = []
+    tuner._read_window = lambda now: reads.append(now)  # type: ignore[method-assign]
+    counts = await tuner.tune(may_go=lambda: False, guarded=lambda coro: coro)
+    assert reads == [] and provider.calls == [] and not any(counts.values())
+    assert len(list(tuner.ledger.iter())) == before
+
+
 async def test_server_use_lines_are_capped_in_both_prompts(tmp_path: Path):
     long_use = "Does everything. " * 40
     big = CatalogEntry(kind="mcp", name="pexels", use=long_use, inputs=["photos_search"], ref="pexels")
@@ -707,6 +724,17 @@ async def test_approve_server_card_with_empty_instruction_adds_server_only(tmp_p
     assert r.status_code == 200
     assert bot.mcps == ["pexels"] and bot.instructions == "Make it nice."
     assert h.prompt_suggestions.get(card.id) is None
+
+
+@pytest.mark.parametrize("edit", ["x" * (ADDITION_MAX + 1), "Use it.\x07"])
+async def test_approve_server_card_with_an_invalid_edit_is_422_and_keeps_the_card(tmp_path: Path, edit: str):
+    h, bot, app, _ = _server_app(tmp_path)
+    card = _server_card(h, bot)
+    async with _client(app) as c:
+        r = await c.post(f"/prompttuner/suggestions/{card.id}/approve", json={"addition": edit})
+    assert r.status_code == 422
+    assert bot.mcps == [] and bot.instructions == "Make it nice."
+    assert h.prompt_suggestions.get(card.id) is not None
 
 
 async def test_approve_server_card_when_already_listed_appends_only(tmp_path: Path):

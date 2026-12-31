@@ -59,6 +59,15 @@ def test_ignores_old_lines_null_routes_and_unknown_tools():
     assert usage == {("designer", "pexels"): Usage(2, 1)}
 
 
+def test_recorded_group_wins_over_the_current_registry():
+    renamed = call("a", "pexels.old_search")
+    renamed.data["group"] = "pexels"
+    builtin = call("b", "exa.search")
+    builtin.data["group"] = None
+    w = read_window([renamed, builtin], SINCE, lambda tool: "exa" if tool == "exa.search" else None)
+    assert w.used == {"a": {"pexels"}}
+
+
 def test_unparseable_ts_skipped_and_naive_since_ok():
     bad = Entry("x", "garbage", "session", "designer", "x", {"event": "start", "routed_mcps": ["p"]})
     w = read_window([bad, start("a", ["p"])], SINCE, group_of)

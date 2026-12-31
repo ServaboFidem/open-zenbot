@@ -75,8 +75,9 @@ def fingerprint(bot_id: str, addition: str) -> str:
 
 
 def server_fingerprint(bot_id: str, server: str) -> str:
-    """Stable hash of `(bot_id, server)`: a server card is the same card whatever instruction it carries."""
-    return hashlib.sha256(f"{bot_id}\0server\0{server.casefold().strip()}".encode("utf-8")).hexdigest()[:24]
+    """Stable hash of `(bot_id, server)`: a server card is the same card whatever instruction it carries.
+    The name is hashed as is, since the config and catalog keep `Docs` and `docs` apart."""
+    return hashlib.sha256(f"{bot_id}\0server\0{server}".encode("utf-8")).hexdigest()[:24]
 
 
 def append_addition(current_instructions: str, addition: str) -> str:

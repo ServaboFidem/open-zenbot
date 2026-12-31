@@ -62,7 +62,10 @@ def read_window(
                 )
         elif e.kind == "tool_call" and data.get("ok"):
             tool = data.get("tool")
-            group = group_of(tool) if isinstance(tool, str) else None
+            if "group" in data:  # the server as recorded when the call ran
+                group = data["group"]
+            else:  # an entry from before calls recorded it: ask the current registry
+                group = group_of(tool) if isinstance(tool, str) else None
             if group:
                 window.used.setdefault(e.session_id, set()).add(group)
     return window

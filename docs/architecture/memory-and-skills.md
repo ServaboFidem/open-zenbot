@@ -560,7 +560,8 @@ suggestion in Settings > Memory > Prompt refinements.
     `BATCHES_PER_DAY`/`SUGGESTIONS_PER_DAY` or a full prompt queue do not stop it). It reads the ledger from the last
     `EVIDENCE_DAYS = 30` days (`read_window`, off the event loop via `asyncio.to_thread`). Per bot and server,
     `offered` is the sessions whose `routed_mcps` include it and `used` those with at least one `ok` `tool_call` whose
-    `group_of(tool)` is that server. A candidate needs `used >= EVIDENCE_MIN_USED` (5) and `used / offered >=
+    recorded `group` is that server
+    (entries from before `group` was recorded fall back to `group_of(tool)`). A candidate needs `used >= EVIDENCE_MIN_USED` (5) and `used / offered >=
     EVIDENCE_MIN_SHARE` (0.5), most-used first. The reason is deterministic (`evidence_reason`: "Routed into N of
     {bot}'s tasks in the last 30 days; used in M."). One model call per candidate drafts `{"addition": ...}` from only
     the bot's name, role and current instructions (through `_tuner_clean`) and the server's name, `use` line and tool

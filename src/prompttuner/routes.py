@@ -133,7 +133,9 @@ def prompttuner_router(h: Any, *, persist_bot: Any) -> APIRouter:
             addition = item.addition
             if body.addition is not None:
                 cleaned = _clean_multiline(body.addition, ADDITION_MAX)
-                if not cleaned and not item.is_server:
+                # Only a server card may be approved blank (add the server, no instruction); any other edit that
+                # does not validate is refused, so the owner's text is never dropped silently.
+                if not cleaned and not (item.is_server and not body.addition.strip()):
                     raise HTTPException(422, f"Proposed addition must be 1 to {ADDITION_MAX} characters of plain text.")
                 addition = cleaned or ""
             previous = bot.instructions

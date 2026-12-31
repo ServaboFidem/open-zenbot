@@ -562,6 +562,7 @@ class TaskLoop:
                 return rejected
         # logged before the call runs, so a watcher sees a slow search or crawl while it is happening
         self.ledger.append(Kind.tool_start, bot.id, session.id, tool=call.name, arguments=call.arguments, step=session.steps)
+        group = self.tools.group_of(call.name)  # read before the call: a reconnect can swap the registry meanwhile
         token = current_call.set((bot.id, session.id))
         try:
             with span("tool.run", call.name) as s, \
@@ -575,7 +576,7 @@ class TaskLoop:
         session.calls.append(record_call(call.name, call.arguments))
         self.ledger.append(
             Kind.tool_call, bot.id, session.id, tool=call.name, arguments=call.arguments,
-            ok=result.ok, error=result.error, output=result.output[:4000],
+            ok=result.ok, error=result.error, output=result.output[:4000], group=group,
         )
         return result.as_content()
 

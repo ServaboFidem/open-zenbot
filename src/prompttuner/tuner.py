@@ -302,6 +302,8 @@ class PromptTuner:
         if tuner is None or chosen is None:
             return counts
         provider, model_id = chosen
+        if not may_go():  # switched off or busy: no ledger scan and no pass entries
+            return counts
 
         self.ledger.append(Kind.prompttuner, "", "", event="pass_start", manual=manual)
         error = ""
