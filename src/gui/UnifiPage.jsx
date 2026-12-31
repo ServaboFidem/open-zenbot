@@ -7,17 +7,23 @@ import {
   Open24Regular,
 } from '@fluentui/react-icons';
 import {
+  DEVICE_FILTER_MIN,
   UNIFI_LIVE_POLL_MS,
+  activeDeviceFilter,
   buildStepChartPaths,
   channelLabel,
   deviceKindLabel,
   errorLine,
+  fleetUpdateStatus,
   formatAlertTime,
   formatBitrate,
   formatBytes,
   formatUptime,
+  liveState,
   protectCameraUrl,
   scheduleSerialPoll,
+  totalTraffic,
+  updateStatus,
   watcherLabel,
 } from './unifi.js';
 import './unifi.css';
@@ -108,6 +114,7 @@ const CAMERA_THUMB_POLL_MS = 30000;
 function CameraThumb({ api, online, camera, refreshKey }) {
   const [src, setSrc] = useState('');
   const [state, setState] = useState('loading'); // loading | ready | error
+  const [takenAt, setTakenAt] = useState('');
 
   useEffect(() => {
     if (!online || !camera?.id || typeof api?.unifi?.cameraSnapshot !== 'function') {
@@ -130,11 +137,12 @@ function CameraThumb({ api, online, camera, refreshKey }) {
           if (prev) URL.revokeObjectURL(prev);
           return nextUrl;
         });
+        setTakenAt(new Date().toISOString());
         setState('ready');
       })
       .catch(err => {
         if (!alive || err?.name === 'AbortError') return;
-        setState(prev => (prev === 'ready' ? 'ready' : 'error'));
+        setState('error');
       });
 
     return () => {
@@ -148,11 +156,13 @@ function CameraThumb({ api, online, camera, refreshKey }) {
   }, [src]);
 
   const connected = camera.state === 'connected' || camera.state === 'online';
+  // Keep the last picture when a refresh fails or we go offline, but say it is old.
+  const stale = Boolean(src) && state !== 'ready';
 
   return (
     <div className="unifi-cam-thumb">
       {src ? (
-        <img src={src} alt={`${camera.name} snapshot`} />
+        <img src={src} alt={`${camera.name} snapshot${stale ? ' (stale)' : ''}`} />
       ) : (
         <div className="unifi-cam-placeholder">
           <TopoIcon kind="camera" />
@@ -166,6 +176,7 @@ function CameraThumb({ api, online, camera, refreshKey }) {
         </span>
         {camera.is_doorbell && <span className="unifi-cam-pill doorbell">Doorbell</span>}
       </div>
+      {stale && <span className="unifi-cam-pill stale">Stale · from {formatAlertTime(takenAt)}</span>}
     </div>
   );
 }
@@ -174,38 +185,43 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
   const [tab, setTab] = useState('network');
   const [eventsData, setEventsData] = useState(null);
   const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
+  // One slot per operation, so one succeeding never hides another's failure.
+  const [errors, setErrors] = useState({});
   const [deviceFilter, setDeviceFilter] = useState('all');
   const [thumbTick, setThumbTick] = useState(0);
   const [camTicks, setCamTicks] = useState({});
 
+  const setErrorFor = useCallback((op, message) => {
+    setErrors(prev => ((prev[op] || '') === message ? prev : { ...prev, [op]: message }));
+  }, []);
+
   const loadEvents = useCallback(async () => {
     if (!online) return;
     try {
-      setError('');
       setEventsData(await api.unifi.events({ limit: 50 }));
+      setErrorFor('alerts', '');
     } catch (e) {
-      setError(errorLine(e));
+      setErrorFor('alerts', errorLine(e));
     }
-  }, [api, online]);
+  }, [api, online, setErrorFor]);
 
   const pullSnapshot = useCallback(async ({ silent = false } = {}) => {
     if (!online || !status?.active) return;
     if (!silent) setBusy('refresh');
     try {
       await api.unifi.refresh();
+      setErrorFor('refresh', '');
       await Promise.all([onRefreshStatus?.(), loadEvents()]);
       if (!silent) {
         setThumbTick(t => t + 1);
-        setError('');
         notify?.('UniFi telemetry refreshed');
       }
     } catch (e) {
-      if (!silent) setError(errorLine(e));
+      setErrorFor('refresh', errorLine(e));
     } finally {
       if (!silent) setBusy('');
     }
-  }, [api, online, status?.active, onRefreshStatus, loadEvents, notify]);
+  }, [api, online, status?.active, onRefreshStatus, loadEvents, notify, setErrorFor]);
 
   useEffect(() => { loadEvents(); }, [loadEvents]);
 
@@ -227,19 +243,21 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
   async function markRead(id) {
     try {
       await api.unifi.markRead(id);
+      setErrorFor('dismiss', '');
       await Promise.all([onRefreshStatus?.(), loadEvents()]);
     } catch (e) {
-      setError(errorLine(e));
+      setErrorFor('dismiss', errorLine(e));
     }
   }
 
   async function markAllRead() {
     try {
       await api.unifi.markAllRead();
+      setErrorFor('dismiss', '');
       await Promise.all([onRefreshStatus?.(), loadEvents()]);
       notify?.('All UniFi alerts marked read');
     } catch (e) {
-      setError(errorLine(e));
+      setErrorFor('dismiss', errorLine(e));
     }
   }
 
@@ -255,20 +273,20 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
 
   const chart = useMemo(() => buildStepChartPaths(history, 320, 76), [history]);
 
+  const shownFilter = activeDeviceFilter(devices, deviceFilter);
   const filteredDevices = useMemo(() => {
-    if (deviceFilter === 'all') return devices;
-    return devices.filter(d => d.kind === deviceFilter);
-  }, [devices, deviceFilter]);
+    if (shownFilter === 'all') return devices;
+    return devices.filter(d => d.kind === shownFilter);
+  }, [devices, shownFilter]);
 
-  const totalBytes = useMemo(() => {
-    if (!wan) return null;
-    if (wan.rx_bytes === null && wan.tx_bytes === null) return null;
-    return Number(wan.rx_bytes || 0) + Number(wan.tx_bytes || 0);
-  }, [wan]);
+  const totalBytes = totalTraffic(wan);
+  const live = liveState({ online, snap, failed: Boolean(errors.refresh) });
+  const networkUpdate = updateStatus(consoleInfo?.network_up_to_date);
+  const osUpdate = updateStatus(consoleInfo?.os_up_to_date);
+  const deviceUpdate = fleetUpdateStatus(snap);
 
   const consoleName = consoleInfo?.name || snap?.site_name || status?.host || 'UniFi Console';
   const gatewayIp = consoleInfo?.gateway_ip || status?.host || '—';
-  const updatable = snap?.devices_updatable ?? 0;
   const wiredCount = topo?.clients_wired ?? 0;
   const wifiCount = topo?.clients_wireless ?? 0;
   const knownSplit = wiredCount + wifiCount;
@@ -316,7 +334,9 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
         {unread > 0 && <Badge appearance="tint" color="warning">{unread} unread</Badge>}
       </div>
 
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {errors.refresh && <p className="form-error" role="alert">Live telemetry did not refresh: {errors.refresh}</p>}
+      {errors.alerts && <p className="form-error" role="alert">Alerts did not load: {errors.alerts}</p>}
+      {errors.dismiss && <p className="form-error" role="alert">Alerts were not marked read: {errors.dismiss}</p>}
 
       <TabList
         selectedValue={tab}
@@ -340,9 +360,9 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
             <div className="unifi-console-head">
               <span className="unifi-console-icon"><GatewayGraphic /></span>
               <span className="unifi-console-title" title={consoleName}>{consoleName}</span>
-              <span className="unifi-live-badge">
+              <span className={`unifi-live-badge ${live === 'Live' || live === 'Connecting' ? '' : 'stale'}`}>
                 <span className="unifi-live-dot" aria-hidden="true" />
-                {snap ? 'Live' : 'Connecting'}
+                {live}
               </span>
             </div>
 
@@ -385,24 +405,18 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
               {consoleInfo?.network_version && (
                 <div className="unifi-kv">
                   <span className="unifi-kv-label">Network {consoleInfo.network_version}</span>
-                  <span className={`unifi-kv-val ${consoleInfo.network_up_to_date === false ? 'warn' : 'ok'}`}>
-                    {consoleInfo.network_up_to_date === false ? 'Update available' : 'Up to date'}
-                  </span>
+                  <span className={`unifi-kv-val ${networkUpdate.tone}`}>{networkUpdate.text}</span>
                 </div>
               )}
               {consoleInfo?.os_version && (
                 <div className="unifi-kv">
                   <span className="unifi-kv-label">UniFi OS {consoleInfo.os_version}</span>
-                  <span className={`unifi-kv-val ${consoleInfo.os_up_to_date === false ? 'warn' : 'ok'}`}>
-                    {consoleInfo.os_up_to_date === false ? 'Update available' : 'Up to date'}
-                  </span>
+                  <span className={`unifi-kv-val ${osUpdate.tone}`}>{osUpdate.text}</span>
                 </div>
               )}
               <div className="unifi-kv">
                 <span className="unifi-kv-label">Devices</span>
-                <span className={`unifi-kv-val ${updatable > 0 ? 'warn' : 'ok'}`}>
-                  {!snap ? '—' : updatable > 0 ? `${updatable} update${updatable === 1 ? '' : 's'}` : 'Up to date'}
-                </span>
+                <span className={`unifi-kv-val ${deviceUpdate.tone}`}>{deviceUpdate.text}</span>
               </div>
             </div>
 
@@ -444,7 +458,7 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
               <span className="unifi-isp-pct">
                 {wan?.availability_pct !== null && wan?.availability_pct !== undefined
                   ? `${wan.availability_pct}%`
-                  : (wan?.status === 'ok' ? '100%' : '—')}
+                  : '—'}
               </span>
             </div>
 
@@ -471,7 +485,7 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
             </div>
 
             <div className="unifi-chart-wrap" aria-label="Live throughput chart">
-              {chart.rxLine ? (
+              {chart.rxLine || chart.txLine ? (
                 <svg className="unifi-chart-svg" viewBox="0 0 320 76" preserveAspectRatio="none" role="img" aria-label="Download and upload throughput over time">
                   <defs>
                     <linearGradient id="unifiRxGrad" x1="0" y1="0" x2="0" y2="1">
@@ -556,7 +570,7 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
                 <h2>Network devices</h2>
                 <span className="section-count">{filteredDevices.length}</span>
               </div>
-              {devices.length > 2 && (
+              {devices.length >= DEVICE_FILTER_MIN && (
                 <div className="unifi-filter-row" role="tablist" aria-label="Filter devices">
                   {[
                     ['all', `All (${devices.length})`],
@@ -568,8 +582,8 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
                       key={k}
                       type="button"
                       role="tab"
-                      aria-selected={deviceFilter === k}
-                      className={`unifi-filter-chip ${deviceFilter === k ? 'active' : ''}`}
+                      aria-selected={shownFilter === k}
+                      className={`unifi-filter-chip ${shownFilter === k ? 'active' : ''}`}
                       onClick={() => setDeviceFilter(k)}
                     >
                       {label}
@@ -577,8 +591,15 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
                   ))}
                 </div>
               )}
-              {!snap && online ? (
+              {snap && devices.length < snap.devices_total && (
+                <p>Listing the first {devices.length} of {snap.devices_total} devices. Totals include all of them.</p>
+              )}
+              {live === 'Connecting' ? (
                 <Spinner size="tiny" label="Loading network devices…" />
+              ) : !snap ? (
+                <div className="list-panel">
+                  <div className="resource-row"><p>Network devices are unavailable right now.</p></div>
+                </div>
               ) : filteredDevices.length === 0 ? (
                 <div className="list-panel">
                   <div className="resource-row"><p>No adopted network devices reported yet.</p></div>
@@ -709,8 +730,12 @@ export default function UnifiPage({ api, online, status, onRefreshStatus, onAskE
               </Button>
             )}
           </div>
-          {!eventsData && online ? (
+          {!eventsData && online && !errors.alerts ? (
             <Spinner size="tiny" label="Loading alerts…" />
+          ) : !eventsData ? (
+            <div className="list-panel">
+              <div className="resource-row"><p>Alerts are unavailable right now.</p></div>
+            </div>
           ) : events.length === 0 ? (
             <div className="list-panel">
               <div className="resource-row"><p>No doorbell rings or UniFi alerts recorded yet.</p></div>

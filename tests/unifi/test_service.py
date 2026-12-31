@@ -208,3 +208,56 @@ async def test_watcher_transitions_to_watching_before_any_frame_arrives(vault: P
     assert closed.is_set()
     assert svc.watcher_state == "off"
     svc.unsubscribe(q)
+
+
+def _snapshot_service(vault: Path, ledger, uplink: dict, before_reply=None) -> UniFiService:
+    async def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        if path == "/proxy/network/integration/v1/sites":
+            return httpx.Response(200, json={"data": [{"id": "s1", "name": "Home"}]})
+        if path == "/proxy/network/integration/v1/sites/s1/devices":
+            return httpx.Response(200, json={"data": [{"id": "gw1", "state": "ONLINE", "features": ["gateway"]}]})
+        if path.endswith("/statistics/latest"):
+            if before_reply is not None:
+                await before_reply()
+            return httpx.Response(200, json={"uplink": uplink})
+        if path == "/proxy/protect/integration/v1/cameras":
+            return httpx.Response(200, json=[{"id": "db-1", "name": "Porch"}])
+        return httpx.Response(404 if "/clients" not in path else 200, json={"data": []})
+
+    return UniFiService(
+        vault,
+        ledger,
+        env={"UNIFI_API_KEY": "secret-key-1234", "UNIFI_LOCAL_HOST": "192.168.1.1"},
+        transport=httpx.MockTransport(handler),
+    )
+
+
+@pytest.mark.parametrize("patch", [{"host": "192.168.1.2"}, {"port": 8443}, {"default_site": "branch"}])
+async def test_changing_console_or_site_drops_readings_from_the_old_one(vault: Path, ledger, patch):
+    svc = _snapshot_service(vault, ledger, {"rxRateBps": 10, "txRateBps": 0})
+    await svc.update_settings(doorbell_watch=False)
+    await svc.refresh_snapshot()
+    await svc.update_settings(cooldown_seconds=45)
+    assert len(svc.throughput_history) == 1 and svc.last_snapshot is not None
+
+    await svc.update_settings(**patch)
+    assert svc.active is True
+    assert svc.throughput_history == [] and svc.cameras == []
+    assert svc.last_snapshot is None and svc.last_snapshot_at == ""
+
+
+async def test_refresh_in_flight_across_a_site_change_is_not_recorded(vault: Path, ledger):
+    async def switch_site() -> None:
+        await svc.update_settings(default_site="branch")
+
+    svc = _snapshot_service(vault, ledger, {"rxRateBps": 10, "txRateBps": 5}, before_reply=switch_site)
+    await svc.update_settings(doorbell_watch=False)
+    await svc.refresh_snapshot()
+    assert svc.throughput_history == [] and svc.last_snapshot is None and svc.cameras == []
+
+
+async def test_throughput_history_keeps_unknown_apart_from_zero(vault: Path, ledger):
+    svc = _snapshot_service(vault, ledger, {"rxRateBps": 0})
+    await svc.refresh_snapshot()
+    assert [(s["rx_bps"], s["tx_bps"]) for s in svc.throughput_history] == [(0.0, None)]

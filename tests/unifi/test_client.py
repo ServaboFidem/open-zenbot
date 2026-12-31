@@ -8,7 +8,7 @@ import ssl
 import httpx
 import pytest
 
-from src.unifi.client import UniFiClient, UniFiError, parse_protect_event, stream_protect_events
+from src.unifi.client import UniFiClient, UniFiError, _classify_device, parse_protect_event, stream_protect_events
 
 
 async def test_client_probe_snapshot_and_api_key_header():
@@ -289,3 +289,101 @@ async def test_protect_camera_snapshot_returns_jpeg_and_handles_not_found():
         with pytest.raises(UniFiError) as exc:
             await client.protect_camera_snapshot("missing")
         assert exc.value.kind == "not_found"
+
+
+def _console(devices=None, clients=None, *, health=None, seen=None):
+    """A console that pages like the Integration API: default limit 25, maximum 200, totalCount in the envelope."""
+    lists = {"devices": devices or [], "clients": clients or []}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        if seen is not None:
+            seen.append(req)
+        if path == "/proxy/network/integration/v1/sites":
+            return httpx.Response(200, json={"data": [{"id": "s1", "name": "Home", "internalReference": "default"}]})
+        for name, rows in lists.items():
+            if path == f"/proxy/network/integration/v1/sites/s1/{name}":
+                offset = int(req.url.params.get("offset", 0))
+                limit = int(req.url.params.get("limit", 25))
+                if limit > 200:
+                    return httpx.Response(400)
+                page = rows[offset:offset + limit]
+                return httpx.Response(
+                    200, json={"offset": offset, "limit": limit, "count": len(page), "totalCount": len(rows), "data": page}
+                )
+        if path.endswith("/devices/gw1/statistics/latest"):
+            return httpx.Response(200, json={"uptimeSec": 60})
+        if path == "/proxy/network/api/s/default/stat/health" and health is not None:
+            return httpx.Response(200, content=json.dumps({"data": health}))
+        if path == "/proxy/protect/integration/v1/cameras":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    return UniFiClient("192.168.1.1", 443, "key-1", transport=httpx.MockTransport(handler))
+
+
+async def test_snapshot_reads_every_page_of_devices_and_clients():
+    devices = [{"id": f"sw{i}", "name": f"Switch {i}", "features": ["switching"], "state": "ONLINE"} for i in range(230)]
+    devices.append({"id": "gw1", "name": "Gateway", "features": ["gateway"], "state": "ONLINE"})
+    clients = [{"id": f"c{i}", "type": "WIRED" if i < 210 else "WIRELESS"} for i in range(450)]
+    async with _console(devices, clients) as client:
+        snap = await client.snapshot("default")
+    assert snap["devices_total"] == 231 and snap["topology"]["switches"] == 230
+    assert snap["client_count"] == 450
+    assert snap["topology"]["clients_wired"] == 210 and snap["topology"]["clients_wireless"] == 240
+    # The gateway sits on the second page; its statistics are still read.
+    assert snap["console"]["uptime_sec"] == 60
+
+
+async def test_paging_stops_when_a_console_ignores_offset():
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req)
+        return httpx.Response(200, json={"totalCount": 1000, "data": [{"id": "a"}, {"id": "b"}]})
+
+    async with UniFiClient("192.168.1.1", 443, "key-1", transport=httpx.MockTransport(handler)) as client:
+        rows = await client.clients("s1")
+    assert [r["id"] for r in rows] == ["a", "b"]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-inf", float("nan"), float("inf"), pytest.param(10**400, id="huge")])
+async def test_non_finite_telemetry_is_unknown_not_a_failed_snapshot(bad):
+    health = [
+        {"subsystem": "wan", "status": "ok", "rx_bytes-r": bad, "gw_system-stats": {"cpu": bad, "uptime": bad}},
+        {"subsystem": "www", "latency": bad},
+    ]
+    async with _console(health=health) as client:
+        snap = await client.snapshot("default")
+    assert snap["wan"]["latency_ms"] is None and snap["wan"]["rx_bps"] is None
+    assert snap["console"]["cpu_pct"] is None
+
+
+@pytest.mark.parametrize(
+    ("dev", "kind"),
+    [
+        ({"model": "UHDIW", "name": "IW HD", "features": ["switching"]}, "ap"),
+        ({"model": "U6-IW", "features": {"switching": True}}, "ap"),
+        ({"model": "X", "features": ["accessPoint", "switching"]}, "ap"),
+        ({"model": "X", "features": {"accessPoint": True, "switching": True}}, "ap"),
+        ({"model": "USW Lite 8", "features": ["switching"]}, "switch"),
+        ({"model": "USW Lite 8", "name": "In-wall IW closet", "features": ["switching"]}, "switch"),
+        ({"model": "UDR", "features": ["gateway", "accessPoint", "switching"]}, "gateway"),
+    ],
+)
+def test_classify_device_separates_in_wall_aps_from_switches(dev, kind):
+    assert _classify_device(dev) == kind
+
+
+async def test_unmeasured_wan_and_firmware_stay_unknown():
+    devices = [
+        {"id": "gw1", "name": "Gateway", "features": ["gateway"], "state": "ONLINE"},
+        {"id": "ap1", "name": "AP", "features": ["accessPoint"], "state": "ONLINE", "firmwareUpdatable": False},
+    ]
+    async with _console(devices) as client:
+        snap = await client.snapshot("default")
+    assert snap["wan"]["status"] == ""
+    assert snap["console"]["os_up_to_date"] is None
+    assert [d["firmware_updatable"] for d in snap["devices"]] == [None, False]
+    assert snap["devices_updatable"] == 0 and snap["devices_update_unknown"] == 1

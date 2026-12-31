@@ -169,6 +169,12 @@ class UniFiService:
     def active(self) -> bool:
         return bool(self.settings.enabled and self.configured)
 
+    def _scope(self) -> tuple[str, int, str]:
+        """The console and site that live readings belong to."""
+        env = self._env_map()
+        host, _ = self.settings.effective_host(env)
+        return host, self.settings.effective_port(env), self.settings.effective_site(env)
+
     def _log(self, event: str, **data: Any) -> None:
         self.ledger.append(Kind.unifi, "", "", event=event, **data)
 
@@ -332,11 +338,12 @@ class UniFiService:
         if "cooldown_seconds" in patch and patch["cooldown_seconds"] is not None:
             updates["cooldown_seconds"] = check_cooldown(patch["cooldown_seconds"])
 
+        old_scope = self._scope()
         candidate = replace(cur, **updates)
         candidate.save(self.vault_root)
         self.settings = candidate
         self._log("settings", enabled=candidate.enabled, doorbell_watch=candidate.doorbell_watch)
-        if not self.active:
+        if not self.active or self._scope() != old_scope:
             self.last_snapshot = None
             self.last_snapshot_at = ""
             self._last_snapshot_mono = None
@@ -368,9 +375,11 @@ class UniFiService:
     async def refresh_snapshot(self) -> dict[str, Any]:
         if not self.active:
             raise LookupError("UniFi is not enabled and configured.")
-        site = self.settings.effective_site(self._env_map())
+        scope = self._scope()
         async with self._client() as client:
-            snap = await client.snapshot(site)
+            snap = await client.snapshot(scope[2])
+        if not self.active or self._scope() != scope:
+            return snap  # The console or site changed while we were reading; do not keep the old one's data.
         self.last_snapshot = snap
         self.last_snapshot_at = _iso_now(self._clock())
         self._last_snapshot_mono = self._mono()
@@ -380,8 +389,9 @@ class UniFiService:
         if rx_bps is not None or tx_bps is not None:
             self.throughput_history.append({
                 "ts": self.last_snapshot_at,
-                "rx_bps": float(rx_bps or 0.0),
-                "tx_bps": float(tx_bps or 0.0),
+                # None is an unknown rate, drawn as a gap; zero is a measured idle link.
+                "rx_bps": None if rx_bps is None else float(rx_bps),
+                "tx_bps": None if tx_bps is None else float(tx_bps),
             })
             if len(self.throughput_history) > THROUGHPUT_HISTORY_MAX:
                 self.throughput_history = self.throughput_history[-THROUGHPUT_HISTORY_MAX:]

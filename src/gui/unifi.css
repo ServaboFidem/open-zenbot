@@ -74,7 +74,12 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #4ade80;
+  background: currentColor;
+}
+
+.unifi-live-badge.stale {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
 }
 
 /* Topology summary strip */
@@ -531,6 +536,13 @@
 .unifi-cam-pill.doorbell {
   background: rgba(15, 108, 189, 0.88);
   color: #fff;
+}
+
+.unifi-cam-pill.stale {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  color: #fbbf24;
 }
 
 .unifi-cam-body {

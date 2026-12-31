@@ -6,6 +6,8 @@ the X-API-Key header and never appears in URLs, exceptions, or logs."""
 from __future__ import annotations
 
 import json
+import math
+import re
 import ssl
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -21,6 +23,11 @@ TIMEOUT_S = 15.0
 MAX_BYTES = 5_000_000
 WS_OPEN_TIMEOUT_S = 15.0
 WS_PING_S = 20.0
+PAGE_LIMIT = 200  # the Integration API's maximum; its default is 25
+MAX_PAGES = 50
+
+# In-wall access points have switch ports, and some report only "switching". Codes and names both occur as `model`.
+_IN_WALL_AP = re.compile(r"\b(?:uhdiw|u7iwp?|uaiw6|iw|in-wall)\b", re.IGNORECASE)
 
 
 class UniFiError(Exception):
@@ -116,37 +123,28 @@ def _device_online(dev: dict[str, Any]) -> bool:
 def _float_or_none(value: object) -> float | None:
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        s = value.strip()
-        if not s:
-            return None
-        try:
-            return float(s)
-        except ValueError:
-            return None
-    return None
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        num = float(value)
+    except (ValueError, OverflowError):
+        return None
+    # "NaN" and "Infinity" parse, but cannot be rounded or sent as JSON.
+    return num if math.isfinite(num) else None
 
 
 def _classify_device(dev: dict[str, Any]) -> str:
     features = dev.get("features")
+    if isinstance(features, dict):
+        features = [name for name, present in features.items() if present]
     if isinstance(features, list):
         feat_set = {str(f).strip().lower() for f in features}
-        if any(k in feat_set for k in ("gateway", "routing", "wan")):
+        if feat_set & {"gateway", "routing", "wan"}:
             return "gateway"
-        if "accesspoint" in feat_set or "access_point" in feat_set or "wifi" in feat_set:
-            if "switching" not in feat_set:
-                return "ap"
-        if "switching" in feat_set:
-            return "switch"
-    elif isinstance(features, dict):
-        if features.get("gateway") or features.get("routing"):
-            return "gateway"
-        if features.get("accessPoint") and not features.get("switching"):
+        if feat_set & {"accesspoint", "access_point", "wifi"}:
             return "ap"
-        if features.get("switching"):
-            return "switch"
+        if "switching" in feat_set:
+            return "ap" if _IN_WALL_AP.search(str(dev.get("model") or "")) else "switch"
 
     raw_type = str(dev.get("type") or "").strip().lower()
     if raw_type in ("ugw", "udm", "uxg", "ucg", "gateway"):
@@ -173,7 +171,8 @@ def _sanitize_device(dev: dict[str, Any]) -> dict[str, Any]:
         state = clean_text(raw_state, 40).lower()
     else:
         state = "online" if online else "offline"
-    updatable = bool(dev.get("firmwareUpdatable") or dev.get("upgradable"))
+    # None means the console did not say, which is not the same as up to date.
+    updatable = next((v for v in (dev.get("firmwareUpdatable"), dev.get("upgradable")) if isinstance(v, bool)), None)
     return {
         "id": clean_text(str(dev.get("id") or dev.get("_id") or ""), 120),
         "name": clean_text(str(dev.get("name") or dev.get("model") or "UniFi device"), 120),
@@ -304,7 +303,7 @@ def _int_or_none(value: object) -> int | None:
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(value)
+        return int(value) if math.isfinite(value) else None
     if isinstance(value, str) and value.strip().isdigit():
         return int(value.strip())
     return None
@@ -470,8 +469,26 @@ class UniFiClient:
     async def sites(self) -> list[dict[str, Any]]:
         return _extract_list(await self._get("/proxy/network/integration/v1/sites"))
 
+    async def _get_pages(self, path: str) -> list[dict[str, Any]]:
+        """Read every page of an Integration API list, up to MAX_PAGES."""
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        offset = 0
+        for _ in range(MAX_PAGES):
+            payload = await self._get(f"{path}?offset={offset}&limit={PAGE_LIMIT}")
+            page = _extract_list(payload)
+            # Rows can shift between pages while we read, so an id may come back twice.
+            fresh = [r for r in page if not r.get("id") or str(r["id"]) not in seen]
+            seen.update(str(r["id"]) for r in fresh if r.get("id"))
+            rows.extend(fresh)
+            total = _int_or_none(payload.get("totalCount")) if isinstance(payload, dict) else None
+            offset += len(page)
+            if not fresh or total is None or offset >= total:
+                break
+        return rows
+
     async def devices(self, site_id: str) -> list[dict[str, Any]]:
-        return _extract_list(await self._get(f"/proxy/network/integration/v1/sites/{quote(site_id, safe='')}/devices"))
+        return await self._get_pages(f"/proxy/network/integration/v1/sites/{quote(site_id, safe='')}/devices")
 
     async def device_statistics(self, site_id: str, device_id: str) -> dict[str, Any]:
         data = await self._get(
@@ -481,7 +498,7 @@ class UniFiClient:
         return data if isinstance(data, dict) else {}
 
     async def clients(self, site_id: str) -> list[dict[str, Any]]:
-        return _extract_list(await self._get(f"/proxy/network/integration/v1/sites/{quote(site_id, safe='')}/clients"))
+        return await self._get_pages(f"/proxy/network/integration/v1/sites/{quote(site_id, safe='')}/clients")
 
     async def classic_health(self, site_ref: str) -> list[dict[str, Any]]:
         return _extract_list(await self._get(f"/proxy/network/api/s/{quote(site_ref, safe='')}/stat/health"))
@@ -653,9 +670,11 @@ class UniFiClient:
         gateway_ip = (gateway or {}).get("ip") or classic_health_data.get("lan_ip") or self.host
         network_update_avail = classic_sys.get("update_available")
         network_up_to_date = (not network_update_avail) if isinstance(network_update_avail, bool) else None
-        os_up_to_date = (not gateway["firmware_updatable"]) if gateway else None
+        gateway_updatable = gateway["firmware_updatable"] if gateway else None
+        os_up_to_date = (not gateway_updatable) if gateway_updatable is not None else None
 
         devices_updatable = sum(1 for d in devices_list if d["firmware_updatable"])
+        devices_update_unknown = sum(1 for d in devices_list if d["firmware_updatable"] is None)
         topology = {
             "gateways": sum(1 for d in devices_list if d["kind"] == "gateway"),
             "switches": sum(1 for d in devices_list if d["kind"] == "switch"),
@@ -669,7 +688,7 @@ class UniFiClient:
 
         wan = {
             "isp_name": classic_health_data.get("isp_name") or "",
-            "status": classic_health_data.get("status") or ("ok" if devices_online > 0 else ""),
+            "status": classic_health_data.get("status") or "",
             "availability_pct": classic_health_data.get("availability_pct"),
             "ipv4": classic_health_data.get("ipv4") or "",
             "rx_bps": round(rx_bps, 1) if rx_bps is not None else None,
@@ -701,6 +720,7 @@ class UniFiClient:
             "devices_online": devices_online,
             "devices_offline": devices_offline,
             "devices_updatable": devices_updatable,
+            "devices_update_unknown": devices_update_unknown,
             "devices": devices_list[:64],
             "client_count": client_count,
             "protect_ok": protect_ok,
