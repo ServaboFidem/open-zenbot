@@ -31,6 +31,7 @@ class WebcamSettingsIn(BaseModel):
     match_threshold: float | None = None
     notify_desktop: bool | None = None
     notify_spoken: bool | None = None
+    remember_in_hindsight: bool | None = None
     greeting_template: str | None = None
 
 
@@ -38,6 +39,11 @@ class EnrollFaceIn(BaseModel):
     name: str
     person_id: str | None = None
     image_b64: str | None = None
+    memory_person: str | None = None
+
+
+class LinkFaceIn(BaseModel):
+    memory_person: str = ""
 
 
 class TestGreetingIn(BaseModel):
@@ -97,21 +103,40 @@ def webcam_router(service: WebcamService) -> APIRouter:
         except WebcamError as err:
             raise _http_for(err) from None
 
+    @r.get("/memory-people")
+    async def memory_people() -> dict[str, Any]:
+        return {"people": service.list_memory_people()}
+
     @r.get("/faces")
     async def list_faces() -> dict[str, Any]:
-        return {"people": service.store.list_people()}
+        return {"people": service.list_people_enriched()}
 
     @r.post("/faces/enroll")
     async def enroll_face(body: EnrollFaceIn) -> dict[str, Any]:
         try:
-            person = await service.enroll(body.name, person_id=body.person_id, image_b64=body.image_b64)
+            person = await service.enroll(
+                body.name,
+                person_id=body.person_id,
+                image_b64=body.image_b64,
+                memory_person=body.memory_person,
+            )
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
         except LookupError as e:
             raise HTTPException(404, str(e)) from None
         except WebcamError as err:
             raise _http_for(err) from None
-        return {"person": person, "people": service.store.list_people()}
+        return {"person": person, "people": service.list_people_enriched()}
+
+    @r.put("/faces/{person_id}/link")
+    async def link_face(person_id: str, body: LinkFaceIn) -> dict[str, Any]:
+        try:
+            person = service.link_person(person_id, body.memory_person)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return {"person": person, "people": service.list_people_enriched()}
 
     @r.delete("/faces/{person_id}")
     async def delete_face(person_id: str) -> dict[str, Any]:
@@ -119,7 +144,7 @@ def webcam_router(service: WebcamService) -> APIRouter:
         if not deleted:
             raise HTTPException(404, "Person not found.")
         service.present_people.pop(person_id, None)
-        return {"deleted": True, "people": service.store.list_people()}
+        return {"deleted": True, "people": service.list_people_enriched()}
 
     @r.get("/events")
     async def events(limit: int = 50, kind: str = "", unread: bool = False) -> dict[str, Any]:

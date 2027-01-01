@@ -138,6 +138,8 @@ class WebcamService:
         transport: httpx.AsyncBaseTransport | None = None,
         say: Callable[[str], Awaitable[bytes]] | None = None,
         speech_ready: Callable[[], bool] | None = None,
+        profile: Callable[[], Any] | None = None,
+        remember: Callable[[str, list[str]], Awaitable[Any]] | None = None,
         clock: Callable[[], float] = time.time,
         local_now: Callable[[], datetime] = _default_local_now,
         mono: Callable[[], float] = time.monotonic,
@@ -152,6 +154,8 @@ class WebcamService:
         self._face_engine = face_engine or FaceEngine(self.models.yunet_path, self.models.sface_path)
         self._say = say
         self._speech_ready = speech_ready
+        self._profile_fn = profile
+        self._remember_fn = remember
         self._clock = clock
         self._local_now = local_now
         self._mono = mono
@@ -184,14 +188,134 @@ class WebcamService:
     def _speech_ok(self) -> bool:
         return bool(self._say and self._speech_ready and self._speech_ready())
 
+    def _profile(self) -> Any:
+        return self._profile_fn() if self._profile_fn is not None else None
+
+    def list_memory_people(self) -> list[dict[str, Any]]:
+        """List people registered in ZenBot's memory (`PeopleRegistry`), owner first."""
+        prof = self._profile()
+        if prof is None or getattr(prof, "people", None) is None:
+            return []
+        entries = prof.people.all()
+        entries.sort(key=lambda e: (not bool(e.is_owner), e.name.casefold()))
+        return [
+            {
+                "name": e.name,
+                "aliases": list(e.aliases or []),
+                "relation": e.relation or "",
+                "tier": e.tier or "known",
+                "is_owner": bool(e.is_owner),
+            }
+            for e in entries
+        ]
+
+    def _memory_entry(self, memory_person: str) -> dict[str, Any] | None:
+        if not memory_person:
+            return None
+        prof = self._profile()
+        if prof is None or getattr(prof, "people", None) is None:
+            return {"name": memory_person, "relation": "", "is_owner": False, "aliases": []}
+        entry = prof.people.find(memory_person)
+        if entry is None:
+            return {"name": memory_person, "relation": "", "is_owner": False, "aliases": []}
+        return {
+            "name": entry.name,
+            "relation": entry.relation or "",
+            "is_owner": bool(entry.is_owner),
+            "aliases": list(entry.aliases or []),
+        }
+
+    def _resolve_memory_link(self, display_name: str, requested: str | None) -> str:
+        """Resolve which `PeopleRegistry` person an enrolled face links to.
+
+        - `requested is None`: auto-match by display_name/alias if present in `PeopleRegistry`.
+        - `requested == ""`: explicitly unlinked.
+        - `requested` non-empty: match existing entry or create one in `PeopleRegistry`.
+        """
+        prof = self._profile()
+        people_reg = getattr(prof, "people", None) if prof is not None else None
+        if requested is None:
+            if people_reg is None:
+                return ""
+            found = people_reg.find(display_name)
+            return found.name if found is not None else ""
+        cleaned = clean_text(requested, 60)
+        if not cleaned:
+            return ""
+        if people_reg is None:
+            return cleaned
+        found = people_reg.find(cleaned)
+        if found is not None:
+            return found.name
+        created = people_reg.add(cleaned)
+        return created.name
+
+    def _recall_person_facts(self, memory_person: str, limit: int = 3) -> list[str]:
+        """Read-only lookup of top recalled Hindsight/graph facts for a linked person."""
+        if not memory_person:
+            return []
+        prof = self._profile()
+        graph = getattr(prof, "graph", None) if prof is not None else None
+        if graph is None:
+            return []
+        try:
+            if hasattr(graph, "graph_context"):
+                lines = graph.graph_context(memory_person, ["shared"], limit=limit, timeout=3.0)
+                if lines:
+                    return [str(x) for x in lines if x][:limit]
+            if hasattr(graph, "search"):
+                facts = graph.search(memory_person, ["shared"], limit=limit)
+                return [str(f.text) for f in facts if getattr(f, "text", None)][:limit]
+        except Exception:  # noqa: BLE001 - never break detection if memory store is busy/offline
+            return []
+        return []
+
+    async def _remember_milestone(self, text: str, memory_person: str) -> None:
+        """Record a low-noise milestone fact in Hindsight when opt-in is enabled."""
+        if not self.settings.remember_in_hindsight or not memory_person:
+            return
+        try:
+            if self._remember_fn is not None:
+                await self._remember_fn(text, [memory_person])
+                return
+            prof = self._profile()
+            if prof is not None and hasattr(prof, "remember_shared"):
+                await prof.remember_shared(
+                    text,
+                    bot_id="webcam",
+                    source="webcam",
+                    entities=[memory_person],
+                    stores=["personal"],
+                )
+        except Exception as exc:  # noqa: BLE001 - e.g. OwnerUnknown or store unavailable
+            log.debug("webcam hindsight milestone skipped: %s", type(exc).__name__)
+
+    def list_people_enriched(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for p in self.store.list_people():
+            mem = self._memory_entry(p.get("memory_person", ""))
+            out.append({
+                **p,
+                "memory_is_owner": bool(mem["is_owner"]) if mem else False,
+                "memory_relation": mem["relation"] if mem else "",
+            })
+        return out
+
     def _people_presence_summary(self, now_ts: float, today: str) -> list[dict[str, Any]]:
         people = self.store.list_people()
         states = self.store.all_presence_states()
         out: list[dict[str, Any]] = []
         for p in people:
             pid = p["id"]
+            mp = str(p.get("memory_person") or "")
+            mem = self._memory_entry(mp)
             live = self.present_people.get(pid)
             st = states.get(pid)
+            mem_fields = {
+                "memory_person": mp,
+                "is_owner": bool(mem["is_owner"]) if mem else False,
+                "relation": mem["relation"] if mem else "",
+            }
             if live is not None:
                 out.append({
                     "id": pid,
@@ -202,6 +326,7 @@ class WebcamService:
                     "last_seen_at": live["last_seen_at"],
                     "away_seconds": 0,
                     "sessions_today": st["sessions_today"] if st and st["last_seen_date"] == today else 1,
+                    **mem_fields,
                 })
             elif st is not None and st["last_seen_date"] == today:
                 away_anchor = st["away_since_ts"] if st["away_since_ts"] is not None else st["last_seen_ts"]
@@ -214,6 +339,7 @@ class WebcamService:
                     "last_seen_at": st["last_seen_at"],
                     "away_seconds": max(0, int(round(now_ts - away_anchor))),
                     "sessions_today": st["sessions_today"],
+                    **mem_fields,
                 })
             else:
                 out.append({
@@ -225,6 +351,7 @@ class WebcamService:
                     "last_seen_at": st["last_seen_at"] if st else "",
                     "away_seconds": None,
                     "sessions_today": 0,
+                    **mem_fields,
                 })
         return out
 
@@ -285,6 +412,10 @@ class WebcamService:
             if not isinstance(patch["notify_spoken"], bool):
                 raise ValueError("notify_spoken must be a boolean.")
             s.notify_spoken = patch["notify_spoken"]
+        if "remember_in_hindsight" in patch:
+            if not isinstance(patch["remember_in_hindsight"], bool):
+                raise ValueError("remember_in_hindsight must be a boolean.")
+            s.remember_in_hindsight = patch["remember_in_hindsight"]
         for key, fn in (
             ("device_index", check_device_index),
             ("poll_interval_seconds", check_poll_interval),
@@ -452,17 +583,19 @@ class WebcamService:
             if matched is not None:
                 pid = str(matched["person_id"])
                 pname = str(matched["person_name"])
+                mp = str(matched.get("memory_person") or "")
                 det = {
                     "box": face.box,
                     "detector_score": face.score,
                     "person_id": pid,
                     "person_name": pname,
+                    "memory_person": mp,
                     "confidence": score,
                 }
                 detections.append(det)
                 prev = seen_known.get(pid)
                 if prev is None or score > prev["confidence"]:
-                    seen_known[pid] = {"id": pid, "name": pname, "confidence": score}
+                    seen_known[pid] = {"id": pid, "name": pname, "memory_person": mp, "confidence": score}
             else:
                 unknown_count += 1
                 detections.append({
@@ -521,6 +654,7 @@ class WebcamService:
                 self.present_people[pid] = {
                     "id": pid,
                     "name": info["name"],
+                    "memory_person": info.get("memory_person", ""),
                     "confidence": info["confidence"],
                     "first_seen_at": now_iso,
                     "last_seen_at": now_iso,
@@ -542,6 +676,12 @@ class WebcamService:
                         is_test=False,
                     )
                     arrivals.append(ev)
+                    if first_today and info.get("memory_person"):
+                        mp = info["memory_person"]
+                        await self._remember_milestone(
+                            f"{mp} first sat down at the computer at {local_ctx['time']} ({local_ctx['label'].lower()}) on {today}.",
+                            mp,
+                        )
                     self.store.upsert_presence_seen(
                         person_id=pid,
                         seen_at=now_iso,
@@ -570,9 +710,11 @@ class WebcamService:
                 {
                     "id": p["id"],
                     "name": p["name"],
+                    "memory_person": p.get("memory_person", ""),
                     "confidence": p["confidence"],
                     "first_seen_at": p["first_seen_at"],
                     "last_seen_at": p["last_seen_at"],
+                    "memory_facts": self._recall_person_facts(p.get("memory_person", "")),
                 }
                 for p in sorted(self.present_people.values(), key=lambda x: x["name"].casefold())
             ],
@@ -610,6 +752,7 @@ class WebcamService:
         *,
         person_id: str | None = None,
         image_b64: str | None = None,
+        memory_person: str | None = None,
     ) -> dict[str, Any]:
         clean_name = check_person_name(name)
         if not self.models.ready():
@@ -638,13 +781,39 @@ class WebcamService:
             )
         face = faces[0]
         thumb = await asyncio.to_thread(crop_face_thumbnail_b64, frame, face.box)
+        resolved_mp = self._resolve_memory_link(clean_name, memory_person)
+        # Keep existing link when adding a sample if caller did not explicitly pass memory_person
+        store_mp = resolved_mp if (memory_person is not None or resolved_mp) else None
         person = self.store.enroll_sample(
             name=clean_name,
             vector=face.embedding,
             thumbnail_b64=thumb,
             person_id=person_id,
+            memory_person=store_mp,
         )
-        return person
+        if person["sample_count"] == 1 and person.get("memory_person"):
+            await self._remember_milestone(
+                f"{person['memory_person']} is enrolled for local webcam facial recognition.",
+                person["memory_person"],
+            )
+        mem = self._memory_entry(person.get("memory_person", ""))
+        return {
+            **person,
+            "memory_is_owner": bool(mem["is_owner"]) if mem else False,
+            "memory_relation": mem["relation"] if mem else "",
+        }
+
+    def link_person(self, person_id: str, memory_person: str) -> dict[str, Any]:
+        resolved = self._resolve_memory_link("", memory_person) if memory_person else ""
+        person = self.store.link_memory_person(person_id, resolved)
+        if person_id in self.present_people:
+            self.present_people[person_id]["memory_person"] = resolved
+        mem = self._memory_entry(resolved)
+        return {
+            **person,
+            "memory_is_owner": bool(mem["is_owner"]) if mem else False,
+            "memory_relation": mem["relation"] if mem else "",
+        }
 
     # --- Welcome-back alerts & SSE ---
 

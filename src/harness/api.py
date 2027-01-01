@@ -597,11 +597,15 @@ class Harness:
             self.unifi_tools = UniFiTools(self.unifi)
         self.unifi.on_change = lambda _active: self.unifi_tools.register(self.tools, self.catalog)
         self.unifi_tools.register(self.tools, self.catalog)
-        if self.webcam is None:  # built once; delegates local speech at call time
+        if self.webcam is None:  # built once; delegates local speech & Hindsight profile at call time
             self.webcam = WebcamService(
                 c.vault_root, self.ledger,
                 say=lambda text: self.speech.say(text),
-                speech_ready=lambda: self.speech.can_say() is None)
+                speech_ready=lambda: self.speech.can_say() is None,
+                profile=lambda: self.profile,
+                remember=lambda text, entities: self.remember(
+                    text, SHARED, bot_id="webcam", source="webcam", entities=entities, tier=Tier.project,
+                ))
         if self.webcam_tools is None:
             self.webcam_tools = WebcamTools(self.webcam)
         self.webcam.on_change = lambda _active: self.webcam_tools.register(self.tools, self.catalog)

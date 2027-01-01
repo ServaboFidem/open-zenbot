@@ -49,8 +49,10 @@ test('createWebcamApi calls expected endpoints', async () => {
     },
   );
   await api.status();
+  await api.memoryPeople();
   await api.saveSettings({ enabled: true });
-  await api.enrollFace({ name: 'Gordon' });
+  await api.enrollFace({ name: 'Gordon', memory_person: 'Gordon Mott' });
+  await api.linkFace('p1', 'Gordon Mott');
   await api.deleteFace('p1');
   await api.testGreeting('Gordon');
   await api.greetingAudioBlob('ev1');
@@ -58,8 +60,10 @@ test('createWebcamApi calls expected endpoints', async () => {
     calls.map(c => `${c.method} ${c.path}`),
     [
       'GET /webcam/status',
+      'GET /webcam/memory-people',
       'PUT /webcam/settings',
       'POST /webcam/faces/enroll',
+      'PUT /webcam/faces/p1/link',
       'DELETE /webcam/faces/p1',
       'POST /webcam/test-greeting',
     ],

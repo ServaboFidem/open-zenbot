@@ -25,6 +25,7 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
   const [threshold, setThreshold] = useState('0.38');
   const [notifyDesktop, setNotifyDesktop] = useState(true);
   const [notifySpoken, setNotifySpoken] = useState(false);
+  const [rememberInHindsight, setRememberInHindsight] = useState(false);
   const [greetingTemplate, setGreetingTemplate] = useState('Welcome back, {name}!');
 
   function hydrate(st) {
@@ -39,6 +40,7 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
     setThreshold(String(s.match_threshold ?? 0.38));
     setNotifyDesktop(s.notify_desktop !== false);
     setNotifySpoken(Boolean(s.notify_spoken));
+    setRememberInHindsight(Boolean(s.remember_in_hindsight));
     setGreetingTemplate(s.greeting_template || 'Welcome back, {name}!');
   }
 
@@ -97,6 +99,7 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
         match_threshold: Number.parseFloat(threshold),
         notify_desktop: notifyDesktop,
         notify_spoken: notifySpoken,
+        remember_in_hindsight: rememberInHindsight,
         greeting_template: greetingTemplate.trim() || 'Welcome back, {name}!',
       });
       hydrate(st);
@@ -254,6 +257,17 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
           {notifySpoken && (
             <p className="field-hint">
               Plays locally on this computer using your Read aloud voice (Kokoro or hosted TTS), or your system voice if Read aloud is not configured.
+            </p>
+          )}
+
+          <Switch
+            checked={rememberInHindsight}
+            label="Remember daily presence milestones in Hindsight"
+            onChange={(e, d) => setRememberInHindsight(d.checked)}
+          />
+          {rememberInHindsight && (
+            <p className="field-hint">
+              Records a lightweight fact on enrollment and once per day on first arrival for faces linked to a person in Hindsight. Raw images and face embeddings never enter memory.
             </p>
           )}
 

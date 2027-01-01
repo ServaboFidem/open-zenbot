@@ -96,6 +96,7 @@ class WebcamSettings:
     match_threshold: float = 0.38
     notify_desktop: bool = True
     notify_spoken: bool = False
+    remember_in_hindsight: bool = False
     greeting_template: str = DEFAULT_GREETING
 
     @classmethod
@@ -122,6 +123,8 @@ class WebcamSettings:
             s.notify_desktop = raw["notify_desktop"]
         if isinstance(raw.get("notify_spoken"), bool):
             s.notify_spoken = raw["notify_spoken"]
+        if isinstance(raw.get("remember_in_hindsight"), bool):
+            s.remember_in_hindsight = raw["remember_in_hindsight"]
         for key, fn in (
             ("device_index", check_device_index),
             ("poll_interval_seconds", check_poll_interval),

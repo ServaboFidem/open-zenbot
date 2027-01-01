@@ -508,3 +508,72 @@ def test_webcam_http_routes(tmp_path: Path):
     r = client.delete(f"/webcam/faces/{pid}")
     assert r.status_code == 200
     assert r.json()["people"] == []
+
+
+@pytest.mark.asyncio
+async def test_hindsight_memory_linking_recall_and_milestones(tmp_path: Path):
+    from src.memory.registry import PeopleRegistry
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    people_reg = PeopleRegistry(tmp_path / "people.json")
+    people_reg.set_owner("Gordon Mott", ["Gordon"])
+    people_reg.add("Sarah", relation="wife", tier="close")
+
+    class FakeGraph:
+        def graph_context(self, query: str, namespaces: list[str], limit: int = 3, timeout: float = 3.0) -> list[str]:
+            if "Gordon" in query:
+                return ["Gordon loves building local AI tools.", "Gordon prefers dark roast coffee."]
+            return []
+
+    class FakeProfile:
+        people = people_reg
+        graph = FakeGraph()
+
+    remembered: list[tuple[str, list[str]]] = []
+
+    async def fake_remember(text: str, entities: list[str]) -> None:
+        remembered.append((text, entities))
+
+    vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    engine = FakeFaceEngine([DetectedFace(box=[20, 20, 80, 80], score=0.96, embedding=vec)])
+    svc = WebcamService(
+        vault,
+        camera=FakeCamera(),
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        profile=lambda: FakeProfile(),
+        remember=fake_remember,
+        local_now=lambda: datetime(2027, 1, 1, 6, 30, tzinfo=timezone.utc),
+    )
+    await svc.update_settings(enabled=True, remember_in_hindsight=True)
+
+    # Lists memory people with owner first
+    mem_people = svc.list_memory_people()
+    assert mem_people[0]["name"] == "Gordon Mott"
+    assert mem_people[0]["is_owner"] is True
+
+    # Auto-matches alias "Gordon" -> canonical "Gordon Mott" in PeopleRegistry
+    person = await svc.enroll("Gordon")
+    assert person["memory_person"] == "Gordon Mott"
+    assert person["memory_is_owner"] is True
+    assert len(remembered) == 1
+    assert "enrolled for local webcam facial recognition" in remembered[0][0]
+    assert remembered[0][1] == ["Gordon Mott"]
+
+    # First detection today recalls Hindsight facts and records one daily milestone
+    res = await svc.detect_now()
+    assert res["present"][0]["memory_person"] == "Gordon Mott"
+    assert "Gordon loves building local AI tools." in res["present"][0]["memory_facts"]
+    assert res["people_presence"][0]["is_owner"] is True
+    assert len(remembered) == 2
+    assert "first sat down at the computer at 06:30 (up early)" in remembered[1][0]
+
+    # Can unlink and relink via link_person
+    unlinked = svc.link_person(person["id"], "")
+    assert unlinked["memory_person"] == ""
+    relinked = svc.link_person(person["id"], "Sarah")
+    assert relinked["memory_person"] == "Sarah"
+    assert relinked["memory_relation"] == "wife"
+
+    await svc.close()

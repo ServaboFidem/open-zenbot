@@ -20,12 +20,15 @@ export function createWebcamApi(call, { fetchBlob } = {}) {
         signal,
       );
     },
+    memoryPeople: () => call('GET', '/webcam/memory-people'),
     faces: () => call('GET', '/webcam/faces'),
-    enrollFace: ({ name, person_id, image_b64 }) => call('POST', '/webcam/faces/enroll', {
+    enrollFace: ({ name, person_id, image_b64, memory_person }) => call('POST', '/webcam/faces/enroll', {
       name,
       ...(person_id ? { person_id } : {}),
       ...(image_b64 ? { image_b64 } : {}),
+      ...(memory_person !== undefined ? { memory_person } : {}),
     }),
+    linkFace: (personId, memory_person) => call('PUT', `/webcam/faces/${enc(personId)}/link`, { memory_person }),
     deleteFace: personId => call('DELETE', `/webcam/faces/${enc(personId)}`),
     events: ({ limit = 50, kind = '', unread = false } = {}) => call('GET', '/webcam/events', undefined, {
       limit,

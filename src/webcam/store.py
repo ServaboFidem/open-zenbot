@@ -30,8 +30,12 @@ class WebcamStore:
                 name TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                thumbnail_b64 TEXT NOT NULL
+                thumbnail_b64 TEXT NOT NULL,
+                memory_person TEXT NOT NULL DEFAULT ''
             )""")
+            cols = {r["name"] for r in db.execute("PRAGMA table_info(people)").fetchall()}
+            if "memory_person" not in cols:
+                db.execute("ALTER TABLE people ADD COLUMN memory_person TEXT NOT NULL DEFAULT ''")
             db.execute("""CREATE TABLE IF NOT EXISTS embeddings (
                 id TEXT PRIMARY KEY,
                 person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -76,6 +80,7 @@ class WebcamStore:
         vector: list[float],
         thumbnail_b64: str = "",
         person_id: str | None = None,
+        memory_person: str | None = None,
     ) -> dict[str, Any]:
         """Add a face embedding sample for a new or existing person (matched by `person_id` or case-insensitive `name`)."""
         now = _iso_now()
@@ -89,16 +94,18 @@ class WebcamStore:
                 row = db.execute("SELECT * FROM people WHERE name=? COLLATE NOCASE", (name,)).fetchone()
             if row is None:
                 pid = uuid.uuid4().hex[:12]
+                mp = str(memory_person or "")
                 db.execute(
-                    "INSERT INTO people (id, name, created_at, updated_at, thumbnail_b64) VALUES (?, ?, ?, ?, ?)",
-                    (pid, name, now, now, thumbnail_b64),
+                    "INSERT INTO people (id, name, created_at, updated_at, thumbnail_b64, memory_person) VALUES (?, ?, ?, ?, ?, ?)",
+                    (pid, name, now, now, thumbnail_b64, mp),
                 )
             else:
                 pid = str(row["id"])
                 thumb = thumbnail_b64 or str(row["thumbnail_b64"] or "")
+                mp = str(row["memory_person"] or "") if memory_person is None else str(memory_person)
                 db.execute(
-                    "UPDATE people SET name=?, updated_at=?, thumbnail_b64=? WHERE id=?",
-                    (name, now, thumb, pid),
+                    "UPDATE people SET name=?, updated_at=?, thumbnail_b64=?, memory_person=? WHERE id=?",
+                    (name, now, thumb, mp, pid),
                 )
             eid = uuid.uuid4().hex[:12]
             db.execute(
@@ -107,9 +114,20 @@ class WebcamStore:
             )
             return self._get_person_in(db, pid)
 
+    def link_memory_person(self, person_id: str, memory_person: str) -> dict[str, Any]:
+        now = _iso_now()
+        with self._db() as db:
+            cur = db.execute(
+                "UPDATE people SET memory_person=?, updated_at=? WHERE id=?",
+                (str(memory_person or ""), now, person_id),
+            )
+            if cur.rowcount == 0:
+                raise LookupError("Person not found.")
+            return self._get_person_in(db, person_id)
+
     def _get_person_in(self, db: sqlite3.Connection, person_id: str) -> dict[str, Any]:
         row = db.execute(
-            """SELECT p.id, p.name, p.created_at, p.updated_at, p.thumbnail_b64,
+            """SELECT p.id, p.name, p.created_at, p.updated_at, p.thumbnail_b64, p.memory_person,
                       COUNT(e.id) AS sample_count
                FROM people p LEFT JOIN embeddings e ON e.person_id = p.id
                WHERE p.id = ? GROUP BY p.id""",
@@ -124,12 +142,13 @@ class WebcamStore:
             "updated_at": row["updated_at"],
             "sample_count": int(row["sample_count"]),
             "thumbnail_b64": row["thumbnail_b64"],
+            "memory_person": str(row["memory_person"] or ""),
         }
 
     def list_people(self) -> list[dict[str, Any]]:
         with self._db() as db:
             rows = db.execute(
-                """SELECT p.id, p.name, p.created_at, p.updated_at, p.thumbnail_b64,
+                """SELECT p.id, p.name, p.created_at, p.updated_at, p.thumbnail_b64, p.memory_person,
                           COUNT(e.id) AS sample_count
                    FROM people p LEFT JOIN embeddings e ON e.person_id = p.id
                    GROUP BY p.id ORDER BY p.name COLLATE NOCASE ASC"""
@@ -142,6 +161,7 @@ class WebcamStore:
                 "updated_at": r["updated_at"],
                 "sample_count": int(r["sample_count"]),
                 "thumbnail_b64": r["thumbnail_b64"],
+                "memory_person": str(r["memory_person"] or ""),
             }
             for r in rows
         ]
@@ -154,7 +174,7 @@ class WebcamStore:
     def all_samples(self) -> list[dict[str, Any]]:
         with self._db() as db:
             rows = db.execute(
-                """SELECT e.id, e.person_id, p.name AS person_name, e.vector
+                """SELECT e.id, e.person_id, p.name AS person_name, p.memory_person, e.vector
                    FROM embeddings e JOIN people p ON p.id = e.person_id"""
             ).fetchall()
         out: list[dict[str, Any]] = []
@@ -168,6 +188,7 @@ class WebcamStore:
                     "id": r["id"],
                     "person_id": r["person_id"],
                     "person_name": r["person_name"],
+                    "memory_person": str(r["memory_person"] or ""),
                     "vector": vec,
                 })
         return out

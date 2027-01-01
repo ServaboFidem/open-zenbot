@@ -22,12 +22,14 @@ import './webcam.css';
 export function WebcamPage({ api, online, status, onRefreshStatus, openSettings, notify }) {
   const webcam = api.webcam;
   const [people, setPeople] = useState([]);
+  const [memoryPeople, setMemoryPeople] = useState([]);
   const [events, setEvents] = useState([]);
   const [previewUrl, setPreviewUrl] = useState('');
   const [livePreview, setLivePreview] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [enrollName, setEnrollName] = useState('');
+  const [enrollMemoryPerson, setEnrollMemoryPerson] = useState('__auto__');
   const prevUrlRef = useRef('');
 
   function replacePreview(blob) {
@@ -44,9 +46,14 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
   async function loadAll() {
     if (!online) return;
     try {
-      const [fRes, eRes] = await Promise.all([webcam.faces(), webcam.events({ limit: 30 })]);
+      const [fRes, eRes, mRes] = await Promise.all([
+        webcam.faces(),
+        webcam.events({ limit: 30 }),
+        webcam.memoryPeople().catch(() => ({ people: [] })),
+      ]);
       setPeople(Array.isArray(fRes?.people) ? fRes.people : []);
       setEvents(Array.isArray(eRes?.events) ? eRes.events : []);
+      setMemoryPeople(Array.isArray(mRes?.people) ? mRes.people : []);
     } catch (err) {
       setError(errorLine(err, 'Could not load webcam data.'));
     }
@@ -110,13 +117,37 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
     setBusy(personId ? `sample:${personId}` : 'enroll');
     setError('');
     try {
-      const res = await webcam.enrollFace({ name: trimmed, person_id: personId || undefined });
+      const payload = { name: trimmed, person_id: personId || undefined };
+      if (!personId) {
+        if (enrollMemoryPerson === '__new__') payload.memory_person = trimmed;
+        else if (enrollMemoryPerson === '__none__') payload.memory_person = '';
+        else if (enrollMemoryPerson !== '__auto__') payload.memory_person = enrollMemoryPerson;
+      }
+      const res = await webcam.enrollFace(payload);
       setPeople(Array.isArray(res?.people) ? res.people : []);
-      if (!personId) setEnrollName('');
+      if (!personId) {
+        setEnrollName('');
+        setEnrollMemoryPerson('__auto__');
+      }
       notify?.(`Saved face sample for ${trimmed}`);
       await capturePreview({ silent: true });
     } catch (err) {
       setError(errorLine(err, 'Could not enroll face.'));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function linkMemory(person, memoryPerson) {
+    setBusy(`link:${person.id}`);
+    setError('');
+    try {
+      const res = await webcam.linkFace(person.id, memoryPerson);
+      setPeople(Array.isArray(res?.people) ? res.people : []);
+      await onRefreshStatus?.();
+      notify?.(memoryPerson ? `Linked ${person.name} to ${memoryPerson} in Hindsight` : `Unlinked ${person.name} from Hindsight`);
+    } catch (err) {
+      setError(errorLine(err, 'Could not update Hindsight link.'));
     } finally {
       setBusy('');
     }
@@ -271,6 +302,25 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
                 maxLength={60}
               />
             </Field>
+            <Field label="Hindsight person">
+              <select
+                value={enrollMemoryPerson}
+                onChange={e => {
+                  const v = e.target.value;
+                  setEnrollMemoryPerson(v);
+                  if (!enrollName.trim() && !v.startsWith('__')) setEnrollName(v);
+                }}
+              >
+                <option value="__auto__">Auto-match by name</option>
+                {memoryPeople.map(mp => (
+                  <option key={mp.name} value={mp.name}>
+                    {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
+                  </option>
+                ))}
+                <option value="__new__">Add as new person in memory</option>
+                <option value="__none__">Don&apos;t link to memory</option>
+              </select>
+            </Field>
             <Button
               appearance="primary"
               type="submit"
@@ -304,8 +354,30 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
                     <span className="webcam-avatar">{(p.name || '?')[0].toUpperCase()}</span>
                   )}
                   <div className="webcam-person-meta">
-                    <strong>{p.name}</strong>
+                    <strong>
+                      {p.name}
+                      {p.memory_person && (
+                        <> <Badge appearance="tint" color={p.memory_is_owner ? 'brand' : 'informative'} size="small">
+                          {p.memory_is_owner ? 'Owner' : p.memory_relation || `Hindsight: ${p.memory_person}`}
+                        </Badge></>
+                      )}
+                    </strong>
                     <span>{p.sample_count} {p.sample_count === 1 ? 'sample' : 'samples'} · {stateLine}</span>
+                    {memoryPeople.length > 0 && (
+                      <select
+                        aria-label={`Hindsight link for ${p.name}`}
+                        value={p.memory_person || ''}
+                        disabled={!online || busy === `link:${p.id}`}
+                        onChange={e => linkMemory(p, e.target.value)}
+                      >
+                        <option value="">Not linked to Hindsight</option>
+                        {memoryPeople.map(mp => (
+                          <option key={mp.name} value={mp.name}>
+                            Memory: {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   <Button
                     appearance="subtle"
