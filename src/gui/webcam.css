@@ -2,7 +2,7 @@
 
 .webcam-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -21,6 +21,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .webcam-preview-wrap {
@@ -64,20 +65,77 @@
   border: 1px solid var(--border, #e5e7eb);
 }
 
-.webcam-people-grid {
+.webcam-enroll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.webcam-enroll-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 560px) {
+  .webcam-enroll-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+.webcam-enroll-fields > * {
+  min-width: 0;
+}
+
+.webcam-enroll-fields input,
+.webcam-enroll-fields .fui-Input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.webcam-select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.webcam-enroll-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.webcam-people-list {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
 }
 
 .webcam-person-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
-  padding: 10px;
+  padding: 12px;
   border-radius: 10px;
   border: 1px solid var(--border, #e5e7eb);
   background: var(--surface-subtle, #f8fafc);
+  min-width: 0;
+}
+
+.webcam-person-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
 .webcam-avatar {
@@ -99,7 +157,14 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+}
+
+.webcam-person-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .webcam-person-meta strong {
@@ -113,11 +178,11 @@
   color: var(--muted, #64748b);
 }
 
-.webcam-enroll-row {
+.webcam-person-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: flex-end;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .webcam-events-list {

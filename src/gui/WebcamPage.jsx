@@ -299,53 +299,58 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
           </p>
 
           <form
-            className="webcam-enroll-row"
+            className="webcam-enroll-form"
             onSubmit={e => { e.preventDefault(); enroll(enrollName); }}
           >
-            <Field label="Name" className="od-fill">
-              <Input
-                value={enrollName}
-                onChange={(e, d) => setEnrollName(d.value)}
-                placeholder="e.g. Gordon"
-                maxLength={60}
-              />
-            </Field>
-            <Field label="Hindsight person">
-              {fieldProps => (
-                <select
-                  {...fieldProps}
-                  value={enrollMemoryPerson}
-                  onChange={e => {
-                    const v = e.target.value;
-                    setEnrollMemoryPerson(v);
-                    if (!enrollName.trim() && !v.startsWith('__')) setEnrollName(v);
-                  }}
-                >
-                  <option value="__auto__">Auto-match by name</option>
-                  {memoryPeople.map(mp => (
-                    <option key={mp.name} value={mp.name}>
-                      {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
-                    </option>
-                  ))}
-                  <option value="__new__">Add as new person in memory</option>
-                  <option value="__none__">Don&apos;t link to memory</option>
-                </select>
-              )}
-            </Field>
-            <Button
-              appearance="primary"
-              type="submit"
-              icon={<PersonAdd24Regular/>}
-              disabled={!online || !modelsReady || !enrollName.trim() || busy === 'enroll'}
-            >
-              {busy === 'enroll' ? 'Capturing…' : 'Capture & enroll'}
-            </Button>
+            <div className="webcam-enroll-fields">
+              <Field label="Name">
+                <Input
+                  value={enrollName}
+                  onChange={(e, d) => setEnrollName(d.value)}
+                  placeholder="e.g. Gordon"
+                  maxLength={60}
+                />
+              </Field>
+              <Field label="Hindsight person">
+                {fieldProps => (
+                  <select
+                    {...fieldProps}
+                    className="webcam-select"
+                    value={enrollMemoryPerson}
+                    onChange={e => {
+                      const v = e.target.value;
+                      setEnrollMemoryPerson(v);
+                      if (!enrollName.trim() && !v.startsWith('__')) setEnrollName(v);
+                    }}
+                  >
+                    <option value="__auto__">Auto-match by name</option>
+                    {memoryPeople.map(mp => (
+                      <option key={mp.name} value={mp.name}>
+                        {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
+                      </option>
+                    ))}
+                    <option value="__new__">Add as new person in memory</option>
+                    <option value="__none__">Don&apos;t link to memory</option>
+                  </select>
+                )}
+              </Field>
+            </div>
+            <div className="webcam-enroll-actions">
+              <Button
+                appearance="primary"
+                type="submit"
+                icon={<PersonAdd24Regular/>}
+                disabled={!online || !modelsReady || !enrollName.trim() || busy === 'enroll'}
+              >
+                {busy === 'enroll' ? 'Capturing…' : 'Capture & enroll'}
+              </Button>
+            </div>
           </form>
 
           {people.length === 0 ? (
             <p className="field-hint">No faces enrolled yet.</p>
           ) : (
-            <div className="webcam-people-grid">
+            <div className="webcam-people-list">
               {people.map(p => {
                 const pres = peoplePresence.find(x => x.id === p.id);
                 const stateLine = pres?.state === 'present'
@@ -355,58 +360,63 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
                     : 'Not seen today';
                 return (
                 <article className="webcam-person-card" key={p.id}>
-                  {p.thumbnail_b64 ? (
-                    <img
-                      className="webcam-avatar"
-                      src={`data:image/jpeg;base64,${p.thumbnail_b64}`}
-                      alt={p.name}
-                    />
-                  ) : (
-                    <span className="webcam-avatar">{(p.name || '?')[0].toUpperCase()}</span>
-                  )}
-                  <div className="webcam-person-meta">
-                    <strong>
-                      {p.name}
-                      {p.memory_person && (
-                        <> <Badge appearance="tint" color={p.memory_is_owner ? 'brand' : 'informative'} size="small">
-                          {p.memory_is_owner ? 'Owner' : p.memory_relation || `Hindsight: ${p.memory_person}`}
-                        </Badge></>
-                      )}
-                    </strong>
-                    <span>{p.sample_count} {p.sample_count === 1 ? 'sample' : 'samples'} · {stateLine}</span>
-                    {memoryPeople.length > 0 && (
-                      <select
-                        aria-label={`Hindsight link for ${p.name}`}
-                        value={p.memory_person || ''}
-                        disabled={!online || busy === `link:${p.id}`}
-                        onChange={e => linkMemory(p, e.target.value)}
-                      >
-                        <option value="">Not linked to Hindsight</option>
-                        {memoryPeople.map(mp => (
-                          <option key={mp.name} value={mp.name}>
-                            Memory: {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
-                          </option>
-                        ))}
-                      </select>
+                  <div className="webcam-person-top">
+                    {p.thumbnail_b64 ? (
+                      <img
+                        className="webcam-avatar"
+                        src={`data:image/jpeg;base64,${p.thumbnail_b64}`}
+                        alt={p.name}
+                      />
+                    ) : (
+                      <span className="webcam-avatar">{(p.name || '?')[0].toUpperCase()}</span>
                     )}
+                    <div className="webcam-person-meta">
+                      <div className="webcam-person-title">
+                        <strong>{p.name}</strong>
+                        {p.memory_person && (
+                          <Badge appearance="tint" color={p.memory_is_owner ? 'brand' : 'informative'} size="small">
+                            {p.memory_is_owner ? 'Owner' : p.memory_relation || `Hindsight: ${p.memory_person}`}
+                          </Badge>
+                        )}
+                      </div>
+                      <span>{p.sample_count} {p.sample_count === 1 ? 'sample' : 'samples'} · {stateLine}</span>
+                    </div>
+                    <div className="webcam-person-actions">
+                      <Button
+                        appearance="outline"
+                        size="small"
+                        disabled={!online || !modelsReady || busy === `sample:${p.id}`}
+                        title="Capture another sample to improve accuracy"
+                        onClick={() => enroll(p.name, p.id)}
+                      >
+                        + Sample
+                      </Button>
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        icon={<Delete20Regular/>}
+                        aria-label={`Remove ${p.name}`}
+                        disabled={!online || busy === `del:${p.id}`}
+                        onClick={() => removePerson(p)}
+                      />
+                    </div>
                   </div>
-                  <Button
-                    appearance="subtle"
-                    size="small"
-                    disabled={!online || !modelsReady || busy === `sample:${p.id}`}
-                    title="Capture another sample to improve accuracy"
-                    onClick={() => enroll(p.name, p.id)}
-                  >
-                    + Sample
-                  </Button>
-                  <Button
-                    appearance="subtle"
-                    size="small"
-                    icon={<Delete20Regular/>}
-                    aria-label={`Remove ${p.name}`}
-                    disabled={!online || busy === `del:${p.id}`}
-                    onClick={() => removePerson(p)}
-                  />
+                  {memoryPeople.length > 0 && (
+                    <select
+                      className="webcam-select"
+                      aria-label={`Hindsight link for ${p.name}`}
+                      value={p.memory_person || ''}
+                      disabled={!online || busy === `link:${p.id}`}
+                      onChange={e => linkMemory(p, e.target.value)}
+                    >
+                      <option value="">Not linked to Hindsight</option>
+                      {memoryPeople.map(mp => (
+                        <option key={mp.name} value={mp.name}>
+                          Memory: {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </article>
                 );
               })}
