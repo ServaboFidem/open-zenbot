@@ -31,8 +31,6 @@ class WebcamSettingsIn(BaseModel):
     match_threshold: float | None = None
     notify_desktop: bool | None = None
     notify_spoken: bool | None = None
-    sonos_volume: int | None = None
-    sonos_speakers: list[str] | None = None
     greeting_template: str | None = None
 
 
@@ -131,6 +129,16 @@ def webcam_router(service: WebcamService) -> APIRouter:
             "unread": service.store.unread_count(kind="welcome_back"),
             "notify_desktop": service.settings.notify_desktop,
         }
+
+    @r.get("/events/{event_id}/audio")
+    async def event_audio(event_id: str) -> Response:
+        try:
+            wav = await service.greeting_audio(event_id)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from None
+        except WebcamError as err:
+            raise _http_for(err) from None
+        return Response(content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @r.post("/events/{event_id}/read")
     async def mark_read(event_id: str, _: NothingIn) -> dict[str, Any]:

@@ -28,15 +28,25 @@ test('webcam helpers format presence, models, and watcher states', () => {
 
 test('createWebcamApi calls expected endpoints', async () => {
   const calls = [];
-  const api = createWebcamApi((method, path, body, params) => {
-    calls.push({ method, path, body, params });
-    return Promise.resolve({});
-  });
+  const blobs = [];
+  const api = createWebcamApi(
+    (method, path, body, params) => {
+      calls.push({ method, path, body, params });
+      return Promise.resolve({});
+    },
+    {
+      fetchBlob: (path, params, accept) => {
+        blobs.push({ path, params, accept });
+        return Promise.resolve(new Blob());
+      },
+    },
+  );
   await api.status();
   await api.saveSettings({ enabled: true });
   await api.enrollFace({ name: 'Gordon' });
   await api.deleteFace('p1');
   await api.testGreeting('Gordon');
+  await api.greetingAudioBlob('ev1');
   assert.deepEqual(
     calls.map(c => `${c.method} ${c.path}`),
     [
@@ -47,6 +57,7 @@ test('createWebcamApi calls expected endpoints', async () => {
       'POST /webcam/test-greeting',
     ],
   );
+  assert.deepEqual(blobs, [{ path: '/webcam/events/ev1/audio', params: undefined, accept: 'audio/wav' }]);
 });
 
 test('createWebcamAlerts deduplicates greetings, skips stale on first run, and respects gate', async () => {

@@ -213,11 +213,40 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   useEffect(() => {
     if (!online || signedOut || !webcamOn || typeof api.webcamEvents !== 'function') return undefined;
     let alive = true;
+    const speakLocal = async ev => {
+      const text = ev?.summary || `Welcome back, ${ev?.person_name || 'there'}!`;
+      const speakFallback = () => {
+        try {
+          if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance === 'function') {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+          }
+        } catch { /* ignore OS speech synthesis errors */ }
+      };
+      if (ev?.channels?.spoken === 'ready' && typeof api.webcam?.greetingAudioBlob === 'function') {
+        try {
+          const blob = await api.webcam.greetingAudioBlob(ev.id);
+          if (!alive || !blob) return;
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          const cleanup = () => URL.revokeObjectURL(url);
+          audio.onended = cleanup;
+          audio.onerror = () => { cleanup(); speakFallback(); };
+          await Promise.resolve(audio.play()).catch(() => { cleanup(); speakFallback(); });
+          return;
+        } catch {
+          speakFallback();
+          return;
+        }
+      }
+      if (ev?.channels?.spoken === 'fallback') speakFallback();
+    };
     const stop = api.webcamEvents(msg => {
       if (!alive) return;
       if (msg?.event === 'presence' && msg?.data) {
         const ev = msg.data;
         if (ev.channels?.desktop === 'sent') setWebcamAlert(ev);
+        if (ev.channels?.spoken === 'ready' || ev.channels?.spoken === 'fallback') speakLocal(ev);
         if (ev.kind === 'welcome_back' && !ev.read_at) setWebcamUnread(u => u + 1);
         refreshWebcam();
       }

@@ -35,5 +35,11 @@ export function createWebcamApi(call, { fetchBlob } = {}) {
     markRead: id => call('POST', `/webcam/events/${enc(id)}/read`, {}),
     markAllRead: () => call('POST', '/webcam/events/read-all', {}),
     testGreeting: (name = '') => call('POST', '/webcam/test-greeting', { name }),
+    greetingAudioBlob: (eventId, { signal } = {}) => {
+      if (typeof fetchBlob !== 'function') {
+        throw new Error('Audio playback is not available in this client.');
+      }
+      return fetchBlob(`/webcam/events/${enc(eventId)}/audio`, undefined, 'audio/wav', signal);
+    },
   };
 }

@@ -1,5 +1,5 @@
 """The Webcam service: camera capture, local facial recognition, background presence watcher,
-and welcome-back alerts (desktop/in-app SSE + optional spoken greeting via Sonos)."""
+and welcome-back alerts (desktop/in-app SSE + optional local computer speaker greeting)."""
 
 from __future__ import annotations
 
@@ -38,9 +38,7 @@ from src.webcam.settings import (
     check_greeting,
     check_person_name,
     check_poll_interval,
-    check_speakers,
     check_threshold,
-    check_volume,
     clean_text,
 )
 from src.webcam.store import WebcamStore
@@ -80,8 +78,6 @@ class WebcamService:
         models: WebcamModels | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         say: Callable[[str], Awaitable[bytes]] | None = None,
-        announce: Callable[[list[str] | None, bytes, int], Awaitable[Any]] | None = None,
-        sonos: Any = None,
         speech_ready: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.time,
         mono: Callable[[], float] = time.monotonic,
@@ -95,8 +91,6 @@ class WebcamService:
         self._camera = camera or WebcamCamera()
         self._face_engine = face_engine or FaceEngine(self.models.yunet_path, self.models.sface_path)
         self._say = say
-        self._announce = announce
-        self._sonos = sonos
         self._speech_ready = speech_ready
         self._clock = clock
         self._mono = mono
@@ -127,13 +121,7 @@ class WebcamService:
         return bool(self.settings.enabled)
 
     def _speech_ok(self) -> bool:
-        return bool(self._speech_ready and self._speech_ready())
-
-    def _sonos_ok(self) -> bool:
-        return bool(self._sonos is not None and getattr(self._sonos, "enabled", False))
-
-    def _spoken_ready(self) -> bool:
-        return bool(self._say and self._announce and self._speech_ok() and self._sonos_ok())
+        return bool(self._say and self._speech_ready and self._speech_ready())
 
     def status(self) -> dict[str, Any]:
         self._expire_absent(self._mono())
@@ -162,9 +150,8 @@ class WebcamService:
             "unread_alerts": self.store.unread_count(kind="welcome_back"),
             "channels": {
                 "desktop": self.settings.notify_desktop,
-                "spoken_ready": self._spoken_ready(),
+                "spoken": self.settings.notify_spoken,
                 "speech_ready": self._speech_ok(),
-                "sonos_ready": self._sonos_ok(),
             },
         }
 
@@ -194,8 +181,6 @@ class WebcamService:
             ("away_after_seconds", check_away_after),
             ("greeting_cooldown_seconds", check_cooldown),
             ("match_threshold", check_threshold),
-            ("sonos_volume", check_volume),
-            ("sonos_speakers", check_speakers),
             ("greeting_template", check_greeting),
         ):
             if key in patch:
@@ -491,9 +476,12 @@ class WebcamService:
         event_id = uuid.uuid4().hex[:16]
         summary = _format_greeting(self.settings.greeting_template, person_name, is_test=is_test)
         kind = "test_greeting" if is_test else "welcome_back"
+        spoken_state = "off"
+        if self.settings.notify_spoken:
+            spoken_state = "ready" if self._speech_ok() else "fallback"
         channels: dict[str, str] = {
             "desktop": "sent" if self.settings.notify_desktop else "off",
-            "spoken": "pending" if self.settings.notify_spoken else "off",
+            "spoken": spoken_state,
         }
         self.store.record_event(
             event_id,
@@ -531,27 +519,18 @@ class WebcamService:
                 person_name=person_name,
                 confidence=confidence,
             )
-        if self.settings.notify_spoken:
-            task = asyncio.create_task(self._deliver_spoken(event_id, summary))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
         return ev
 
-    async def _deliver_spoken(self, event_id: str, text: str) -> None:
-        if not self._spoken_ready():
-            self.store.update_channels(event_id, {"spoken": "unavailable"})
-            return
-        try:
-            assert self._say is not None and self._announce is not None
-            audio = await self._say(text)
-            speakers = self.settings.sonos_speakers or None
-            await self._announce(speakers, audio, self.settings.sonos_volume)
-            self.store.update_channels(event_id, {"spoken": "sent"})
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            log.warning("webcam spoken greeting failed: %s", type(exc).__name__)
-            self.store.update_channels(event_id, {"spoken": "failed"})
+    async def greeting_audio(self, event_id: str) -> bytes:
+        """Synthesize WAV audio for a recorded greeting so the local desktop/browser can play it."""
+        ev = self.store.get_event(event_id)
+        if ev is None:
+            raise LookupError("Greeting event not found.")
+        if not self._speech_ok() or self._say is None:
+            raise WebcamError("unavailable", "Speech model is not configured.")
+        wav = await self._say(ev["summary"])
+        self.store.update_channels(event_id, {"spoken": "played"})
+        return wav
 
     async def send_test_greeting(self, name: str = "") -> dict[str, Any]:
         now_mono = self._mono()

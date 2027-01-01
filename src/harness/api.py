@@ -597,12 +597,10 @@ class Harness:
             self.unifi_tools = UniFiTools(self.unifi)
         self.unifi.on_change = lambda _active: self.unifi_tools.register(self.tools, self.catalog)
         self.unifi_tools.register(self.tools, self.catalog)
-        if self.webcam is None:  # built once; delegates speech/Sonos at call time
+        if self.webcam is None:  # built once; delegates local speech at call time
             self.webcam = WebcamService(
                 c.vault_root, self.ledger,
                 say=lambda text: self.speech.say(text),
-                announce=lambda names, wav, volume: self.sonos_tools.announce(names, wav, volume, title="ZenBot greeting"),
-                sonos=self.sonos,
                 speech_ready=lambda: self.speech.can_say() is None)
         if self.webcam_tools is None:
             self.webcam_tools = WebcamTools(self.webcam)

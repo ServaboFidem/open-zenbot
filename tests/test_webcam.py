@@ -3,7 +3,6 @@ SQLite store, presence & welcome-back state machine, bot tools, and /webcam HTTP
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import json
@@ -232,16 +231,11 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
 
     cam = FakeCamera()
     engine = FakeFaceEngine([DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec)])
-    spoken_calls: list[tuple[str, int]] = []
+    spoken_texts: list[str] = []
 
     async def fake_say(text: str) -> bytes:
-        return text.encode("utf-8")
-
-    async def fake_announce(speakers, audio: bytes, volume: int):
-        spoken_calls.append((audio.decode("utf-8"), volume))
-
-    class FakeSonos:
-        enabled = True
+        spoken_texts.append(text)
+        return b"RIFF" + text.encode("utf-8")
 
     svc = WebcamService(
         vault,
@@ -249,8 +243,6 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
         face_engine=engine,
         models=FakeModels(ready=True),
         say=fake_say,
-        announce=fake_announce,
-        sonos=FakeSonos(),
         speech_ready=lambda: True,
         clock=lambda: now_ts[0],
         mono=lambda: now_mono[0],
@@ -261,7 +253,6 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
         greeting_cooldown_seconds=300,
         notify_desktop=True,
         notify_spoken=True,
-        sonos_volume=35,
     )
 
     # Enroll Gordon
@@ -272,7 +263,7 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     # Subscribe to SSE queue
     q = svc.subscribe()
 
-    # First detection -> fires welcome_back + spoken greeting
+    # First detection -> fires welcome_back with local spoken channel ready
     res1 = await svc.detect_now()
     assert len(res1["present"]) == 1
     assert res1["present"][0]["name"] == "Gordon"
@@ -280,10 +271,12 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     msg = q.get_nowait()
     assert msg["event"] == "presence"
     assert msg["data"]["summary"] == "Welcome back, Gordon!"
+    assert msg["data"]["channels"]["spoken"] == "ready"
 
-    # Let background spoken task finish
-    await asyncio.sleep(0.05)
-    assert spoken_calls == [("Welcome back, Gordon!", 35)]
+    # Fetching greeting audio synthesizes WAV for local computer speaker playback
+    wav = await svc.greeting_audio(msg["data"]["id"])
+    assert wav.startswith(b"RIFF")
+    assert spoken_texts == ["Welcome back, Gordon!"]
 
     # Still present 10s later -> no duplicate greeting
     now_mono[0] += 10.0
@@ -330,7 +323,17 @@ async def test_enroll_rejects_zero_or_multiple_faces(tmp_path: Path):
     vault = tmp_path / "vault"
     vault.mkdir()
     engine = FakeFaceEngine([])
-    svc = WebcamService(vault, camera=FakeCamera(), face_engine=engine, models=FakeModels(ready=True))
+    async def fake_say(text: str) -> bytes:
+        return b"RIFF" + text.encode("utf-8")
+
+    svc = WebcamService(
+        vault,
+        camera=FakeCamera(),
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        say=fake_say,
+        speech_ready=lambda: True,
+    )
     await svc.update_settings(enabled=True)
 
     with pytest.raises(WebcamError) as exc0:
@@ -357,7 +360,17 @@ async def test_webcam_tools_register_and_run(tmp_path: Path):
     vault.mkdir()
     vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
     engine = FakeFaceEngine([DetectedFace(box=[20, 20, 80, 80], score=0.97, embedding=vec)])
-    svc = WebcamService(vault, camera=FakeCamera(), face_engine=engine, models=FakeModels(ready=True))
+    async def fake_say(text: str) -> bytes:
+        return b"RIFF" + text.encode("utf-8")
+
+    svc = WebcamService(
+        vault,
+        camera=FakeCamera(),
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        say=fake_say,
+        speech_ready=lambda: True,
+    )
     tools = FakeTools()
     catalog = Catalog()
     wtools = WebcamTools(svc)
@@ -389,7 +402,17 @@ def test_webcam_http_routes(tmp_path: Path):
     vault.mkdir()
     vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
     engine = FakeFaceEngine([DetectedFace(box=[20, 20, 80, 80], score=0.95, embedding=vec)])
-    svc = WebcamService(vault, camera=FakeCamera(), face_engine=engine, models=FakeModels(ready=True))
+    async def fake_say(text: str) -> bytes:
+        return b"RIFF" + text.encode("utf-8")
+
+    svc = WebcamService(
+        vault,
+        camera=FakeCamera(),
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        say=fake_say,
+        speech_ready=lambda: True,
+    )
 
     app = FastAPI()
     app.include_router(webcam_router(svc))
@@ -432,7 +455,13 @@ def test_webcam_http_routes(tmp_path: Path):
 
     r = client.post("/webcam/test-greeting", json={"name": "Gordon"})
     assert r.status_code == 200
-    assert "Hi Gordon!" in r.json()["event"]["summary"]
+    ev = r.json()["event"]
+    assert "Hi Gordon!" in ev["summary"]
+
+    r = client.get(f"/webcam/events/{ev['id']}/audio")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/wav"
+    assert r.content.startswith(b"RIFF")
 
     r = client.delete(f"/webcam/faces/{pid}")
     assert r.status_code == 200

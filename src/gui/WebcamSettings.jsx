@@ -25,8 +25,6 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
   const [threshold, setThreshold] = useState('0.38');
   const [notifyDesktop, setNotifyDesktop] = useState(true);
   const [notifySpoken, setNotifySpoken] = useState(false);
-  const [sonosVolume, setSonosVolume] = useState('40');
-  const [sonosSpeakers, setSonosSpeakers] = useState('');
   const [greetingTemplate, setGreetingTemplate] = useState('Welcome back, {name}!');
 
   function hydrate(st) {
@@ -41,8 +39,6 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
     setThreshold(String(s.match_threshold ?? 0.38));
     setNotifyDesktop(s.notify_desktop !== false);
     setNotifySpoken(Boolean(s.notify_spoken));
-    setSonosVolume(String(s.sonos_volume ?? 40));
-    setSonosSpeakers(Array.isArray(s.sonos_speakers) ? s.sonos_speakers.join(', ') : '');
     setGreetingTemplate(s.greeting_template || 'Welcome back, {name}!');
   }
 
@@ -90,7 +86,6 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
     e?.preventDefault?.();
     setBusy('save');
     setError('');
-    const speakers = sonosSpeakers.split(',').map(x => x.trim()).filter(Boolean);
     try {
       const st = await webcam.saveSettings({
         enabled,
@@ -102,8 +97,6 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
         match_threshold: Number.parseFloat(threshold),
         notify_desktop: notifyDesktop,
         notify_spoken: notifySpoken,
-        sonos_volume: Number.parseInt(sonosVolume, 10),
-        sonos_speakers: speakers,
         greeting_template: greetingTemplate.trim() || 'Welcome back, {name}!',
       });
       hydrate(st);
@@ -255,19 +248,13 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
           />
           <Switch
             checked={notifySpoken}
-            label="Speak the greeting on Sonos speakers (requires Speech + Sonos)"
+            label="Speak the greeting through this computer's speakers"
             onChange={(e, d) => setNotifySpoken(d.checked)}
           />
-
           {notifySpoken && (
-            <div className="od-row">
-              <Field label="Sonos volume" hint="5 to 80">
-                <Input type="number" min={5} max={80} value={sonosVolume} onChange={(e, d) => setSonosVolume(d.value)}/>
-              </Field>
-              <Field label="Sonos speakers (optional)" hint="Comma-separated names, or empty for default">
-                <Input value={sonosSpeakers} onChange={(e, d) => setSonosSpeakers(d.value)} placeholder="Office, Living Room"/>
-              </Field>
-            </div>
+            <p className="field-hint">
+              Plays locally on this computer using your Read aloud voice (Kokoro or hosted TTS), or your system voice if Read aloud is not configured.
+            </p>
           )}
 
           <Field label="Greeting message" hint="Use {name} for the recognized person's name.">

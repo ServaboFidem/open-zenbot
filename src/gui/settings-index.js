@@ -172,7 +172,7 @@ export const SECTIONS = [
   section('phone', 'Reach ZenBot from your phone', [SECTION_NOTE, 'Tailscale', 'Pair a phone', 'QR code', 'Revoke', 'Sign out all phones']),
   section('speakers', 'Sonos', ['Sonos', 'speakers', 'play music', 'Favorites', 'playlists', 'volume', 'volume limit', 'Highest volume ZenBot may set', 'Look again', SONOS_LINE]),
   section('speakers', 'Wi-Fi speakers', ['AirPlay', 'Chromecast', 'DLNA', 'speakers', 'default speaker', 'No default', 'Look again', SPEAKERS_LINE]),
-  section('webcam', 'Webcam & presence', ['Webcam', 'camera', 'facial recognition', 'face recognition', 'YuNet', 'SFace', 'enroll', 'presence', 'welcome back', 'greeting', 'Sonos', WEBCAM_LINE]),
+  section('webcam', 'Webcam & presence', ['Webcam', 'camera', 'facial recognition', 'face recognition', 'YuNet', 'SFace', 'enroll', 'presence', 'welcome back', 'greeting', 'computer speakers', 'voice', WEBCAM_LINE]),
   section('about', 'Harness', ['Harness address and status: online or offline', 'Scorer', 'Memory']),
   section('about', 'Version and updates', ['Version', 'Check for updates', 'Check for updates automatically', 'Update to the newest release, or skip a version.']),
   section('about', 'What this app does', ['Bots, skills, approvals, rooms, memory, and the ledger come from the zen-agents harness on localhost.']),

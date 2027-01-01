@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +24,6 @@ MIN_COOLDOWN_S = 30
 MAX_COOLDOWN_S = 86400
 MIN_THRESHOLD = 0.20
 MAX_THRESHOLD = 0.85
-MIN_VOLUME = 5
-MAX_VOLUME = 80
 DEFAULT_GREETING = "Welcome back, {name}!"
 
 
@@ -75,27 +73,6 @@ def check_threshold(value: Any) -> float:
     return val
 
 
-def check_volume(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("Spoken greeting volume must be a whole number.")
-    if not (MIN_VOLUME <= value <= MAX_VOLUME):
-        raise ValueError(f"Spoken greeting volume must be between {MIN_VOLUME} and {MAX_VOLUME}.")
-    return value
-
-
-def check_speakers(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        raise ValueError("Speakers must be a list of speaker names.")
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in value:
-        name = clean_text(item, 80)
-        if name and name.casefold() not in seen:
-            seen.add(name.casefold())
-            out.append(name)
-    return out[:16]
-
-
 def check_greeting(value: Any) -> str:
     text = clean_text(value, 160)
     return text or DEFAULT_GREETING
@@ -119,8 +96,6 @@ class WebcamSettings:
     match_threshold: float = 0.38
     notify_desktop: bool = True
     notify_spoken: bool = False
-    sonos_volume: int = 40
-    sonos_speakers: list[str] = field(default_factory=list)
     greeting_template: str = DEFAULT_GREETING
 
     @classmethod
@@ -153,8 +128,6 @@ class WebcamSettings:
             ("away_after_seconds", check_away_after),
             ("greeting_cooldown_seconds", check_cooldown),
             ("match_threshold", check_threshold),
-            ("sonos_volume", check_volume),
-            ("sonos_speakers", check_speakers),
             ("greeting_template", check_greeting),
         ):
             if key in raw:
