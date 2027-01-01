@@ -34,6 +34,7 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   const webcamOn = showsWebcam(webcamStatus);
   const [webcamUnread, setWebcamUnread] = useState(0);
   const [webcamAlert, setWebcamAlert] = useState(null);
+  const [webcamRetry, setWebcamRetry] = useState(0);
   const webcamReads = useRef(createLatest()).current;
   const [musicStatus, setMusicStatus] = useState(null);
   const [arrival, setArrival] = useState(null);
@@ -91,8 +92,13 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
       if (!webcamReads.fresh(t)) return st;
       setWebcamStatus(st);
       setWebcamUnread(Number(st?.unread_alerts ?? 0));
+      setWebcamRetry(0);
       return st;
     } catch {
+      if (!webcamReads.fresh(t)) return null;
+      if (!signedOut && !api.isSignedOut?.()) {
+        setWebcamRetry(n => (n < 5 ? n + 1 : n));
+      }
       return null;
     }
   }
@@ -211,8 +217,18 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (!online || signedOut || webcamStatus !== null || webcamRetry <= 0 || webcamRetry >= 5) return undefined;
+    const t = setTimeout(() => { refreshWebcam(); }, 5000);
+    return () => clearTimeout(t);
+  }, [online, signedOut, webcamStatus, webcamRetry]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     if (!online || signedOut || !webcamOn || typeof api.webcamEvents !== 'function') return undefined;
     let alive = true;
+    let stop = null;
+    let reconnectTimer = null;
+    let retries = 0;
+    const MAX_RECONNECTS = 5;
     const speakLocal = async ev => {
       const text = ev?.summary || `Welcome back, ${ev?.person_name || 'there'}!`;
       const speakFallback = () => {
@@ -241,17 +257,40 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
       }
       if (ev?.channels?.spoken === 'fallback') speakFallback();
     };
-    const stop = api.webcamEvents(msg => {
-      if (!alive) return;
-      if (msg?.event === 'presence' && msg?.data) {
-        const ev = msg.data;
-        if (ev.channels?.desktop === 'sent') setWebcamAlert(ev);
-        if (ev.channels?.spoken === 'ready' || ev.channels?.spoken === 'fallback') speakLocal(ev);
-        if ((ev.kind === 'welcome_back' || ev.kind === 'first_today') && !ev.read_at) setWebcamUnread(u => u + 1);
-        refreshWebcam();
-      }
-    });
-    return () => { alive = false; stop?.(); };
+    const connect = () => {
+      if (!alive || signedOut || api.isSignedOut?.()) return;
+      stop = api.webcamEvents(msg => {
+        if (!alive) return;
+        if (msg?.kind === 'end') {
+          if (msg.state === 'auth' || signedOut || api.isSignedOut?.()) return;
+          if (retries < MAX_RECONNECTS) {
+            const delay = Math.min(30000, 2000 * (2 ** retries));
+            retries += 1;
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              if (!alive) return;
+              refreshWebcam();
+              connect();
+            }, delay);
+          }
+          return;
+        }
+        if (msg?.event === 'presence' && msg?.data) {
+          retries = 0;
+          const ev = msg.data;
+          if (ev.channels?.desktop === 'sent') setWebcamAlert(ev);
+          if (ev.channels?.spoken === 'ready' || ev.channels?.spoken === 'fallback') speakLocal(ev);
+          if ((ev.kind === 'welcome_back' || ev.kind === 'first_today') && !ev.read_at) setWebcamUnread(u => u + 1);
+          refreshWebcam();
+        }
+      });
+    };
+    connect();
+    return () => {
+      alive = false;
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      stop?.();
+    };
   }, [api, online, signedOut, webcamOn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

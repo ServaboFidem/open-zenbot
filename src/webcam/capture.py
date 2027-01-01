@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import base64
+import io
 import platform
 import threading
 from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image, UnidentifiedImageError
+
+MAX_IMAGE_PIXELS = 25_000_000  # refuse decompression bombs before decoding into BGR arrays
 
 
 class WebcamError(Exception):
@@ -89,6 +93,15 @@ def encode_jpeg(frame: np.ndarray, quality: int = 85) -> bytes:
 def decode_image_bytes(raw: bytes) -> np.ndarray:
     if not raw:
         raise WebcamError("invalid_image", "Empty image payload.")
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            w, h = im.size
+            if w <= 0 or h <= 0 or (w * h) > MAX_IMAGE_PIXELS:
+                raise WebcamError("invalid_image", "Uploaded image dimensions exceed the maximum allowed size.")
+    except WebcamError:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        raise WebcamError("invalid_image", "Could not decode image bytes.") from None
     arr = np.frombuffer(raw, dtype=np.uint8)
     frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if frame is None or frame.size == 0:

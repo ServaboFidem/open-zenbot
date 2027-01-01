@@ -577,3 +577,128 @@ async def test_hindsight_memory_linking_recall_and_milestones(tmp_path: Path):
     assert relinked["memory_relation"] == "wife"
 
     await svc.close()
+
+
+@pytest.mark.asyncio
+async def test_coderabbit_regressions(tmp_path: Path):
+    from src.memory.ledger import Kind, Ledger
+    from src.webcam.capture import decode_image_bytes
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    ledger = Ledger(tmp_path / "ledger")
+
+    # 1. Unicode case-insensitive enrollment merges Éric and éric (#18)
+    store = WebcamStore(tmp_path / "unicode.sqlite3")
+    p_a = store.enroll_sample(name="Éric", vector=[1.0, 0.0])
+    p_b = store.enroll_sample(name="éric", vector=[0.9, 0.1])
+    assert p_a["id"] == p_b["id"]
+    assert p_b["sample_count"] == 2
+
+    # 2. Hits object fallback from MemoryGraph.search() (#12)
+    class FakeFact:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    class FakeHits:
+        def __init__(self, facts) -> None:
+            self.facts = facts
+
+    class LocalOnlyGraph:
+        def graph_context(self, query, namespaces, limit=3, timeout=3.0):
+            return []
+
+        def search(self, query, namespaces, limit=3):
+            return FakeHits([FakeFact("Local fact about Gordon.")])
+
+    class LocalProfile:
+        people = None
+        graph = LocalOnlyGraph()
+
+    now_mono = [100.0]
+    now_ts = [1_700_000_000.0]
+    vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    engine = FakeFaceEngine([DetectedFace(box=[20, 20, 80, 80], score=0.95, embedding=vec)])
+    svc = WebcamService(
+        vault,
+        ledger,
+        camera=FakeCamera(),
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        profile=lambda: LocalProfile(),
+        clock=lambda: now_ts[0],
+        local_now=lambda: datetime(2027, 1, 1, 14, 0, tzinfo=timezone.utc),
+        mono=lambda: now_mono[0],
+    )
+    # 3. AttributeError in greeting template falls back cleanly (#11)
+    # 4. poll_interval_seconds (60) > away_after_seconds (15) does not expire continuously seen person (#13)
+    await svc.update_settings(
+        enabled=True,
+        poll_interval_seconds=60,
+        away_after_seconds=15,
+        greeting_cooldown_seconds=300,
+        greeting_template="Hello {name.first}!",
+    )
+    await svc.enroll("Gordon", memory_person="Gordon")
+
+    # 5. Ledger append succeeds with Kind.webcam and greeting_kind (#17)
+    res1 = await svc.detect_now()
+    assert len(res1["arrivals"]) == 1
+    assert res1["arrivals"][0]["summary"] == "Welcome back, Gordon!"
+    assert res1["present"][0]["memory_facts"] == ["Local fact about Gordon."]
+    entries = ledger.tail(10)
+    assert any(e.kind == Kind.webcam and e.data.get("greeting_kind") == "first_today" for e in entries)
+
+    # 60s later with Gordon still in frame -> NOT expired, still 1 session (#13)
+    now_mono[0] += 60.0
+    now_ts[0] += 60.0
+    res2 = await svc.detect_now()
+    assert res2["arrivals"] == []
+    assert res2["people_presence"][0]["sessions_today"] == 1
+
+    # 6. Raw snapshot invalidates cached annotated JPEG (#16)
+    assert svc._last_annotated_jpeg is not None
+    await svc.snapshot_jpeg(annotated=False, fresh=True)
+    assert svc._last_annotated_jpeg is None
+
+    await svc.close()
+
+    # 7. Restart preserves remaining greeting cooldown from persisted last_greeting_at (#14)
+    now_mono[0] += 5.0
+    now_ts[0] += 5.0
+    svc_restarted = WebcamService(
+        vault,
+        ledger,
+        camera=FakeCamera(),
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        clock=lambda: now_ts[0],
+        local_now=lambda: datetime(2027, 1, 1, 14, 1, tzinfo=timezone.utc),
+        mono=lambda: now_mono[0],
+    )
+    res_restart = await svc_restarted.detect_now()
+    assert res_restart["arrivals"] == []  # within 300s cooldown after restart
+    await svc_restarted.close()
+
+    # 8. presence_history fits whole events within ANSWER_BUDGET as valid JSON (#19)
+    for i in range(100):
+        svc.store.record_event(
+            f"bulk-{i}",
+            kind="welcome_back",
+            person_id="p1",
+            person_name="Gordon",
+            summary="A" * 200,
+            confidence=0.9,
+            occurred_at="2027-01-01T12:00:00Z",
+            received_at=2000.0 + i,
+        )
+    wtools = WebcamTools(svc)
+    raw_hist = wtools.presence_history(limit=100)
+    parsed = json.loads(raw_hist.split("\n", 1)[1])
+    assert parsed["truncated"] is True
+    assert parsed["returned"] == len(parsed["events"])
+    assert parsed["returned"] < parsed["total"]
+
+    # 9. Invalid image bytes rejected cleanly (#8)
+    with pytest.raises(WebcamError):
+        decode_image_bytes(b"not-an-image")

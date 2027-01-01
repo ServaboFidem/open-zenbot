@@ -77,6 +77,7 @@ class Kind(StrEnum):
     tailscale = "tailscale"
     bots = "bots"
     unifi = "unifi"
+    webcam = "webcam"
 
 
 def _on_loop(loop: asyncio.AbstractEventLoop) -> bool:

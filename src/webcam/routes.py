@@ -198,7 +198,7 @@ def webcam_router(service: WebcamService) -> APIRouter:
                     except asyncio.TimeoutError:
                         yield ": ping\n\n"
                         continue
-                    yield f"event: {msg['event']}\ndata: {json.dumps(msg['data'], ensure_ascii=False)}\n\n"
+                    yield f"event: {msg['event']}\ndata: {json.dumps(msg, ensure_ascii=False)}\n\n"
             finally:
                 service.unsubscribe(q)
 

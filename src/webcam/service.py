@@ -119,7 +119,7 @@ def _format_greeting(
     else:
         try:
             text = template.format(name=who)
-        except (KeyError, ValueError, IndexError):
+        except (AttributeError, KeyError, ValueError, IndexError):
             text = f"Welcome back, {who}!"
     if is_test:
         return f"Test greeting: {text}"
@@ -264,8 +264,9 @@ class WebcamService:
                 if lines:
                     return [str(x) for x in lines if x][:limit]
             if hasattr(graph, "search"):
-                facts = graph.search(memory_person, ["shared"], limit=limit)
-                return [str(f.text) for f in facts if getattr(f, "text", None)][:limit]
+                hits = graph.search(memory_person, ["shared"], limit=limit)
+                fact_list = getattr(hits, "facts", hits)
+                return [str(f.text) for f in fact_list if getattr(f, "text", None)][:limit]
         except Exception:  # noqa: BLE001 - never break detection if memory store is busy/offline
             return []
         return []
@@ -520,11 +521,18 @@ class WebcamService:
 
     # --- Detection, recognition, enrollment & snapshots ---
 
-    def _expire_absent(self, now_mono: float, now_ts: float | None = None) -> list[dict[str, Any]]:
+    def _expire_absent(
+        self,
+        now_mono: float,
+        now_ts: float | None = None,
+        *,
+        exclude: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         away_s = float(self.settings.away_after_seconds)
+        skip = exclude or set()
         expired = [
             (pid, info) for pid, info in list(self.present_people.items())
-            if (now_mono - float(info["last_seen_mono"])) >= away_s
+            if pid not in skip and (now_mono - float(info["last_seen_mono"])) >= away_s
         ]
         departed: list[dict[str, Any]] = []
         if not expired:
@@ -571,7 +579,6 @@ class WebcamService:
         now_iso = _iso_now(now_ts)
         local_ctx = time_of_day_context(self._local_now())
         today = local_ctx["date"]
-        self._expire_absent(now_mono, now_ts)
         self._prune_if_due(now_ts)
 
         detections: list[dict[str, Any]] = []
@@ -605,6 +612,10 @@ class WebcamService:
                     "person_name": None,
                     "confidence": score,
                 })
+
+        # Expire only people NOT seen in the current frame so poll_interval_seconds > away_after_seconds
+        # never falsely expires a continuously detected person.
+        self._expire_absent(now_mono, now_ts, exclude=set(seen_known))
 
         raw_jpg = await asyncio.to_thread(encode_jpeg, frame)
         annotated = await asyncio.to_thread(draw_annotations, frame, detections)
@@ -661,7 +672,18 @@ class WebcamService:
                     "last_seen_mono": now_mono,
                 }
                 last_g = self._last_greeted_mono.get(pid)
-                cooldown_ok = last_g is None or (now_mono - last_g) >= float(self.settings.greeting_cooldown_seconds)
+                if last_g is not None:
+                    cooldown_ok = (now_mono - last_g) >= float(self.settings.greeting_cooldown_seconds)
+                elif prev_state is not None and prev_state.get("last_greeting_at"):
+                    try:
+                        prev_g_ts = datetime.fromisoformat(
+                            str(prev_state["last_greeting_at"]).replace("Z", "+00:00")
+                        ).timestamp()
+                        cooldown_ok = (now_ts - prev_g_ts) >= float(self.settings.greeting_cooldown_seconds)
+                    except ValueError:
+                        cooldown_ok = True
+                else:
+                    cooldown_ok = True
                 if first_today or cooldown_ok:
                     self._last_greeted_mono[pid] = now_mono
                     ev = await self._fire_welcome_back(
@@ -702,22 +724,26 @@ class WebcamService:
                         sessions_today=sessions,
                     )
 
+        present_sorted = sorted(self.present_people.values(), key=lambda x: x["name"].casefold())
+        present_out: list[dict[str, Any]] = []
+        for p in present_sorted:
+            mp = p.get("memory_person", "")
+            facts = await asyncio.to_thread(self._recall_person_facts, mp) if mp else []
+            present_out.append({
+                "id": p["id"],
+                "name": p["name"],
+                "memory_person": mp,
+                "confidence": p["confidence"],
+                "first_seen_at": p["first_seen_at"],
+                "last_seen_at": p["last_seen_at"],
+                "memory_facts": facts,
+            })
+
         return {
             "captured_at": now_iso,
             "local_time": local_ctx,
             "detections": detections,
-            "present": [
-                {
-                    "id": p["id"],
-                    "name": p["name"],
-                    "memory_person": p.get("memory_person", ""),
-                    "confidence": p["confidence"],
-                    "first_seen_at": p["first_seen_at"],
-                    "last_seen_at": p["last_seen_at"],
-                    "memory_facts": self._recall_person_facts(p.get("memory_person", "")),
-                }
-                for p in sorted(self.present_people.values(), key=lambda x: x["name"].casefold())
-            ],
+            "present": present_out,
             "people_presence": self._people_presence_summary(now_ts, today),
             "unknown_faces": unknown_count,
             "arrivals": arrivals,
@@ -742,6 +768,7 @@ class WebcamService:
         frame = await asyncio.to_thread(self._camera.capture_frame, self.settings.device_index)
         raw_jpg = await asyncio.to_thread(encode_jpeg, frame)
         self._last_raw_jpeg = raw_jpg
+        self._last_annotated_jpeg = None
         self._last_frame_mono = now_mono
         self.last_frame_at = _iso_now(self._clock())
         return raw_jpg
@@ -884,11 +911,11 @@ class WebcamService:
         self._broadcast({"event": "presence", "data": ev})
         if self.ledger is not None:
             self.ledger.append(
-                Kind.tool,
+                Kind.webcam,
                 "",
                 "",
                 event="webcam_presence",
-                kind=kind,
+                greeting_kind=kind,
                 person_name=person_name,
                 confidence=confidence,
             )

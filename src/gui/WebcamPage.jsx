@@ -65,6 +65,14 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
     capturePreview({ silent: true });
   }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Refresh recent greetings & presence activity when background watcher updates status
+  useEffect(() => {
+    if (!online || (!status?.last_frame_at && !status?.unread_alerts)) return;
+    webcam.events({ limit: 30 }).then(eRes => {
+      setEvents(Array.isArray(eRes?.events) ? eRes.events : []);
+    }).catch(() => {});
+  }, [online, status?.last_frame_at, status?.unread_alerts]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Poll model download progress while downloading
   useEffect(() => {
     if (!online || status?.models?.state !== 'downloading') return undefined;
@@ -206,7 +214,7 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
         <div className="od-fill">
           <div className="eyebrow">LOCAL PRESENCE</div>
           <h1>Webcam</h1>
-          <p>On-device face detection &amp; recognition. Nothing leaves this computer.</p>
+          <p>On-device face detection &amp; recognition. Frames and embeddings stay on this computer; optional hosted speech may send greeting text to your speech provider.</p>
         </div>
         <div className="od-row">
           {localTime && (
@@ -303,23 +311,26 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
               />
             </Field>
             <Field label="Hindsight person">
-              <select
-                value={enrollMemoryPerson}
-                onChange={e => {
-                  const v = e.target.value;
-                  setEnrollMemoryPerson(v);
-                  if (!enrollName.trim() && !v.startsWith('__')) setEnrollName(v);
-                }}
-              >
-                <option value="__auto__">Auto-match by name</option>
-                {memoryPeople.map(mp => (
-                  <option key={mp.name} value={mp.name}>
-                    {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
-                  </option>
-                ))}
-                <option value="__new__">Add as new person in memory</option>
-                <option value="__none__">Don&apos;t link to memory</option>
-              </select>
+              {fieldProps => (
+                <select
+                  {...fieldProps}
+                  value={enrollMemoryPerson}
+                  onChange={e => {
+                    const v = e.target.value;
+                    setEnrollMemoryPerson(v);
+                    if (!enrollName.trim() && !v.startsWith('__')) setEnrollName(v);
+                  }}
+                >
+                  <option value="__auto__">Auto-match by name</option>
+                  {memoryPeople.map(mp => (
+                    <option key={mp.name} value={mp.name}>
+                      {mp.name}{mp.is_owner ? ' (Owner)' : mp.relation ? ` (${mp.relation})` : ''}
+                    </option>
+                  ))}
+                  <option value="__new__">Add as new person in memory</option>
+                  <option value="__none__">Don&apos;t link to memory</option>
+                </select>
+              )}
             </Field>
             <Button
               appearance="primary"

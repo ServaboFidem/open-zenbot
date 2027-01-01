@@ -58,3 +58,8 @@ class WebcamModels(KokoroModel):
     @property
     def sface_path(self):
         return self.path(SFACE_NAME)
+
+    async def remove(self) -> bool:
+        """Cancel any in-flight download before removing the model files."""
+        await self.close()
+        return await super().remove()

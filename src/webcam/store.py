@@ -28,6 +28,7 @@ class WebcamStore:
             db.execute("""CREATE TABLE IF NOT EXISTS people (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name_key TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 thumbnail_b64 TEXT NOT NULL,
@@ -36,6 +37,13 @@ class WebcamStore:
             cols = {r["name"] for r in db.execute("PRAGMA table_info(people)").fetchall()}
             if "memory_person" not in cols:
                 db.execute("ALTER TABLE people ADD COLUMN memory_person TEXT NOT NULL DEFAULT ''")
+            if "name_key" not in cols:
+                db.execute("ALTER TABLE people ADD COLUMN name_key TEXT NOT NULL DEFAULT ''")
+            # Backfill Unicode casefolded name_key for any existing rows
+            missing = db.execute("SELECT id, name FROM people WHERE name_key = ''").fetchall()
+            for r in missing:
+                db.execute("UPDATE people SET name_key=? WHERE id=?", (str(r["name"]).casefold(), r["id"]))
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_webcam_people_name_key ON people (name_key)")
             db.execute("""CREATE TABLE IF NOT EXISTS embeddings (
                 id TEXT PRIMARY KEY,
                 person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -84,6 +92,7 @@ class WebcamStore:
     ) -> dict[str, Any]:
         """Add a face embedding sample for a new or existing person (matched by `person_id` or case-insensitive `name`)."""
         now = _iso_now()
+        name_key = name.casefold()
         with self._db() as db:
             row = None
             if person_id:
@@ -91,21 +100,21 @@ class WebcamStore:
                 if row is None:
                     raise LookupError("That enrolled person was not found.")
             if row is None:
-                row = db.execute("SELECT * FROM people WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+                row = db.execute("SELECT * FROM people WHERE name_key=?", (name_key,)).fetchone()
             if row is None:
                 pid = uuid.uuid4().hex[:12]
                 mp = str(memory_person or "")
                 db.execute(
-                    "INSERT INTO people (id, name, created_at, updated_at, thumbnail_b64, memory_person) VALUES (?, ?, ?, ?, ?, ?)",
-                    (pid, name, now, now, thumbnail_b64, mp),
+                    "INSERT INTO people (id, name, name_key, created_at, updated_at, thumbnail_b64, memory_person) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (pid, name, name_key, now, now, thumbnail_b64, mp),
                 )
             else:
                 pid = str(row["id"])
                 thumb = thumbnail_b64 or str(row["thumbnail_b64"] or "")
                 mp = str(row["memory_person"] or "") if memory_person is None else str(memory_person)
                 db.execute(
-                    "UPDATE people SET name=?, updated_at=?, thumbnail_b64=?, memory_person=? WHERE id=?",
-                    (name, now, thumb, mp, pid),
+                    "UPDATE people SET name=?, name_key=?, updated_at=?, thumbnail_b64=?, memory_person=? WHERE id=?",
+                    (name, name_key, now, thumb, mp, pid),
                 )
             eid = uuid.uuid4().hex[:12]
             db.execute(

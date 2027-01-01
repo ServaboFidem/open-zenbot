@@ -12,6 +12,7 @@ import {
 export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
   const webcam = api.webcam;
   const [status, setStatus] = useState(null);
+  const [loaded, setLoaded] = useState(false);
   const [devices, setDevices] = useState([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -30,6 +31,7 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
 
   function hydrate(st) {
     setStatus(st);
+    setLoaded(true);
     const s = st?.settings || {};
     setEnabled(Boolean(s.enabled));
     setDeviceIndex(Number(s.device_index ?? 0));
@@ -86,6 +88,7 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
 
   async function save(e) {
     e?.preventDefault?.();
+    if (!loaded) return;
     setBusy('save');
     setError('');
     try {
@@ -201,22 +204,32 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
           />
 
           <div className="od-row">
-            <Field label="Camera device" hint="Index 0 is usually your default built-in or USB webcam.">
-              {devices.length > 0 ? (
-                <select value={deviceIndex} onChange={e => setDeviceIndex(Number(e.target.value))}>
-                  {devices.map(d => (
-                    <option key={d.index} value={d.index}>{d.name}</option>
-                  ))}
-                </select>
-              ) : (
-                <Input
-                  type="number"
-                  min={0}
-                  max={15}
-                  value={String(deviceIndex)}
-                  onChange={(e, d) => setDeviceIndex(Number(d.value || 0))}
-                />
-              )}
+            {devices.length > 0 && (
+              <Field label="Detected cameras" hint="Pick a detected camera, or enter an index (0–15) manually.">
+                {fieldProps => (
+                  <select
+                    {...fieldProps}
+                    value={devices.some(d => d.index === deviceIndex) ? String(deviceIndex) : '__custom__'}
+                    onChange={e => {
+                      if (e.target.value !== '__custom__') setDeviceIndex(Number(e.target.value));
+                    }}
+                  >
+                    {devices.map(d => (
+                      <option key={d.index} value={String(d.index)}>{d.name}</option>
+                    ))}
+                    <option value="__custom__">Custom index ({deviceIndex})</option>
+                  </select>
+                )}
+              </Field>
+            )}
+            <Field label="Camera index" hint="0–15 (0 is usually your default webcam).">
+              <Input
+                type="number"
+                min={0}
+                max={15}
+                value={String(deviceIndex)}
+                onChange={(e, d) => setDeviceIndex(Number(d.value || 0))}
+              />
             </Field>
             <Button appearance="outline" disabled={!online || busy === 'devices'} onClick={scanDevices}>
               {busy === 'devices' ? 'Scanning…' : 'Scan cameras'}
@@ -276,7 +289,7 @@ export function WebcamSettings({ api, online, notify, onChange, openWebcam }) {
           </Field>
 
           <div className="od-row">
-            <Button appearance="primary" type="submit" disabled={!online || busy === 'save'}>
+            <Button appearance="primary" type="submit" disabled={!online || !loaded || busy === 'save'}>
               {busy === 'save' ? 'Saving…' : 'Save settings'}
             </Button>
             <Button appearance="outline" disabled={!online || busy === 'test'} onClick={sendTest}>

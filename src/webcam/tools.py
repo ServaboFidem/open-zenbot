@@ -107,19 +107,37 @@ class WebcamTools:
         cap = max(1, min(int(limit), 100))
         since = time.time() - (float(since_hours) * 3600.0) if since_hours and float(since_hours) > 0 else None
         events = self.service.store.recent_events(limit=cap, since=since)
+        items = [
+            {
+                "id": ev["id"],
+                "kind": ev["kind"],
+                "person_name": ev["person_name"],
+                "summary": ev["summary"],
+                "confidence": ev["confidence"],
+                "occurred_at": ev["occurred_at"],
+            }
+            for ev in events
+        ]
+        kept: list[dict[str, Any]] = []
+        truncated = False
+        for item in items:
+            candidate = kept + [item]
+            payload = {
+                "total": len(items),
+                "returned": len(candidate),
+                "omitted": len(items) - len(candidate),
+                "truncated": len(candidate) < len(items),
+                "events": candidate,
+            }
+            if len(f"{CONTENT_NOTE}\n{json.dumps(payload, ensure_ascii=False)}") > ANSWER_BUDGET:
+                truncated = True
+                break
+            kept.append(item)
         payload = {
-            "total": len(events),
-            "events": [
-                {
-                    "id": ev["id"],
-                    "kind": ev["kind"],
-                    "person_name": ev["person_name"],
-                    "summary": ev["summary"],
-                    "confidence": ev["confidence"],
-                    "occurred_at": ev["occurred_at"],
-                }
-                for ev in events
-            ],
+            "total": len(items),
+            "returned": len(kept),
+            "omitted": len(items) - len(kept),
+            "truncated": truncated or len(kept) < len(items),
+            "events": kept,
         }
-        text = f"{CONTENT_NOTE}\n{json.dumps(payload, ensure_ascii=False)}"
-        return text[:ANSWER_BUDGET]
+        return f"{CONTENT_NOTE}\n{json.dumps(payload, ensure_ascii=False)}"
