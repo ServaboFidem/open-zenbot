@@ -291,6 +291,33 @@ async def test_protect_camera_snapshot_returns_jpeg_and_handles_not_found():
         assert exc.value.kind == "not_found"
 
 
+async def test_large_snapshot_falls_back_when_the_camera_has_no_full_hd():
+    """A camera without supportFullHdSnapshot (third-party ones) answers 400 to highQuality=true."""
+    asked: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        cam, hq = req.url.path.split("/")[-2], req.url.params["highQuality"]
+        asked.append((cam, hq))
+        if cam == "busy":
+            return httpx.Response(503)
+        if hq == "true" and cam != "full-hd":
+            return httpx.Response(400, json={"error": "Camera does not support full HD snapshot", "name": "BAD_REQUEST"})
+        if cam == "broken":
+            return httpx.Response(400)
+        return httpx.Response(200, content=f"{cam}-{hq}".encode(), headers={"content-type": "image/jpeg"})
+
+    async with UniFiClient("192.168.1.1", 443, "key-1", transport=httpx.MockTransport(handler)) as client:
+        assert await client.protect_camera_snapshot("full-hd", high_quality=True) == (b"full-hd-true", "image/jpeg")
+        assert await client.protect_camera_snapshot("onvif", high_quality=True) == (b"onvif-false", "image/jpeg")
+        for cam, status in (("busy", 503), ("broken", 400)):
+            with pytest.raises(UniFiError) as exc:
+                await client.protect_camera_snapshot(cam, high_quality=True)
+            assert exc.value.status == status
+    # only a 400 is asked again, and only once
+    assert asked == [("full-hd", "true"), ("onvif", "true"), ("onvif", "false"), ("busy", "true"),
+                     ("broken", "true"), ("broken", "false")]
+
+
 def _console(devices=None, clients=None, *, health=None, seen=None):
     """A console that pages like the Integration API: default limit 25, maximum 200, totalCount in the envelope."""
     lists = {"devices": devices or [], "clients": clients or []}

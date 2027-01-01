@@ -510,11 +510,16 @@ class UniFiClient:
         return [_sanitize_camera(c) for c in _extract_list(await self._get("/proxy/protect/integration/v1/cameras"))]
 
     async def protect_camera_snapshot(self, camera_id: str, *, high_quality: bool = False) -> tuple[bytes, str]:
-        hq = "true" if high_quality else "false"
-        return await self._get_bytes(
-            f"/proxy/protect/integration/v1/cameras/{quote(camera_id, safe='')}/snapshot?highQuality={hq}",
-            accept="image/jpeg",
-        )
+        """A still from one camera. Protect answers 400 to highQuality=true for a camera without supportFullHdSnapshot
+        (third-party ones), so that camera's standard still is returned instead."""
+        path = f"/proxy/protect/integration/v1/cameras/{quote(camera_id, safe='')}/snapshot"
+        if high_quality:
+            try:
+                return await self._get_bytes(f"{path}?highQuality=true")
+            except UniFiError as err:
+                if err.status != 400:
+                    raise
+        return await self._get_bytes(f"{path}?highQuality=false")
 
     async def probe(self) -> dict[str, Any]:
         """Verify reachability and permissions for Network and Protect independently."""
