@@ -227,11 +227,19 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
     let alive = true;
     let stop = null;
     let reconnectTimer = null;
+    let healthyTimer = null;
     let retries = 0;
     const MAX_RECONNECTS = 5;
+    const clearHealthy = () => {
+      if (healthyTimer !== null) {
+        clearTimeout(healthyTimer);
+        healthyTimer = null;
+      }
+    };
     const speakLocal = async ev => {
       const text = ev?.summary || `Welcome back, ${ev?.person_name || 'there'}!`;
       const speakFallback = () => {
+        if (!alive) return;
         try {
           if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance === 'function') {
             window.speechSynthesis.cancel();
@@ -259,9 +267,11 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
     };
     const connect = () => {
       if (!alive || signedOut || api.isSignedOut?.()) return;
+      clearHealthy();
       stop = api.webcamEvents(msg => {
         if (!alive) return;
         if (msg?.kind === 'end') {
+          clearHealthy();
           if (msg.state === 'auth' || signedOut || api.isSignedOut?.()) return;
           if (retries < MAX_RECONNECTS) {
             const delay = Math.min(30000, 2000 * (2 ** retries));
@@ -274,6 +284,12 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
             }, delay);
           }
           return;
+        }
+        if (msg?.watcher_state !== undefined && healthyTimer === null) {
+          healthyTimer = setTimeout(() => {
+            healthyTimer = null;
+            if (alive) retries = 0;
+          }, 15000);
         }
         if (msg?.event === 'presence' && msg?.data) {
           retries = 0;
@@ -288,6 +304,7 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
     connect();
     return () => {
       alive = false;
+      clearHealthy();
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       stop?.();
     };

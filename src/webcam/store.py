@@ -39,10 +39,39 @@ class WebcamStore:
                 db.execute("ALTER TABLE people ADD COLUMN memory_person TEXT NOT NULL DEFAULT ''")
             if "name_key" not in cols:
                 db.execute("ALTER TABLE people ADD COLUMN name_key TEXT NOT NULL DEFAULT ''")
-            # Backfill Unicode casefolded name_key for any existing rows
+            # Backfill Unicode casefolded name_key and merge any pre-existing Unicode collisions
+            # before creating the unique index (preserving all embeddings and presence references).
             missing = db.execute("SELECT id, name FROM people WHERE name_key = ''").fetchall()
             for r in missing:
                 db.execute("UPDATE people SET name_key=? WHERE id=?", (str(r["name"]).casefold(), r["id"]))
+            dup_keys = db.execute(
+                "SELECT name_key FROM people GROUP BY name_key HAVING COUNT(*) > 1"
+            ).fetchall()
+            for dk in dup_keys:
+                rows = db.execute(
+                    "SELECT id, memory_person, thumbnail_b64 FROM people WHERE name_key=? ORDER BY created_at ASC, id ASC",
+                    (dk["name_key"],),
+                ).fetchall()
+                keeper_id = rows[0]["id"]
+                keeper_mp = str(rows[0]["memory_person"] or "")
+                keeper_thumb = str(rows[0]["thumbnail_b64"] or "")
+                for dup in rows[1:]:
+                    dup_id = dup["id"]
+                    db.execute("UPDATE embeddings SET person_id=? WHERE person_id=?", (keeper_id, dup_id))
+                    db.execute("UPDATE events SET person_id=? WHERE person_id=?", (keeper_id, dup_id))
+                    if not keeper_mp and dup["memory_person"]:
+                        keeper_mp = str(dup["memory_person"])
+                    if not keeper_thumb and dup["thumbnail_b64"]:
+                        keeper_thumb = str(dup["thumbnail_b64"])
+                    # Keep the newer presence_state if the keeper doesn't have one
+                    has_ps = db.execute("SELECT 1 FROM presence_state WHERE person_id=?", (keeper_id,)).fetchone()
+                    if not has_ps:
+                        db.execute("UPDATE presence_state SET person_id=? WHERE person_id=?", (keeper_id, dup_id))
+                    db.execute("DELETE FROM people WHERE id=?", (dup_id,))
+                db.execute(
+                    "UPDATE people SET memory_person=?, thumbnail_b64=? WHERE id=?",
+                    (keeper_mp, keeper_thumb, keeper_id),
+                )
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_webcam_people_name_key ON people (name_key)")
             db.execute("""CREATE TABLE IF NOT EXISTS embeddings (
                 id TEXT PRIMARY KEY,

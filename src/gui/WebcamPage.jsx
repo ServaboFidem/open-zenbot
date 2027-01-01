@@ -31,31 +31,54 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
   const [enrollName, setEnrollName] = useState('');
   const [enrollMemoryPerson, setEnrollMemoryPerson] = useState('__auto__');
   const prevUrlRef = useRef('');
+  const mountedRef = useRef(true);
+  const eventsSeqRef = useRef(0);
+  const captureAcRef = useRef(null);
 
   function replacePreview(blob) {
+    if (!mountedRef.current) return;
     const next = URL.createObjectURL(blob);
     if (prevUrlRef.current) URL.revokeObjectURL(prevUrlRef.current);
     prevUrlRef.current = next;
     setPreviewUrl(next);
   }
 
-  useEffect(() => () => {
-    if (prevUrlRef.current) URL.revokeObjectURL(prevUrlRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      captureAcRef.current?.abort();
+      if (prevUrlRef.current) URL.revokeObjectURL(prevUrlRef.current);
+    };
   }, []);
+
+  async function refreshEvents() {
+    if (!online) return;
+    const seq = ++eventsSeqRef.current;
+    try {
+      const eRes = await webcam.events({ limit: 30 });
+      if (!mountedRef.current || seq !== eventsSeqRef.current) return;
+      setEvents(Array.isArray(eRes?.events) ? eRes.events : []);
+    } catch { /* keep current events */ }
+  }
 
   async function loadAll() {
     if (!online) return;
+    const seq = ++eventsSeqRef.current;
     try {
       const [fRes, eRes, mRes] = await Promise.all([
         webcam.faces(),
         webcam.events({ limit: 30 }),
         webcam.memoryPeople().catch(() => ({ people: [] })),
       ]);
+      if (!mountedRef.current) return;
       setPeople(Array.isArray(fRes?.people) ? fRes.people : []);
-      setEvents(Array.isArray(eRes?.events) ? eRes.events : []);
+      if (seq === eventsSeqRef.current) {
+        setEvents(Array.isArray(eRes?.events) ? eRes.events : []);
+      }
       setMemoryPeople(Array.isArray(mRes?.people) ? mRes.people : []);
     } catch (err) {
-      setError(errorLine(err, 'Could not load webcam data.'));
+      if (mountedRef.current) setError(errorLine(err, 'Could not load webcam data.'));
     }
   }
 
@@ -68,9 +91,7 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
   // Refresh recent greetings & presence activity when background watcher updates status
   useEffect(() => {
     if (!online || (!status?.last_frame_at && !status?.unread_alerts)) return;
-    webcam.events({ limit: 30 }).then(eRes => {
-      setEvents(Array.isArray(eRes?.events) ? eRes.events : []);
-    }).catch(() => {});
+    refreshEvents();
   }, [online, status?.last_frame_at, status?.unread_alerts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Poll model download progress while downloading
@@ -82,20 +103,25 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
 
   async function capturePreview({ silent = false } = {}) {
     if (!online) return;
+    captureAcRef.current?.abort();
+    const ac = new AbortController();
+    captureAcRef.current = ac;
     if (!silent) {
       setBusy('scan');
       setError('');
     }
     try {
-      const blob = await webcam.snapshotBlob({ annotated: true, fresh: true });
+      const blob = await webcam.snapshotBlob({ annotated: true, fresh: true, signal: ac.signal });
+      if (!mountedRef.current || ac.signal.aborted) return;
       replacePreview(blob);
       setError('');
       await onRefreshStatus?.();
-      await loadAll();
+      if (mountedRef.current) await loadAll();
     } catch (err) {
+      if (!mountedRef.current || err?.name === 'AbortError') return;
       setError(errorLine(err, 'Could not capture from webcam.'));
     } finally {
-      if (!silent) setBusy('');
+      if (mountedRef.current && !silent) setBusy('');
     }
   }
 
@@ -191,12 +217,13 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
   }
 
   async function markAllRead() {
+    eventsSeqRef.current += 1;
     try {
       await webcam.markAllRead();
-      await loadAll();
+      await refreshEvents();
       await onRefreshStatus?.();
     } catch (err) {
-      setError(errorLine(err, 'Could not mark alerts read.'));
+      if (mountedRef.current) setError(errorLine(err, 'Could not mark alerts read.'));
     }
   }
 

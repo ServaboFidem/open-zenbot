@@ -177,6 +177,7 @@ class WebcamService:
         self._watch_task: asyncio.Task[Any] | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
         self._gen = 0
+        self._enabled_gen = 0
 
     def __repr__(self) -> str:
         return "WebcamService()"
@@ -427,8 +428,11 @@ class WebcamService:
         ):
             if key in patch:
                 setattr(s, key, fn(patch[key]))
+        was_enabled = self.settings.enabled
         s.save(self.vault_root)
         self.settings = s
+        if s.enabled != was_enabled:
+            self._enabled_gen += 1
         if self.on_change is not None:
             self.on_change(self.active)
         await self._reconcile_watcher()
@@ -463,6 +467,8 @@ class WebcamService:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        if gen != self._gen:
+            return
         if not self.settings.enabled or not self.settings.presence_watch:
             self.watcher_state = "off"
             self.watcher_error = ""
@@ -565,10 +571,15 @@ class WebcamService:
 
     async def detect_now(self) -> dict[str, Any]:
         """Capture a live frame, run YuNet+SFace recognition, update presence state, and fire greetings if due."""
+        result, _ = await self._detect_with_jpeg()
+        return result
+
+    async def _detect_with_jpeg(self) -> tuple[dict[str, Any], bytes]:
         if not self.settings.enabled:
             raise WebcamError("unavailable", "Webcam is disabled. Enable it in Settings > Webcam.")
         if not self.models.ready():
             raise WebcamError("models_missing", "Download the face recognition models first.")
+        start_enabled_gen = self._enabled_gen
 
         frame = await asyncio.to_thread(self._camera.capture_frame, self.settings.device_index)
         faces = await asyncio.to_thread(self._face_engine.detect_and_embed, frame)
@@ -613,13 +624,22 @@ class WebcamService:
                     "confidence": score,
                 })
 
+        raw_jpg = await asyncio.to_thread(encode_jpeg, frame)
+        annotated = await asyncio.to_thread(draw_annotations, frame, detections)
+        ann_jpg = await asyncio.to_thread(encode_jpeg, annotated)
+
+        # Discard stale results if the webcam was disabled (or toggled) while capture/encoding ran
+        if not self.settings.enabled or self._enabled_gen != start_enabled_gen:
+            raise WebcamError("unavailable", "Webcam was disabled during capture.")
+
+        # Revalidate enrolled IDs so a person deleted mid-scan cannot be restored or violate foreign keys
+        live_ids = {p["id"] for p in self.store.list_people()}
+        seen_known = {pid: info for pid, info in seen_known.items() if pid in live_ids}
+
         # Expire only people NOT seen in the current frame so poll_interval_seconds > away_after_seconds
         # never falsely expires a continuously detected person.
         self._expire_absent(now_mono, now_ts, exclude=set(seen_known))
 
-        raw_jpg = await asyncio.to_thread(encode_jpeg, frame)
-        annotated = await asyncio.to_thread(draw_annotations, frame, detections)
-        ann_jpg = await asyncio.to_thread(encode_jpeg, annotated)
         self._last_raw_jpeg = raw_jpg
         self._last_annotated_jpeg = ann_jpg
         self._last_frame_mono = now_mono
@@ -747,7 +767,7 @@ class WebcamService:
             "people_presence": self._people_presence_summary(now_ts, today),
             "unknown_faces": unknown_count,
             "arrivals": arrivals,
-        }
+        }, ann_jpg
 
     async def snapshot_jpeg(self, *, annotated: bool = True, fresh: bool = True) -> bytes:
         if not self.settings.enabled:
@@ -762,9 +782,8 @@ class WebcamService:
             if cached:
                 return cached
         if annotated and self.models.ready():
-            await self.detect_now()
-            assert self._last_annotated_jpeg is not None
-            return self._last_annotated_jpeg
+            _, ann_jpg = await self._detect_with_jpeg()
+            return ann_jpg
         frame = await asyncio.to_thread(self._camera.capture_frame, self.settings.device_index)
         raw_jpg = await asyncio.to_thread(encode_jpeg, frame)
         self._last_raw_jpeg = raw_jpg
