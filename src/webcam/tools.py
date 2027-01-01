@@ -74,7 +74,9 @@ class WebcamTools:
             "watcher_state": st["watcher_state"],
             "models_ready": st["models"]["state"] == "ready",
             "enrolled_count": st["enrolled_count"],
+            "local_time": st["local_time"],
             "present": st["present"],
+            "people_presence": st["people_presence"],
             "unknown_faces": st["unknown_faces"],
             "last_frame_at": st["last_frame_at"],
         }
@@ -89,9 +91,15 @@ class WebcamTools:
             raise ValueError(str(err)) from None
         payload = {
             "captured_at": res["captured_at"],
+            "local_time": res["local_time"],
             "present": res["present"],
+            "people_presence": res["people_presence"],
             "unknown_faces": res["unknown_faces"],
             "faces_detected": len(res["detections"]),
+            "arrivals": [
+                {"kind": a["kind"], "person_name": a["person_name"], "summary": a["summary"]}
+                for a in res.get("arrivals", [])
+            ],
         }
         return f"{CONTENT_NOTE}\n{json.dumps(payload, ensure_ascii=False)}"
 

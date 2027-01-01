@@ -57,6 +57,26 @@ export function formatConfidence(score) {
   return `${Math.round(n * 100)}%`;
 }
 
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds || 0)));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h}h ${rem}m` : `${h}h`;
+}
+
+export function eventBadge(kind) {
+  switch (kind) {
+    case 'first_today': return { label: 'First today', color: 'brand' };
+    case 'welcome_back': return { label: 'Returned', color: 'success' };
+    case 'person_away': return { label: 'Away', color: 'subtle' };
+    case 'test_greeting': return { label: 'Test', color: 'informative' };
+    default: return { label: kind || 'Event', color: 'subtle' };
+  }
+}
+
 export function errorLine(err, fallback = 'Request failed.') {
   if (!err) return fallback;
   const msg = typeof err === 'string' ? err : err.message;

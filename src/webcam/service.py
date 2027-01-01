@@ -31,6 +31,7 @@ from src.webcam.face import FaceEngine, match_embedding
 from src.webcam.models import WebcamModels
 from src.webcam.settings import (
     DB_FILE,
+    DEFAULT_GREETING,
     WebcamSettings,
     check_away_after,
     check_cooldown,
@@ -50,18 +51,76 @@ PRUNE_EVERY_S = 3600.0
 TEST_GREETING_GAP_S = 10.0
 SNAPSHOT_FRESH_S = 2.0
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+GREETING_KINDS = ("welcome_back", "first_today")
 
 
 def _iso_now(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _format_greeting(template: str, name: str, is_test: bool = False) -> str:
+def _default_local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def time_of_day_context(local_dt: datetime) -> dict[str, Any]:
+    """Classify the local system clock into a human-friendly time-of-day period."""
+    hour = local_dt.hour
+    if hour >= 23 or hour < 5:
+        period, label = "late_night", "Up late"
+    elif hour < 7:
+        period, label = "early_morning", "Up early"
+    elif hour < 12:
+        period, label = "morning", "Morning"
+    elif hour < 17:
+        period, label = "afternoon", "Afternoon"
+    elif hour < 21:
+        period, label = "evening", "Evening"
+    else:
+        period, label = "night", "Night"
+    return {
+        "iso": local_dt.isoformat(timespec="seconds"),
+        "date": local_dt.strftime("%Y-%m-%d"),
+        "time": local_dt.strftime("%H:%M"),
+        "hour": hour,
+        "period": period,
+        "label": label,
+    }
+
+
+def _format_greeting(
+    template: str,
+    name: str,
+    *,
+    period: str = "afternoon",
+    first_today: bool = False,
+    is_test: bool = False,
+) -> str:
     who = clean_text(name, 60) or "there"
-    try:
-        text = template.format(name=who)
-    except (KeyError, ValueError, IndexError):
-        text = f"Welcome back, {who}!"
+    using_default = clean_text(template, 160) in ("", DEFAULT_GREETING)
+    if using_default:
+        if first_today:
+            if period == "late_night":
+                text = f"You're up late, {who}!"
+            elif period == "early_morning":
+                text = f"You're up early, {who}! Good morning."
+            elif period == "morning":
+                text = f"Good morning, {who}!"
+            elif period == "afternoon":
+                text = f"Good afternoon, {who}!"
+            else:
+                text = f"Good evening, {who}!"
+        else:
+            if period == "late_night":
+                text = f"Still up late, {who}? Welcome back."
+            elif period == "early_morning":
+                text = f"Welcome back, {who} — still early!"
+            else:
+                text = f"Welcome back, {who}!"
+    else:
+        try:
+            text = template.format(name=who)
+        except (KeyError, ValueError, IndexError):
+            text = f"Welcome back, {who}!"
     if is_test:
         return f"Test greeting: {text}"
     return text
@@ -80,6 +139,7 @@ class WebcamService:
         say: Callable[[str], Awaitable[bytes]] | None = None,
         speech_ready: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.time,
+        local_now: Callable[[], datetime] = _default_local_now,
         mono: Callable[[], float] = time.monotonic,
         on_change: Callable[[bool], None] | None = None,
     ) -> None:
@@ -93,6 +153,7 @@ class WebcamService:
         self._say = say
         self._speech_ready = speech_ready
         self._clock = clock
+        self._local_now = local_now
         self._mono = mono
         self.on_change = on_change
 
@@ -123,8 +184,55 @@ class WebcamService:
     def _speech_ok(self) -> bool:
         return bool(self._say and self._speech_ready and self._speech_ready())
 
+    def _people_presence_summary(self, now_ts: float, today: str) -> list[dict[str, Any]]:
+        people = self.store.list_people()
+        states = self.store.all_presence_states()
+        out: list[dict[str, Any]] = []
+        for p in people:
+            pid = p["id"]
+            live = self.present_people.get(pid)
+            st = states.get(pid)
+            if live is not None:
+                out.append({
+                    "id": pid,
+                    "name": p["name"],
+                    "state": "present",
+                    "confidence": live["confidence"],
+                    "first_seen_today_at": st["first_seen_today_at"] if st and st["last_seen_date"] == today else live["first_seen_at"],
+                    "last_seen_at": live["last_seen_at"],
+                    "away_seconds": 0,
+                    "sessions_today": st["sessions_today"] if st and st["last_seen_date"] == today else 1,
+                })
+            elif st is not None and st["last_seen_date"] == today:
+                away_anchor = st["away_since_ts"] if st["away_since_ts"] is not None else st["last_seen_ts"]
+                out.append({
+                    "id": pid,
+                    "name": p["name"],
+                    "state": "away",
+                    "confidence": 0.0,
+                    "first_seen_today_at": st["first_seen_today_at"],
+                    "last_seen_at": st["last_seen_at"],
+                    "away_seconds": max(0, int(round(now_ts - away_anchor))),
+                    "sessions_today": st["sessions_today"],
+                })
+            else:
+                out.append({
+                    "id": pid,
+                    "name": p["name"],
+                    "state": "not_seen_today",
+                    "confidence": 0.0,
+                    "first_seen_today_at": "",
+                    "last_seen_at": st["last_seen_at"] if st else "",
+                    "away_seconds": None,
+                    "sessions_today": 0,
+                })
+        return out
+
     def status(self) -> dict[str, Any]:
-        self._expire_absent(self._mono())
+        now_ts = self._clock()
+        now_mono = self._mono()
+        local_ctx = time_of_day_context(self._local_now())
+        self._expire_absent(now_mono, now_ts)
         present = sorted(self.present_people.values(), key=lambda p: p["name"].casefold())
         return {
             "enabled": self.settings.enabled,
@@ -134,6 +242,7 @@ class WebcamService:
             "watcher_error": self.watcher_error,
             "settings": self.settings.to_dict(),
             "enrolled_count": self.store.people_count(),
+            "local_time": local_ctx,
             "present": [
                 {
                     "id": p["id"],
@@ -144,10 +253,11 @@ class WebcamService:
                 }
                 for p in present
             ],
+            "people_presence": self._people_presence_summary(now_ts, local_ctx["date"]),
             "unknown_faces": self.unknown_faces,
             "last_frame_at": self.last_frame_at,
             "last_detections": self.last_detections,
-            "unread_alerts": self.store.unread_count(kind="welcome_back"),
+            "unread_alerts": self.store.unread_count(kinds=GREETING_KINDS),
             "channels": {
                 "desktop": self.settings.notify_desktop,
                 "spoken": self.settings.notify_spoken,
@@ -279,14 +389,35 @@ class WebcamService:
 
     # --- Detection, recognition, enrollment & snapshots ---
 
-    def _expire_absent(self, now_mono: float) -> None:
+    def _expire_absent(self, now_mono: float, now_ts: float | None = None) -> list[dict[str, Any]]:
         away_s = float(self.settings.away_after_seconds)
         expired = [
-            pid for pid, info in self.present_people.items()
+            (pid, info) for pid, info in list(self.present_people.items())
             if (now_mono - float(info["last_seen_mono"])) >= away_s
         ]
-        for pid in expired:
+        departed: list[dict[str, Any]] = []
+        if not expired:
+            return departed
+        ts = self._clock() if now_ts is None else now_ts
+        iso = _iso_now(ts)
+        for pid, info in expired:
             self.present_people.pop(pid, None)
+            self.store.mark_presence_away(pid, away_at=iso, away_ts=ts)
+            ev_id = uuid.uuid4().hex[:16]
+            self.store.record_event(
+                ev_id,
+                kind="person_away",
+                person_id=pid,
+                person_name=info["name"],
+                summary=f"{info['name']} stepped away.",
+                confidence=0.0,
+                occurred_at=iso,
+                received_at=ts,
+                channels={"desktop": "off", "spoken": "off"},
+                metadata={"away_after_seconds": self.settings.away_after_seconds},
+            )
+            departed.append({"id": pid, "name": info["name"], "away_at": iso})
+        return departed
 
     def _prune_if_due(self, now_ts: float) -> None:
         if now_ts - self._last_prune_ts >= PRUNE_EVERY_S:
@@ -307,7 +438,9 @@ class WebcamService:
         now_ts = self._clock()
         now_mono = self._mono()
         now_iso = _iso_now(now_ts)
-        self._expire_absent(now_mono)
+        local_ctx = time_of_day_context(self._local_now())
+        today = local_ctx["date"]
+        self._expire_absent(now_mono, now_ts)
         self._prune_if_due(now_ts)
 
         detections: list[dict[str, Any]] = []
@@ -353,11 +486,38 @@ class WebcamService:
         arrivals: list[dict[str, Any]] = []
         for pid, info in seen_known.items():
             was_present = pid in self.present_people
+            prev_state = self.store.get_presence_state(pid)
             if was_present:
                 self.present_people[pid]["last_seen_at"] = now_iso
                 self.present_people[pid]["last_seen_mono"] = now_mono
                 self.present_people[pid]["confidence"] = info["confidence"]
+                first_at = (
+                    prev_state["first_seen_today_at"]
+                    if prev_state and prev_state["last_seen_date"] == today
+                    else now_iso
+                )
+                sessions = (
+                    prev_state["sessions_today"]
+                    if prev_state and prev_state["last_seen_date"] == today
+                    else 1
+                )
+                self.store.upsert_presence_seen(
+                    person_id=pid,
+                    seen_at=now_iso,
+                    seen_ts=now_ts,
+                    seen_date=today,
+                    first_seen_today_at=first_at,
+                    sessions_today=sessions,
+                )
             else:
+                first_today = prev_state is None or prev_state["last_seen_date"] != today
+                away_seconds = (
+                    max(0, int(round(now_ts - prev_state["last_seen_ts"])))
+                    if prev_state is not None
+                    else None
+                )
+                first_at = now_iso if first_today else prev_state["first_seen_today_at"]
+                sessions = 1 if first_today else int(prev_state["sessions_today"]) + 1
                 self.present_people[pid] = {
                     "id": pid,
                     "name": info["name"],
@@ -367,7 +527,8 @@ class WebcamService:
                     "last_seen_mono": now_mono,
                 }
                 last_g = self._last_greeted_mono.get(pid)
-                if last_g is None or (now_mono - last_g) >= float(self.settings.greeting_cooldown_seconds):
+                cooldown_ok = last_g is None or (now_mono - last_g) >= float(self.settings.greeting_cooldown_seconds)
+                if first_today or cooldown_ok:
                     self._last_greeted_mono[pid] = now_mono
                     ev = await self._fire_welcome_back(
                         person_id=pid,
@@ -375,12 +536,35 @@ class WebcamService:
                         confidence=info["confidence"],
                         occurred_at=now_iso,
                         received_at=now_ts,
+                        local_ctx=local_ctx,
+                        first_today=first_today,
+                        away_seconds=away_seconds,
                         is_test=False,
                     )
                     arrivals.append(ev)
+                    self.store.upsert_presence_seen(
+                        person_id=pid,
+                        seen_at=now_iso,
+                        seen_ts=now_ts,
+                        seen_date=today,
+                        first_seen_today_at=first_at,
+                        sessions_today=sessions,
+                        last_greeting_kind=ev["kind"],
+                        last_greeting_at=now_iso,
+                    )
+                else:
+                    self.store.upsert_presence_seen(
+                        person_id=pid,
+                        seen_at=now_iso,
+                        seen_ts=now_ts,
+                        seen_date=today,
+                        first_seen_today_at=first_at,
+                        sessions_today=sessions,
+                    )
 
         return {
             "captured_at": now_iso,
+            "local_time": local_ctx,
             "detections": detections,
             "present": [
                 {
@@ -392,6 +576,7 @@ class WebcamService:
                 }
                 for p in sorted(self.present_people.values(), key=lambda x: x["name"].casefold())
             ],
+            "people_presence": self._people_presence_summary(now_ts, today),
             "unknown_faces": unknown_count,
             "arrivals": arrivals,
         }
@@ -471,11 +656,21 @@ class WebcamService:
         confidence: float,
         occurred_at: str,
         received_at: float,
-        is_test: bool,
+        local_ctx: dict[str, Any] | None = None,
+        first_today: bool = False,
+        away_seconds: int | None = None,
+        is_test: bool = False,
     ) -> dict[str, Any]:
         event_id = uuid.uuid4().hex[:16]
-        summary = _format_greeting(self.settings.greeting_template, person_name, is_test=is_test)
-        kind = "test_greeting" if is_test else "welcome_back"
+        ctx = local_ctx or time_of_day_context(self._local_now())
+        summary = _format_greeting(
+            self.settings.greeting_template,
+            person_name,
+            period=ctx["period"],
+            first_today=first_today,
+            is_test=is_test,
+        )
+        kind = "test_greeting" if is_test else ("first_today" if first_today else "welcome_back")
         spoken_state = "off"
         if self.settings.notify_spoken:
             spoken_state = "ready" if self._speech_ok() else "fallback"
@@ -483,6 +678,15 @@ class WebcamService:
             "desktop": "sent" if self.settings.notify_desktop else "off",
             "spoken": spoken_state,
         }
+        metadata: dict[str, Any] = {
+            "test": is_test,
+            "first_today": first_today,
+            "local_period": ctx["period"],
+            "local_time": ctx["time"],
+            "local_date": ctx["date"],
+        }
+        if away_seconds is not None:
+            metadata["away_seconds"] = away_seconds
         self.store.record_event(
             event_id,
             kind=kind,
@@ -493,7 +697,7 @@ class WebcamService:
             occurred_at=occurred_at,
             received_at=received_at,
             channels=channels,
-            metadata={"test": is_test},
+            metadata=metadata,
         )
         ev = self.store.get_event(event_id) or {
             "id": event_id,
@@ -506,7 +710,7 @@ class WebcamService:
             "received_at": received_at,
             "read_at": None,
             "channels": channels,
-            "metadata": {"test": is_test},
+            "metadata": metadata,
         }
         self._broadcast({"event": "presence", "data": ev})
         if self.ledger is not None:
@@ -546,6 +750,8 @@ class WebcamService:
             confidence=1.0,
             occurred_at=_iso_now(now_ts),
             received_at=now_ts,
+            local_ctx=time_of_day_context(self._local_now()),
+            first_today=False,
             is_test=True,
         )
 

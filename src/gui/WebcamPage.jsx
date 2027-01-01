@@ -9,7 +9,9 @@ import {
 } from '@fluentui/react-icons';
 import {
   errorLine,
+  eventBadge,
   formatConfidence,
+  formatDuration,
   modelProgressText,
   presenceSummaryLine,
   watcherColor,
@@ -163,6 +165,8 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
   const modelsReady = models?.state === 'ready';
   const downloading = models?.state === 'downloading';
   const present = status?.present || [];
+  const peoplePresence = status?.people_presence || [];
+  const localTime = status?.local_time || null;
   const unknownFaces = status?.unknown_faces || 0;
 
   return (
@@ -174,6 +178,11 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
           <p>On-device face detection &amp; recognition. Nothing leaves this computer.</p>
         </div>
         <div className="od-row">
+          {localTime && (
+            <Badge appearance="outline" color={localTime.period === 'late_night' || localTime.period === 'early_morning' ? 'warning' : 'informative'}>
+              {localTime.label} · {localTime.time}
+            </Badge>
+          )}
           {status && (
             <Badge appearance="tint" color={watcherColor(status.watcher_state)}>
               {watcherLabel(status.watcher_state)}
@@ -276,7 +285,14 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
             <p className="field-hint">No faces enrolled yet.</p>
           ) : (
             <div className="webcam-people-grid">
-              {people.map(p => (
+              {people.map(p => {
+                const pres = peoplePresence.find(x => x.id === p.id);
+                const stateLine = pres?.state === 'present'
+                  ? `Here · ${pres.sessions_today === 1 ? '1st time today' : `visit #${pres.sessions_today} today`}`
+                  : pres?.state === 'away'
+                    ? `Away ${formatDuration(pres.away_seconds)}`
+                    : 'Not seen today';
+                return (
                 <article className="webcam-person-card" key={p.id}>
                   {p.thumbnail_b64 ? (
                     <img
@@ -289,7 +305,7 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
                   )}
                   <div className="webcam-person-meta">
                     <strong>{p.name}</strong>
-                    <span>{p.sample_count} {p.sample_count === 1 ? 'sample' : 'samples'}</span>
+                    <span>{p.sample_count} {p.sample_count === 1 ? 'sample' : 'samples'} · {stateLine}</span>
                   </div>
                   <Button
                     appearance="subtle"
@@ -309,7 +325,8 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
                     onClick={() => removePerson(p)}
                   />
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -326,21 +343,28 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
           <p className="field-hint">No welcome-back events recorded yet. Turn on background watching in Webcam settings to be greeted when you return.</p>
         ) : (
           <div className="webcam-events-list">
-            {events.map(ev => (
-              <div className={`webcam-event-row ${ev.read_at ? '' : 'unread'}`} key={ev.id}>
+            {events.map(ev => {
+              const badge = eventBadge(ev.kind);
+              const awayNote = ev.metadata?.away_seconds && ev.kind === 'welcome_back'
+                ? ` · away ${formatDuration(ev.metadata.away_seconds)}`
+                : '';
+              return (
+              <div className={`webcam-event-row ${ev.read_at || ev.kind === 'person_away' ? '' : 'unread'}`} key={ev.id}>
                 <div className="od-field od-fill">
                   <strong>{ev.summary}</strong>
                   <span className="quiet-label">
                     {ev.person_name}
                     {ev.confidence ? ` · ${formatConfidence(ev.confidence)} match` : ''}
-                    {ev.occurred_at ? ` · ${ev.occurred_at.replace('T', ' ').slice(0, 19)} UTC` : ''}
+                    {awayNote}
+                    {ev.metadata?.local_time ? ` · ${ev.metadata.local_time}` : ''}
                   </span>
                 </div>
-                <Badge appearance="tint" color={ev.kind === 'test_greeting' ? 'informative' : 'success'}>
-                  {ev.kind === 'test_greeting' ? 'Test' : 'Welcome back'}
+                <Badge appearance="tint" color={badge.color}>
+                  {badge.label}
                 </Badge>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

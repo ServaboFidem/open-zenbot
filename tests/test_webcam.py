@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from src.webcam.capture import WebcamError, encode_jpeg
 from src.webcam.face import DetectedFace, cosine_similarity, l2_normalize, match_embedding
 from src.webcam.models import WebcamModels
 from src.webcam.routes import webcam_router
-from src.webcam.service import WebcamService
+from src.webcam.service import WebcamService, time_of_day_context
 from src.webcam.settings import WebcamSettings
 from src.webcam.store import WebcamStore
 from src.webcam.tools import GROUP as WEBCAM_GROUP, NAMES as WEBCAM_TOOL_NAMES, WebcamTools
@@ -226,6 +227,7 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     vault.mkdir()
     now_mono = [100.0]
     now_ts = [1_700_000_000.0]
+    local_clock = [datetime(2027, 1, 1, 6, 15, tzinfo=timezone.utc)]  # early morning!
     gordon_vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
     stranger_vec = l2_normalize([0.0, 0.0, 1.0, 0.0])
 
@@ -245,6 +247,7 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
         say=fake_say,
         speech_ready=lambda: True,
         clock=lambda: now_ts[0],
+        local_now=lambda: local_clock[0],
         mono=lambda: now_mono[0],
     )
     await svc.update_settings(
@@ -263,20 +266,22 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     # Subscribe to SSE queue
     q = svc.subscribe()
 
-    # First detection -> fires welcome_back with local spoken channel ready
+    # First detection today at 06:15 -> fires first_today with "up early" greeting
     res1 = await svc.detect_now()
     assert len(res1["present"]) == 1
     assert res1["present"][0]["name"] == "Gordon"
+    assert res1["local_time"]["period"] == "early_morning"
     assert len(res1["arrivals"]) == 1
     msg = q.get_nowait()
     assert msg["event"] == "presence"
-    assert msg["data"]["summary"] == "Welcome back, Gordon!"
+    assert msg["data"]["kind"] == "first_today"
+    assert msg["data"]["summary"] == "You're up early, Gordon! Good morning."
     assert msg["data"]["channels"]["spoken"] == "ready"
 
     # Fetching greeting audio synthesizes WAV for local computer speaker playback
     wav = await svc.greeting_audio(msg["data"]["id"])
     assert wav.startswith(b"RIFF")
-    assert spoken_texts == ["Welcome back, Gordon!"]
+    assert spoken_texts == ["You're up early, Gordon! Good morning."]
 
     # Still present 10s later -> no duplicate greeting
     now_mono[0] += 10.0
@@ -284,13 +289,17 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     res2 = await svc.detect_now()
     assert res2["arrivals"] == []
 
-    # Step away for > away_after_seconds (60s), return before cooldown (300s) -> present again, no re-greeting yet
+    # Step away for > away_after_seconds (60s) -> marks person_away
     engine.faces = []
     now_mono[0] += 70.0
     now_ts[0] += 70.0
     res3 = await svc.detect_now()
     assert res3["present"] == []
+    assert res3["people_presence"][0]["state"] == "away"
+    away_events = svc.store.recent_events(kind="person_away")
+    assert len(away_events) == 1
 
+    # Return before cooldown (300s) -> present again, no re-greeting yet
     engine.faces = [DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec)]
     now_mono[0] += 20.0
     now_ts[0] += 20.0
@@ -298,12 +307,13 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     assert len(res4["present"]) == 1
     assert res4["arrivals"] == []  # cooldown still active
 
-    # Step away again and return after cooldown -> fires welcome_back again!
+    # Step away again and return late at night (23:30) after cooldown -> fires welcome_back ("Still up late")!
     engine.faces = []
     now_mono[0] += 70.0
     now_ts[0] += 70.0
     await svc.detect_now()
 
+    local_clock[0] = datetime(2027, 1, 1, 23, 30, tzinfo=timezone.utc)
     engine.faces = [
         DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec),
         DetectedFace(box=[180, 30, 70, 70], score=0.91, embedding=stranger_vec),
@@ -312,10 +322,42 @@ async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path)
     now_ts[0] += 250.0
     res5 = await svc.detect_now()
     assert len(res5["arrivals"]) == 1
+    assert res5["arrivals"][0]["kind"] == "welcome_back"
+    assert res5["arrivals"][0]["summary"] == "Still up late, Gordon? Welcome back."
+    assert res5["arrivals"][0]["metadata"]["away_seconds"] >= 250
     assert res5["unknown_faces"] == 1
 
     svc.unsubscribe(q)
     await svc.close()
+
+    # Next day (even after a fresh restart!) at 01:15 AM -> detects first_today + "up late"
+    local_clock[0] = datetime(2027, 1, 2, 1, 15, tzinfo=timezone.utc)
+    now_mono[0] += 50.0
+    now_ts[0] += 6300.0
+    engine.faces = [DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec)]
+    svc2 = WebcamService(
+        vault,
+        camera=cam,
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        clock=lambda: now_ts[0],
+        local_now=lambda: local_clock[0],
+        mono=lambda: now_mono[0],
+    )
+    res_next_day = await svc2.detect_now()
+    assert len(res_next_day["arrivals"]) == 1
+    assert res_next_day["arrivals"][0]["kind"] == "first_today"
+    assert res_next_day["arrivals"][0]["summary"] == "You're up late, Gordon!"
+    await svc2.close()
+
+
+def test_time_of_day_context_periods():
+    assert time_of_day_context(datetime(2027, 1, 1, 1, 30, tzinfo=timezone.utc))["period"] == "late_night"
+    assert time_of_day_context(datetime(2027, 1, 1, 5, 45, tzinfo=timezone.utc))["period"] == "early_morning"
+    assert time_of_day_context(datetime(2027, 1, 1, 9, 0, tzinfo=timezone.utc))["period"] == "morning"
+    assert time_of_day_context(datetime(2027, 1, 1, 14, 0, tzinfo=timezone.utc))["period"] == "afternoon"
+    assert time_of_day_context(datetime(2027, 1, 1, 19, 0, tzinfo=timezone.utc))["period"] == "evening"
+    assert time_of_day_context(datetime(2027, 1, 1, 23, 15, tzinfo=timezone.utc))["period"] == "late_night"
 
 
 @pytest.mark.asyncio

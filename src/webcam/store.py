@@ -53,6 +53,18 @@ class WebcamStore:
                 metadata TEXT NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_webcam_events_received ON events (received_at DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS presence_state (
+                person_id TEXT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+                last_seen_at TEXT NOT NULL,
+                last_seen_ts REAL NOT NULL,
+                last_seen_date TEXT NOT NULL,
+                first_seen_today_at TEXT NOT NULL,
+                away_since_at TEXT NOT NULL DEFAULT '',
+                away_since_ts REAL,
+                sessions_today INTEGER NOT NULL DEFAULT 1,
+                last_greeting_kind TEXT NOT NULL DEFAULT '',
+                last_greeting_at TEXT NOT NULL DEFAULT ''
+            )""")
             yield db
 
     # --- Enrolled people & embeddings ---
@@ -165,6 +177,83 @@ class WebcamStore:
             row = db.execute("SELECT COUNT(*) AS n FROM people").fetchone()
             return int(row["n"]) if row else 0
 
+    # --- Per-person persistent presence state ---
+
+    @staticmethod
+    def _decode_presence(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "person_id": row["person_id"],
+            "last_seen_at": row["last_seen_at"],
+            "last_seen_ts": float(row["last_seen_ts"]),
+            "last_seen_date": row["last_seen_date"],
+            "first_seen_today_at": row["first_seen_today_at"],
+            "away_since_at": row["away_since_at"],
+            "away_since_ts": float(row["away_since_ts"]) if row["away_since_ts"] is not None else None,
+            "sessions_today": int(row["sessions_today"]),
+            "last_greeting_kind": row["last_greeting_kind"],
+            "last_greeting_at": row["last_greeting_at"],
+        }
+
+    def get_presence_state(self, person_id: str) -> dict[str, Any] | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM presence_state WHERE person_id=?", (person_id,)).fetchone()
+        return self._decode_presence(row) if row is not None else None
+
+    def all_presence_states(self) -> dict[str, dict[str, Any]]:
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM presence_state").fetchall()
+        return {str(r["person_id"]): self._decode_presence(r) for r in rows}
+
+    def upsert_presence_seen(
+        self,
+        *,
+        person_id: str,
+        seen_at: str,
+        seen_ts: float,
+        seen_date: str,
+        first_seen_today_at: str,
+        sessions_today: int,
+        last_greeting_kind: str = "",
+        last_greeting_at: str = "",
+    ) -> dict[str, Any]:
+        with self._db() as db:
+            db.execute(
+                """INSERT INTO presence_state
+                   (person_id, last_seen_at, last_seen_ts, last_seen_date, first_seen_today_at,
+                    away_since_at, away_since_ts, sessions_today, last_greeting_kind, last_greeting_at)
+                   VALUES (?, ?, ?, ?, ?, '', NULL, ?, ?, ?)
+                   ON CONFLICT(person_id) DO UPDATE SET
+                    last_seen_at=excluded.last_seen_at,
+                    last_seen_ts=excluded.last_seen_ts,
+                    last_seen_date=excluded.last_seen_date,
+                    first_seen_today_at=excluded.first_seen_today_at,
+                    away_since_at='',
+                    away_since_ts=NULL,
+                    sessions_today=excluded.sessions_today,
+                    last_greeting_kind=CASE WHEN excluded.last_greeting_kind != '' THEN excluded.last_greeting_kind ELSE presence_state.last_greeting_kind END,
+                    last_greeting_at=CASE WHEN excluded.last_greeting_at != '' THEN excluded.last_greeting_at ELSE presence_state.last_greeting_at END""",
+                (
+                    person_id,
+                    seen_at,
+                    float(seen_ts),
+                    seen_date,
+                    first_seen_today_at,
+                    int(sessions_today),
+                    last_greeting_kind,
+                    last_greeting_at,
+                ),
+            )
+            row = db.execute("SELECT * FROM presence_state WHERE person_id=?", (person_id,)).fetchone()
+            assert row is not None
+            return self._decode_presence(row)
+
+    def mark_presence_away(self, person_id: str, *, away_at: str, away_ts: float) -> None:
+        with self._db() as db:
+            db.execute(
+                "UPDATE presence_state SET away_since_at=?, away_since_ts=? WHERE person_id=?",
+                (away_at, float(away_ts), person_id),
+            )
+
     # --- Presence & welcome-back events ---
 
     @staticmethod
@@ -270,9 +359,15 @@ class WebcamStore:
             ).fetchall()
         return [self._decode_event(r) for r in rows]
 
-    def unread_count(self, *, kind: str | None = None) -> int:
+    def unread_count(self, *, kind: str | None = None, kinds: tuple[str, ...] | None = None) -> int:
         with self._db() as db:
-            if kind:
+            if kinds:
+                placeholders = ",".join("?" for _ in kinds)
+                row = db.execute(
+                    f"SELECT COUNT(*) AS n FROM events WHERE read_at IS NULL AND kind IN ({placeholders})",
+                    kinds,
+                ).fetchone()
+            elif kind:
                 row = db.execute("SELECT COUNT(*) AS n FROM events WHERE read_at IS NULL AND kind=?", (kind,)).fetchone()
             else:
                 row = db.execute("SELECT COUNT(*) AS n FROM events WHERE read_at IS NULL").fetchone()

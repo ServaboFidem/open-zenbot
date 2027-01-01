@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import {
+  eventBadge,
   formatConfidence,
+  formatDuration,
   modelProgressText,
   presenceBannerText,
   presenceSummaryLine,
@@ -20,6 +22,11 @@ test('webcam helpers format presence, models, and watcher states', () => {
   assert.equal(watcherLabel('watching'), 'Watching');
   assert.equal(watcherLabel('models_missing'), 'Models needed');
   assert.equal(formatConfidence(0.846), '85%');
+  assert.equal(formatDuration(45), '45s');
+  assert.equal(formatDuration(780), '13m');
+  assert.equal(formatDuration(4500), '1h 15m');
+  assert.equal(eventBadge('first_today').label, 'First today');
+  assert.equal(eventBadge('person_away').label, 'Away');
   assert.equal(presenceSummaryLine([], 0), 'No one detected at the desk.');
   assert.equal(presenceSummaryLine([{ name: 'Gordon' }], 1), 'Gordon is here · 1 unrecognized face.');
   assert.equal(presenceBannerText({ person_name: 'Gordon', summary: 'Welcome back, Gordon!' }), 'Welcome back, Gordon!');
@@ -68,7 +75,8 @@ test('createWebcamAlerts deduplicates greetings, skips stale on first run, and r
   let payload = {
     notify_desktop: true,
     events: [
-      { id: 'fresh', kind: 'welcome_back', person_name: 'Gordon', summary: 'Welcome back, Gordon!', occurred_at: '2027-01-01T12:09:30Z' },
+      { id: 'away1', kind: 'person_away', person_name: 'Gordon', summary: 'Gordon stepped away.', occurred_at: '2027-01-01T12:09:40Z' },
+      { id: 'fresh', kind: 'first_today', person_name: 'Gordon', summary: 'Good morning, Gordon!', occurred_at: '2027-01-01T12:09:30Z' },
       { id: 'stale', kind: 'welcome_back', person_name: 'Gordon', summary: 'Old greeting', occurred_at: new Date(now - STALE_MS - 10_000).toISOString() },
     ],
   };
@@ -90,7 +98,7 @@ test('createWebcamAlerts deduplicates greetings, skips stale on first run, and r
   gateOpen = true;
   await alerts.poll();
   assert.equal(shown.length, 1);
-  assert.equal(shown[0].body, 'Welcome back, Gordon!');
+  assert.equal(shown[0].body, 'Good morning, Gordon!');
   assert.deepEqual(saved, ['stale', 'fresh']);
 
   // Second poll -> deduplicated

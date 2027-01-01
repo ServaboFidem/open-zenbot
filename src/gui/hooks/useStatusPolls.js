@@ -247,7 +247,7 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
         const ev = msg.data;
         if (ev.channels?.desktop === 'sent') setWebcamAlert(ev);
         if (ev.channels?.spoken === 'ready' || ev.channels?.spoken === 'fallback') speakLocal(ev);
-        if (ev.kind === 'welcome_back' && !ev.read_at) setWebcamUnread(u => u + 1);
+        if ((ev.kind === 'welcome_back' || ev.kind === 'first_today') && !ev.read_at) setWebcamUnread(u => u + 1);
         refreshWebcam();
       }
     });

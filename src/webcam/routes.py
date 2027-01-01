@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from src.events.routes import NothingIn
 from src.webcam.capture import WebcamError
-from src.webcam.service import WebcamService
+from src.webcam.service import GREETING_KINDS, WebcamService
 
 HEARTBEAT_S = 25.0
 
@@ -126,7 +126,7 @@ def webcam_router(service: WebcamService) -> APIRouter:
         rows = service.store.recent_events(limit=limit, kind=kind.strip() or None, unread_only=unread)
         return {
             "events": rows,
-            "unread": service.store.unread_count(kind="welcome_back"),
+            "unread": service.store.unread_count(kinds=GREETING_KINDS),
             "notify_desktop": service.settings.notify_desktop,
         }
 
@@ -144,7 +144,7 @@ def webcam_router(service: WebcamService) -> APIRouter:
     async def mark_read(event_id: str, _: NothingIn) -> dict[str, Any]:
         when = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         service.store.mark_read(event_id, when)
-        return {"unread": service.store.unread_count(kind="welcome_back")}
+        return {"unread": service.store.unread_count(kinds=GREETING_KINDS)}
 
     @r.post("/events/read-all")
     async def mark_all_read(_: NothingIn) -> dict[str, Any]:

@@ -21,7 +21,7 @@ function createWebcamAlerts({ get, headers = () => null, show, load = () => null
     let changed = false;
     for (const ev of [...events].reverse()) {
       if (!ev?.id || ids.includes(ev.id)) continue;
-      if (ev.kind !== 'welcome_back' && ev.kind !== 'test_greeting') continue;
+      if (ev.kind !== 'welcome_back' && ev.kind !== 'first_today' && ev.kind !== 'test_greeting') continue;
       const made = Date.parse(ev.occurred_at || '');
       const stale = first && Number.isFinite(made) && now() - made > STALE_MS;
       ids = [...ids, ev.id].slice(-KEEP);
