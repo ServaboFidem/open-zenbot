@@ -1,0 +1,294 @@
+"""Persistent SQLite store for enrolled faces, embeddings, and presence events (<vault>-settings/webcam.sqlite3)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def _iso_now() -> str:
+    return datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class WebcamStore:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    @contextmanager
+    def _db(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("""CREATE TABLE IF NOT EXISTS people (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                thumbnail_b64 TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS embeddings (
+                id TEXT PRIMARY KEY,
+                person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                vector TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_webcam_emb_person ON embeddings (person_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS events (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                person_id TEXT NOT NULL,
+                person_name TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                occurred_at TEXT NOT NULL,
+                received_at REAL NOT NULL,
+                read_at TEXT,
+                channels TEXT NOT NULL,
+                metadata TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_webcam_events_received ON events (received_at DESC)")
+            yield db
+
+    # --- Enrolled people & embeddings ---
+
+    def enroll_sample(
+        self,
+        *,
+        name: str,
+        vector: list[float],
+        thumbnail_b64: str = "",
+        person_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Add a face embedding sample for a new or existing person (matched by `person_id` or case-insensitive `name`)."""
+        now = _iso_now()
+        with self._db() as db:
+            row = None
+            if person_id:
+                row = db.execute("SELECT * FROM people WHERE id=?", (person_id,)).fetchone()
+                if row is None:
+                    raise LookupError("That enrolled person was not found.")
+            if row is None:
+                row = db.execute("SELECT * FROM people WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+            if row is None:
+                pid = uuid.uuid4().hex[:12]
+                db.execute(
+                    "INSERT INTO people (id, name, created_at, updated_at, thumbnail_b64) VALUES (?, ?, ?, ?, ?)",
+                    (pid, name, now, now, thumbnail_b64),
+                )
+            else:
+                pid = str(row["id"])
+                thumb = thumbnail_b64 or str(row["thumbnail_b64"] or "")
+                db.execute(
+                    "UPDATE people SET name=?, updated_at=?, thumbnail_b64=? WHERE id=?",
+                    (name, now, thumb, pid),
+                )
+            eid = uuid.uuid4().hex[:12]
+            db.execute(
+                "INSERT INTO embeddings (id, person_id, vector, created_at) VALUES (?, ?, ?, ?)",
+                (eid, pid, json.dumps(vector), now),
+            )
+            return self._get_person_in(db, pid)
+
+    def _get_person_in(self, db: sqlite3.Connection, person_id: str) -> dict[str, Any]:
+        row = db.execute(
+            """SELECT p.id, p.name, p.created_at, p.updated_at, p.thumbnail_b64,
+                      COUNT(e.id) AS sample_count
+               FROM people p LEFT JOIN embeddings e ON e.person_id = p.id
+               WHERE p.id = ? GROUP BY p.id""",
+            (person_id,),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Person not found.")
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "sample_count": int(row["sample_count"]),
+            "thumbnail_b64": row["thumbnail_b64"],
+        }
+
+    def list_people(self) -> list[dict[str, Any]]:
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT p.id, p.name, p.created_at, p.updated_at, p.thumbnail_b64,
+                          COUNT(e.id) AS sample_count
+                   FROM people p LEFT JOIN embeddings e ON e.person_id = p.id
+                   GROUP BY p.id ORDER BY p.name COLLATE NOCASE ASC"""
+            ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+                "sample_count": int(r["sample_count"]),
+                "thumbnail_b64": r["thumbnail_b64"],
+            }
+            for r in rows
+        ]
+
+    def delete_person(self, person_id: str) -> bool:
+        with self._db() as db:
+            cur = db.execute("DELETE FROM people WHERE id=?", (person_id,))
+            return cur.rowcount > 0
+
+    def all_samples(self) -> list[dict[str, Any]]:
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT e.id, e.person_id, p.name AS person_name, e.vector
+                   FROM embeddings e JOIN people p ON p.id = e.person_id"""
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                vec = json.loads(r["vector"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(vec, list) and vec:
+                out.append({
+                    "id": r["id"],
+                    "person_id": r["person_id"],
+                    "person_name": r["person_name"],
+                    "vector": vec,
+                })
+        return out
+
+    def people_count(self) -> int:
+        with self._db() as db:
+            row = db.execute("SELECT COUNT(*) AS n FROM people").fetchone()
+            return int(row["n"]) if row else 0
+
+    # --- Presence & welcome-back events ---
+
+    @staticmethod
+    def _decode_event(row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            channels = json.loads(row["channels"])
+        except (TypeError, ValueError):
+            channels = {}
+        try:
+            metadata = json.loads(row["metadata"])
+        except (TypeError, ValueError):
+            metadata = {}
+        return {
+            "id": row["id"],
+            "kind": row["kind"],
+            "person_id": row["person_id"],
+            "person_name": row["person_name"],
+            "summary": row["summary"],
+            "confidence": float(row["confidence"]),
+            "occurred_at": row["occurred_at"],
+            "received_at": float(row["received_at"]),
+            "read_at": row["read_at"],
+            "channels": channels if isinstance(channels, dict) else {},
+            "metadata": metadata if isinstance(metadata, dict) else {},
+        }
+
+    def record_event(
+        self,
+        event_id: str,
+        *,
+        kind: str,
+        person_id: str,
+        person_name: str,
+        summary: str,
+        confidence: float,
+        occurred_at: str,
+        received_at: float,
+        channels: dict[str, str] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> bool:
+        with self._db() as db:
+            cur = db.execute(
+                """INSERT OR IGNORE INTO events
+                   (id, kind, person_id, person_name, summary, confidence, occurred_at, received_at, read_at, channels, metadata)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)""",
+                (
+                    event_id,
+                    kind,
+                    person_id,
+                    person_name,
+                    summary,
+                    float(confidence),
+                    occurred_at,
+                    float(received_at),
+                    json.dumps(channels or {}, ensure_ascii=False),
+                    json.dumps(metadata or {}, ensure_ascii=False),
+                ),
+            )
+            return cur.rowcount == 1
+
+    def update_channels(self, event_id: str, channels: dict[str, str]) -> None:
+        with self._db() as db:
+            row = db.execute("SELECT channels FROM events WHERE id=?", (event_id,)).fetchone()
+            if row is None:
+                return
+            try:
+                existing = json.loads(row["channels"])
+            except (TypeError, ValueError):
+                existing = {}
+            merged = {**(existing if isinstance(existing, dict) else {}), **channels}
+            db.execute("UPDATE events SET channels=? WHERE id=?", (json.dumps(merged, ensure_ascii=False), event_id))
+
+    def get_event(self, event_id: str) -> dict[str, Any] | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+        return self._decode_event(row) if row is not None else None
+
+    def recent_events(
+        self,
+        *,
+        limit: int = 50,
+        kind: str | None = None,
+        unread_only: bool = False,
+        since: float | None = None,
+    ) -> list[dict[str, Any]]:
+        cap = max(1, min(int(limit), 200))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if unread_only:
+            clauses.append("read_at IS NULL")
+        if since is not None:
+            clauses.append("received_at >= ?")
+            params.append(float(since))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(cap)
+        with self._db() as db:
+            rows = db.execute(
+                f"SELECT * FROM events {where} ORDER BY received_at DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
+        return [self._decode_event(r) for r in rows]
+
+    def unread_count(self, *, kind: str | None = None) -> int:
+        with self._db() as db:
+            if kind:
+                row = db.execute("SELECT COUNT(*) AS n FROM events WHERE read_at IS NULL AND kind=?", (kind,)).fetchone()
+            else:
+                row = db.execute("SELECT COUNT(*) AS n FROM events WHERE read_at IS NULL").fetchone()
+            return int(row["n"]) if row else 0
+
+    def mark_read(self, event_id: str, when: str) -> bool:
+        with self._db() as db:
+            cur = db.execute("UPDATE events SET read_at=? WHERE id=? AND read_at IS NULL", (when, event_id))
+            return cur.rowcount > 0
+
+    def mark_all_read(self, when: str) -> int:
+        with self._db() as db:
+            cur = db.execute("UPDATE events SET read_at=? WHERE read_at IS NULL", (when,))
+            return cur.rowcount
+
+    def prune_older_than(self, cutoff_ts: float) -> int:
+        with self._db() as db:
+            cur = db.execute("DELETE FROM events WHERE received_at < ?", (float(cutoff_ts),))
+            return cur.rowcount

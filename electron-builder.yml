@@ -94,6 +94,9 @@ extraResources:
   - from: src/unifi
     to: harness/src/unifi
     filter: *python
+  - from: src/webcam
+    to: harness/src/webcam
+    filter: *python
   - from: src/tailscale
     to: harness/src/tailscale
     filter: *python

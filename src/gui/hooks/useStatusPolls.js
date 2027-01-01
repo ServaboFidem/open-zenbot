@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { showsNav } from '../mail.js';
 import { showsSonos } from '../sonos-panel.js';
 import { UNIFI_STATUS_RETRY_MS, applyUnifiStatusResult, scheduleSerialPoll, showsUnifi, subscribeUnifiEvents } from '../unifi.js';
+import { showsWebcam } from '../webcam.js';
 import { createLatest, waitingCount } from '../skilltuner.js';
 import { retiredMoves } from '../retired-models.js';
 import { weeklyArrival } from '../music/helpers.js';
@@ -29,6 +30,11 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
     unread: typeof next === 'function' ? next(prev.unread) : next,
   }));
   const [unifiAlert, setUnifiAlert] = useState(null);
+  const [webcamStatus, setWebcamStatus] = useState(null);
+  const webcamOn = showsWebcam(webcamStatus);
+  const [webcamUnread, setWebcamUnread] = useState(0);
+  const [webcamAlert, setWebcamAlert] = useState(null);
+  const webcamReads = useRef(createLatest()).current;
   const [musicStatus, setMusicStatus] = useState(null);
   const [arrival, setArrival] = useState(null);
   const [arrivalDismissed, setArrivalDismissed] = useState([]);
@@ -42,6 +48,7 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   useEffect(() => { if (page === 'AgentMail' && !mailOn) setPage('Overview'); }, [page, mailOn, setPage]);
   useEffect(() => { if (page === 'Sonos' && sonosStatus && !sonosOn) setPage('Music'); }, [page, sonosStatus, sonosOn, setPage]);
   useEffect(() => { if (page === 'UniFi' && unifiStatus && !unifiOn) setPage('Overview'); }, [page, unifiStatus, unifiOn, setPage]);
+  useEffect(() => { if (page === 'Webcam' && webcamStatus && !webcamOn) setPage('Overview'); }, [page, webcamStatus, webcamOn, setPage]);
 
   async function refreshMail() {
     try { const st = await api.mail.status(); setMailStatus(st); return st; } catch { setMailStatus(null); return null; }
@@ -74,6 +81,28 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
       try {
         const res = await api.unifi.markRead(id);
         if (unifiAlertReads.fresh(rev)) setUnifiUnread(Number(res?.unread ?? 0));
+      } catch { /* banner stays dismissed for this load */ }
+    }
+  }
+  async function refreshWebcam() {
+    const t = webcamReads.start();
+    try {
+      const st = await api.webcam.status();
+      if (!webcamReads.fresh(t)) return st;
+      setWebcamStatus(st);
+      setWebcamUnread(Number(st?.unread_alerts ?? 0));
+      return st;
+    } catch {
+      return null;
+    }
+  }
+  async function dismissWebcamAlert() {
+    const id = webcamAlert?.id;
+    setWebcamAlert(null);
+    if (id) {
+      try {
+        const res = await api.webcam.markRead(id);
+        setWebcamUnread(Number(res?.unread ?? 0));
       } catch { /* banner stays dismissed for this load */ }
     }
   }
@@ -182,9 +211,30 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (!online || signedOut || !webcamOn || typeof api.webcamEvents !== 'function') return undefined;
+    let alive = true;
+    const stop = api.webcamEvents(msg => {
+      if (!alive) return;
+      if (msg?.event === 'presence' && msg?.data) {
+        const ev = msg.data;
+        if (ev.channels?.desktop === 'sent') setWebcamAlert(ev);
+        if (ev.kind === 'welcome_back' && !ev.read_at) setWebcamUnread(u => u + 1);
+        refreshWebcam();
+      }
+    });
+    return () => { alive = false; stop?.(); };
+  }, [api, online, signedOut, webcamOn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     const sub = window.openzenbot?.onOpenUnifi;
     if (typeof sub !== 'function') return undefined;
     return sub(() => navigate('UniFi'));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const sub = window.openzenbot?.onOpenWebcam;
+    if (typeof sub !== 'function') return undefined;
+    return sub(() => navigate('Webcam'));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
@@ -202,6 +252,12 @@ export function useStatusPolls({ api, online, signedOut = false, page, setPage, 
     unifiUnread,
     refreshUnifi,
     dismissUnifiAlert,
+    webcamStatus,
+    webcamOn,
+    webcamAlert,
+    webcamUnread,
+    refreshWebcam,
+    dismissWebcamAlert,
     musicStatus,
     setMusicStatus,
     arrival,

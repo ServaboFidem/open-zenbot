@@ -8,6 +8,7 @@ import { createMailApi } from './mail-api.js';
 import { createPhoneApi } from './phone-api.js';
 import { createTelnyxApi } from './telnyx-api.js';
 import { createUnifiApi } from './unifi-api.js';
+import { createWebcamApi } from './webcam-api.js';
 import { createSonosApi } from './sonos-api.js';
 import { createBriefingsApi } from './briefings-api.js';
 import { createSpeakersApi } from './speakers-api.js';
@@ -179,6 +180,10 @@ export function createApi({ baseUrl = harnessUrl(), token = '', fetch: fetchImpl
       fetchBlob: async (path, params, accept, signal) => (await send('GET', path, undefined, params, accept, signal)).blob(),
     }),
     unifiEvents: onEvent => stream('/unifi/events/stream', onEvent, { authEnd: true }),
+    webcam: createWebcamApi(call, {
+      fetchBlob: async (path, params, accept, signal) => (await send('GET', path, undefined, params, accept, signal)).blob(),
+    }),
+    webcamEvents: onEvent => stream('/webcam/events/stream', onEvent, { authEnd: true }),
     phones: createPhoneApi(call),
     sonos: createSonosApi(call),
     briefings: createBriefingsApi(call),

@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('openzenbot', Object.freeze({
     return () => ipcRenderer.removeListener('open-music', handler);
   },
   onOpenUnifi: cb => subscribe('open-unifi', cb),
+  onOpenWebcam: cb => subscribe('open-webcam', cb),
   updates: Object.freeze({
     get: () => ipcRenderer.invoke('updates:get'),
     check: () => ipcRenderer.invoke('updates:check'),

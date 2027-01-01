@@ -137,6 +137,7 @@ from src.mail.service import MailService
 from src.telnyx.routes import telnyx_router
 from src.telnyx.service import TelnyxService
 from src.unifi import UniFiService, UniFiTools, unifi_router
+from src.webcam import WebcamService, WebcamTools, webcam_router
 from src.sonos.routes import sonos_router
 from src.sonos.service import SonosService
 from src.sonos.tools import SonosTools
@@ -277,6 +278,8 @@ class Harness:
     telnyx: TelnyxService | None = None  # Telnyx: calendar reminders by text to the owner's phone, the /telnyx routes (no bot tool)
     unifi: UniFiService | None = None  # UniFi: read-only local console monitoring, Protect doorbell watcher, /unifi routes
     unifi_tools: UniFiTools | None = field(default=None, repr=False)  # built-in read-only unifi_monitor tools
+    webcam: WebcamService | None = None  # Webcam: local camera capture, YuNet/SFace face recognition, presence alerts, /webcam routes
+    webcam_tools: WebcamTools | None = field(default=None, repr=False)  # built-in webcam presence tools
     sonos: SonosService | None = None  # Sonos: the speakers found on the home network, the sonos tools, the /sonos routes
     speakers: SpeakerService | None = None  # Wi-Fi speakers: AirPlay, Chromecast and DLNA found, the default speaker, /speakers
     sonos_tools: SonosTools | None = field(default=None, repr=False)  # built once; a rebind keeps it (one lock)
@@ -594,6 +597,17 @@ class Harness:
             self.unifi_tools = UniFiTools(self.unifi)
         self.unifi.on_change = lambda _active: self.unifi_tools.register(self.tools, self.catalog)
         self.unifi_tools.register(self.tools, self.catalog)
+        if self.webcam is None:  # built once; delegates speech/Sonos at call time
+            self.webcam = WebcamService(
+                c.vault_root, self.ledger,
+                say=lambda text: self.speech.say(text),
+                announce=lambda names, wav, volume: self.sonos_tools.announce(names, wav, volume, title="ZenBot greeting"),
+                sonos=self.sonos,
+                speech_ready=lambda: self.speech.can_say() is None)
+        if self.webcam_tools is None:
+            self.webcam_tools = WebcamTools(self.webcam)
+        self.webcam.on_change = lambda _active: self.webcam_tools.register(self.tools, self.catalog)
+        self.webcam_tools.register(self.tools, self.catalog)
         if self.speakers is None:  # nothing listens until a speaker type is switched on
             self.speakers = SpeakerService(c.vault_root, self.ledger, sonos_addresses=self._sonos_addresses)
         if self.discover is None:
@@ -2389,6 +2403,7 @@ def create_app(h: Harness) -> FastAPI:
     app_routers = [morning_router(morning), music_router(h.music, h), calendar_router(h.calendar), discover_router(h.discover, h),
                    facebook_router(h.discover, h), dream_router(h), speech_router(h), phone_speech_router(h), obsidian_router(h), mail_router(h.mail), telnyx_router(h.telnyx),
                    unifi_router(h.unifi, sync_mcp=sync_unifi_mcp),
+                   webcam_router(h.webcam),
                    sonos_router(h.sonos, h.sonos_tools), speakers_router(h.speakers),
                    briefing_router(h.briefing), upload_router(h), skilltuner_router(h),
                    prompttuner_router(h, persist_bot=_persist), phones_router(h),
@@ -2439,6 +2454,7 @@ def create_app(h: Harness) -> FastAPI:
         h.calendar.spawn(h.calendar.start())  # a sync now and every 15 minutes, while Google is connected
         await h.sonos.start()  # a look now and every 10 minutes, while Sonos is on
         await h.unifi.start()  # Protect doorbell watcher while UniFi is enabled and configured
+        await h.webcam.start()  # presence watcher while webcam is enabled and watching is on
         await h.speakers.start()  # a look for each speaker type that is on, and every 10 minutes after
         stop = asyncio.Event()
         extracting = asyncio.create_task(h.extract_queue.run(stop)) if h.extract_queue else None
@@ -2525,6 +2541,7 @@ def create_app(h: Harness) -> FastAPI:
             await h.calendar.close()
             await h.mail.close()
             await h.unifi.close()  # before Sonos/Telnyx so in-flight doorbell alerts settle cleanly
+            await h.webcam.close()  # before Sonos so in-flight spoken greetings settle cleanly
             await h.telnyx.close()
             await h.sonos.close()
             await h.speakers.close()

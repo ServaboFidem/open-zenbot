@@ -1,0 +1,439 @@
+"""Offline hermetic tests for src/webcam/: settings, verified model downloads, face matching,
+SQLite store, presence & welcome-back state machine, bot tools, and /webcam HTTP routes."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from src.kokoro.model import ModelFile
+from src.skills.catalog import Catalog
+from src.vault_settings import settings_dir
+from src.webcam.capture import WebcamError, encode_jpeg
+from src.webcam.face import DetectedFace, cosine_similarity, l2_normalize, match_embedding
+from src.webcam.models import WebcamModels
+from src.webcam.routes import webcam_router
+from src.webcam.service import WebcamService
+from src.webcam.settings import WebcamSettings
+from src.webcam.store import WebcamStore
+from src.webcam.tools import GROUP as WEBCAM_GROUP, NAMES as WEBCAM_TOOL_NAMES, WebcamTools
+
+
+def _blank_frame(w: int = 320, h: int = 240) -> np.ndarray:
+    img = np.zeros((h, w, 3), dtype=np.uint8)
+    img[:, :] = (40, 60, 80)
+    return img
+
+
+class FakeCamera:
+    def __init__(self, frame: np.ndarray | None = None, *, fail: bool = False) -> None:
+        self.frame = frame if frame is not None else _blank_frame()
+        self.fail = fail
+        self.calls = 0
+
+    def list_devices(self, max_index: int = 6) -> list[dict[str, Any]]:
+        return [{"index": 0, "name": "Camera 0 (640x480)", "width": 640, "height": 480}]
+
+    def capture_frame(self, device_index: int = 0, warmup_frames: int = 2) -> np.ndarray:
+        self.calls += 1
+        if self.fail:
+            raise WebcamError("unavailable", "No camera connected.")
+        return self.frame.copy()
+
+
+class FakeFaceEngine:
+    def __init__(self, faces: list[DetectedFace] | None = None) -> None:
+        self.faces: list[DetectedFace] = list(faces) if faces is not None else []
+        self.reset_count = 0
+
+    def detect_and_embed(self, frame: np.ndarray) -> list[DetectedFace]:
+        return list(self.faces)
+
+    def reset(self) -> None:
+        self.reset_count += 1
+
+
+class FakeModels:
+    def __init__(self, ready: bool = True) -> None:
+        self._ready = ready
+        self.yunet_path = Path("yunet.onnx")
+        self.sface_path = Path("sface.onnx")
+        self.download_started = False
+
+    def ready(self) -> bool:
+        return self._ready
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "state": "ready" if self._ready else "absent",
+            "done": 100 if self._ready else 0,
+            "total": 100,
+            "error": "",
+        }
+
+    def start_download(self) -> bool:
+        if self._ready:
+            return False
+        self.download_started = True
+        return True
+
+    async def remove(self) -> bool:
+        self._ready = False
+        return True
+
+    async def close(self) -> None:
+        pass
+
+
+class FakeTools:
+    def __init__(self) -> None:
+        self.registered: dict[str, Any] = {}
+
+    def register(self, name: str, desc: str, params: dict, fn: Any, *, group: str = "") -> None:
+        self.registered[name] = (desc, params, fn, group)
+
+    def unregister(self, name: str) -> None:
+        self.registered.pop(name, None)
+
+
+# --- Settings & privacy tests ---
+
+
+def test_settings_live_outside_vault_and_validate(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    s = WebcamSettings(enabled=True, device_index=1, match_threshold=0.42, greeting_template="Hey {name}!")
+    s.save(vault)
+
+    saved_path = settings_dir(vault) / "webcam.json"
+    assert saved_path.is_file()
+    assert not (vault / "webcam.json").exists()
+
+    loaded = WebcamSettings.load(vault)
+    assert loaded.enabled is True
+    assert loaded.device_index == 1
+    assert loaded.match_threshold == 0.42
+    assert loaded.greeting_template == "Hey {name}!"
+
+
+# --- Verified ONNX model download tests ---
+
+
+@pytest.mark.asyncio
+async def test_webcam_models_download_verifies_sha256(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    blob_a = b"yunet-onnx-bytes"
+    blob_b = b"sface-onnx-bytes"
+    files = (
+        ModelFile("yunet.onnx", len(blob_a), hashlib.sha256(blob_a).hexdigest(), "https://media.githubusercontent.com/media/opencv/opencv_zoo/abc/yunet.onnx"),
+        ModelFile("sface.onnx", len(blob_b), hashlib.sha256(blob_b).hexdigest(), "https://media.githubusercontent.com/media/opencv/opencv_zoo/abc/sface.onnx"),
+    )
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("yunet.onnx"):
+            return httpx.Response(200, content=blob_a)
+        if req.url.path.endswith("sface.onnx"):
+            return httpx.Response(200, content=blob_b)
+        return httpx.Response(404)
+
+    models = WebcamModels(
+        vault,
+        transport=httpx.MockTransport(handler),
+        free_bytes=lambda _: 10_000_000_000,
+        files=files,
+    )
+    assert not models.ready()
+    await models.download()
+    assert models.ready()
+    assert models.status()["state"] == "ready"
+    assert await models.verify() is True
+    assert await models.remove() is True
+    assert not models.ready()
+
+
+# --- Embedding similarity & matching ---
+
+
+def test_cosine_similarity_and_match_embedding():
+    gordon_vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    alex_vec = l2_normalize([0.0, 1.0, 0.0, 0.0])
+    near_gordon = l2_normalize([0.95, 0.31, 0.0, 0.0])
+    stranger = l2_normalize([0.0, 0.0, 1.0, 0.0])
+
+    assert cosine_similarity(gordon_vec, gordon_vec) == pytest.approx(1.0)
+    assert cosine_similarity(gordon_vec, alex_vec) == pytest.approx(0.0)
+
+    samples = [
+        {"person_id": "p1", "person_name": "Gordon", "vector": gordon_vec},
+        {"person_id": "p2", "person_name": "Alex", "vector": alex_vec},
+    ]
+    matched, score = match_embedding(near_gordon, samples, threshold=0.38)
+    assert matched is not None and matched["person_name"] == "Gordon"
+    assert score > 0.9
+
+    none_match, low_score = match_embedding(stranger, samples, threshold=0.38)
+    assert none_match is None
+    assert low_score == pytest.approx(0.0)
+
+
+# --- Store tests ---
+
+
+def test_store_people_embeddings_and_events(tmp_path: Path):
+    store = WebcamStore(tmp_path / "webcam.sqlite3")
+    p1 = store.enroll_sample(name="Gordon", vector=[1.0, 0.0], thumbnail_b64="abc")
+    assert p1["sample_count"] == 1
+    p1_again = store.enroll_sample(name="gordon", vector=[0.9, 0.1])
+    assert p1_again["id"] == p1["id"]
+    assert p1_again["sample_count"] == 2
+    assert len(store.all_samples()) == 2
+
+    assert store.record_event(
+        "ev1",
+        kind="welcome_back",
+        person_id=p1["id"],
+        person_name="Gordon",
+        summary="Welcome back, Gordon!",
+        confidence=0.92,
+        occurred_at="2027-01-01T12:00:00Z",
+        received_at=1000.0,
+        channels={"desktop": "sent"},
+    )
+    assert store.unread_count(kind="welcome_back") == 1
+    assert store.mark_read("ev1", "2027-01-01T12:01:00Z") is True
+    assert store.unread_count(kind="welcome_back") == 0
+
+    assert store.delete_person(p1["id"]) is True
+    assert store.all_samples() == []
+
+
+# --- Service presence & welcome-back state machine ---
+
+
+@pytest.mark.asyncio
+async def test_service_enroll_presence_welcome_back_and_cooldown(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    now_mono = [100.0]
+    now_ts = [1_700_000_000.0]
+    gordon_vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    stranger_vec = l2_normalize([0.0, 0.0, 1.0, 0.0])
+
+    cam = FakeCamera()
+    engine = FakeFaceEngine([DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec)])
+    spoken_calls: list[tuple[str, int]] = []
+
+    async def fake_say(text: str) -> bytes:
+        return text.encode("utf-8")
+
+    async def fake_announce(speakers, audio: bytes, volume: int):
+        spoken_calls.append((audio.decode("utf-8"), volume))
+
+    class FakeSonos:
+        enabled = True
+
+    svc = WebcamService(
+        vault,
+        camera=cam,
+        face_engine=engine,
+        models=FakeModels(ready=True),
+        say=fake_say,
+        announce=fake_announce,
+        sonos=FakeSonos(),
+        speech_ready=lambda: True,
+        clock=lambda: now_ts[0],
+        mono=lambda: now_mono[0],
+    )
+    await svc.update_settings(
+        enabled=True,
+        away_after_seconds=60,
+        greeting_cooldown_seconds=300,
+        notify_desktop=True,
+        notify_spoken=True,
+        sonos_volume=35,
+    )
+
+    # Enroll Gordon
+    person = await svc.enroll("Gordon")
+    assert person["name"] == "Gordon"
+    assert person["sample_count"] == 1
+
+    # Subscribe to SSE queue
+    q = svc.subscribe()
+
+    # First detection -> fires welcome_back + spoken greeting
+    res1 = await svc.detect_now()
+    assert len(res1["present"]) == 1
+    assert res1["present"][0]["name"] == "Gordon"
+    assert len(res1["arrivals"]) == 1
+    msg = q.get_nowait()
+    assert msg["event"] == "presence"
+    assert msg["data"]["summary"] == "Welcome back, Gordon!"
+
+    # Let background spoken task finish
+    await asyncio.sleep(0.05)
+    assert spoken_calls == [("Welcome back, Gordon!", 35)]
+
+    # Still present 10s later -> no duplicate greeting
+    now_mono[0] += 10.0
+    now_ts[0] += 10.0
+    res2 = await svc.detect_now()
+    assert res2["arrivals"] == []
+
+    # Step away for > away_after_seconds (60s), return before cooldown (300s) -> present again, no re-greeting yet
+    engine.faces = []
+    now_mono[0] += 70.0
+    now_ts[0] += 70.0
+    res3 = await svc.detect_now()
+    assert res3["present"] == []
+
+    engine.faces = [DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec)]
+    now_mono[0] += 20.0
+    now_ts[0] += 20.0
+    res4 = await svc.detect_now()
+    assert len(res4["present"]) == 1
+    assert res4["arrivals"] == []  # cooldown still active
+
+    # Step away again and return after cooldown -> fires welcome_back again!
+    engine.faces = []
+    now_mono[0] += 70.0
+    now_ts[0] += 70.0
+    await svc.detect_now()
+
+    engine.faces = [
+        DetectedFace(box=[40, 30, 80, 80], score=0.98, embedding=gordon_vec),
+        DetectedFace(box=[180, 30, 70, 70], score=0.91, embedding=stranger_vec),
+    ]
+    now_mono[0] += 250.0
+    now_ts[0] += 250.0
+    res5 = await svc.detect_now()
+    assert len(res5["arrivals"]) == 1
+    assert res5["unknown_faces"] == 1
+
+    svc.unsubscribe(q)
+    await svc.close()
+
+
+@pytest.mark.asyncio
+async def test_enroll_rejects_zero_or_multiple_faces(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    engine = FakeFaceEngine([])
+    svc = WebcamService(vault, camera=FakeCamera(), face_engine=engine, models=FakeModels(ready=True))
+    await svc.update_settings(enabled=True)
+
+    with pytest.raises(WebcamError) as exc0:
+        await svc.enroll("Gordon")
+    assert "No face detected" in str(exc0.value)
+
+    vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    engine.faces = [
+        DetectedFace(box=[10, 10, 50, 50], score=0.9, embedding=vec),
+        DetectedFace(box=[100, 10, 50, 50], score=0.9, embedding=vec),
+    ]
+    with pytest.raises(WebcamError) as exc2:
+        await svc.enroll("Gordon")
+    assert "2 faces" in str(exc2.value)
+    await svc.close()
+
+
+# --- Bot tools & HTTP routes ---
+
+
+@pytest.mark.asyncio
+async def test_webcam_tools_register_and_run(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    engine = FakeFaceEngine([DetectedFace(box=[20, 20, 80, 80], score=0.97, embedding=vec)])
+    svc = WebcamService(vault, camera=FakeCamera(), face_engine=engine, models=FakeModels(ready=True))
+    tools = FakeTools()
+    catalog = Catalog()
+    wtools = WebcamTools(svc)
+    svc.on_change = lambda _active: wtools.register(tools, catalog)
+
+    assert wtools.register(tools, catalog) is False
+    assert tools.registered == {}
+
+    await svc.update_settings(enabled=True)
+    assert set(tools.registered) == set(WEBCAM_TOOL_NAMES)
+    assert any(e.ref == WEBCAM_GROUP for e in catalog.mcps())
+
+    await svc.enroll("Gordon")
+    who = await wtools.who_is_here()
+    payload = json.loads(who.split("\n", 1)[1])
+    assert payload["present"][0]["name"] == "Gordon"
+
+    hist = wtools.presence_history()
+    hpayload = json.loads(hist.split("\n", 1)[1])
+    assert hpayload["total"] >= 1
+
+    await svc.update_settings(enabled=False)
+    assert tools.registered == {}
+    await svc.close()
+
+
+def test_webcam_http_routes(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    vec = l2_normalize([1.0, 0.0, 0.0, 0.0])
+    engine = FakeFaceEngine([DetectedFace(box=[20, 20, 80, 80], score=0.95, embedding=vec)])
+    svc = WebcamService(vault, camera=FakeCamera(), face_engine=engine, models=FakeModels(ready=True))
+
+    app = FastAPI()
+    app.include_router(webcam_router(svc))
+    client = TestClient(app)
+
+    r = client.get("/webcam/status")
+    assert r.status_code == 200
+    assert r.json()["enabled"] is False
+
+    r = client.put("/webcam/settings", json={"enabled": True, "greeting_template": "Hi {name}!"})
+    assert r.status_code == 200
+    assert r.json()["enabled"] is True
+
+    r = client.get("/webcam/devices")
+    assert r.status_code == 200
+    assert r.json()["devices"][0]["index"] == 0
+
+    # Enroll via base64 image
+    jpg_b64 = base64.b64encode(encode_jpeg(_blank_frame())).decode("ascii")
+    r = client.post("/webcam/faces/enroll", json={"name": "Gordon", "image_b64": jpg_b64})
+    assert r.status_code == 200
+    pid = r.json()["person"]["id"]
+
+    r = client.post("/webcam/detect", json={})
+    assert r.status_code == 200
+    assert r.json()["present"][0]["name"] == "Gordon"
+
+    r = client.get("/webcam/snapshot?annotated=true&fresh=false")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.content.startswith(b"\xff\xd8")
+
+    r = client.get("/webcam/events")
+    assert r.status_code == 200
+    assert r.json()["unread"] == 1
+
+    r = client.post("/webcam/events/read-all", json={})
+    assert r.status_code == 200
+    assert r.json()["unread"] == 0
+
+    r = client.post("/webcam/test-greeting", json={"name": "Gordon"})
+    assert r.status_code == 200
+    assert "Hi Gordon!" in r.json()["event"]["summary"]
+
+    r = client.delete(f"/webcam/faces/{pid}")
+    assert r.status_code == 200
+    assert r.json()["people"] == []
