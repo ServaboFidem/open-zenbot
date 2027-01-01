@@ -50,7 +50,11 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
     }
   }
 
-  useEffect(() => { loadAll(); }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!online) return;
+    loadAll();
+    capturePreview({ silent: true });
+  }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Poll model download progress while downloading
   useEffect(() => {
@@ -68,10 +72,11 @@ export function WebcamPage({ api, online, status, onRefreshStatus, openSettings,
     try {
       const blob = await webcam.snapshotBlob({ annotated: true, fresh: true });
       replacePreview(blob);
+      setError('');
       await onRefreshStatus?.();
       await loadAll();
     } catch (err) {
-      if (!silent) setError(errorLine(err, 'Could not capture from webcam.'));
+      setError(errorLine(err, 'Could not capture from webcam.'));
     } finally {
       if (!silent) setBusy('');
     }
