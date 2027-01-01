@@ -34,7 +34,7 @@ function loadPreload(env, argv = []) {
   return { exposed, invoked, listeners };
 }
 
-const KEYS = ['briefingKeeper', 'exportDesign', 'harnessToken', 'harnessUrl', 'managed', 'morningEmail', 'onOpenMusic', 'onOpenUnifi', 'openVault', 'origin', 'pickDirectory', 'pickFile', 'saveMedia', 'setup', 'telnyxTexts', 'updates', 'version'];
+const KEYS = ['briefingKeeper', 'exportDesign', 'harnessToken', 'harnessUrl', 'managed', 'morningEmail', 'onOpenMusic', 'onOpenUnifi', 'onOpenWebcam', 'openVault', 'origin', 'pickDirectory', 'pickFile', 'saveMedia', 'setup', 'telnyxTexts', 'updates', 'version'];
 
 test('preload exposes only the workspace controls and named settings groups', async () => {
   const { exposed, invoked } = loadPreload({ ZEN_HARNESS_URL: '' });
@@ -195,7 +195,7 @@ test('csp lets media and frames come from the harness only, with no wildcard', (
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   const directive = name => csp.split(';').map(s => s.trim()).find(s => s.startsWith(name + ' '));
   const harness = 'http://127.0.0.1:8765 http://localhost:8765';
-  assert.equal(directive('img-src'), `img-src 'self' data: ${harness}`);
+  assert.equal(directive('img-src'), `img-src 'self' data: blob: ${harness}`);  // blob: renders authenticated camera snapshots from the harness
   assert.equal(directive('media-src'), `media-src blob: ${harness}`);  // blob: plays a reply read aloud (speech.js)
   assert.equal(directive('frame-src'), `frame-src http://127.0.0.1:9999 http://localhost:9999 ${harness}`);
   assert.equal(directive('worker-src'), "worker-src 'self'");
@@ -268,7 +268,7 @@ export function gateWiringProblems(src) {
   const problems = [];
   if (!/const gate = createGate\(\(\) => harnessToken\);/.test(src)) problems.push('no gate');
   if (/authHeaders\(/.test(src)) problems.push('headers made outside the gate');
-  if ((src.match(/headers: \(\) => gate\.headers\(\)/g) || []).length !== 5) problems.push('arrival, UniFi alerts, idle report, keeper and Save... do not all ask the gate');
+  if ((src.match(/headers: \(\) => gate\.headers\(\)/g) || []).length !== 6) problems.push('arrival, UniFi alerts, webcam alerts, idle report, keeper and Save... do not all ask the gate');
   if (!/token: \(\) => gate\.token\(\)/.test(src)) problems.push('export does not ask the gate');
   if (/token: harnessToken,\n/.test(src) || /token: harnessToken \}/.test(src)) problems.push('a sender is given the token itself');
   if (!/startManaged\(\{[^\n]*token: harnessToken, gate \}\)/.test(src)) problems.push('the managed harness is not given the gate');

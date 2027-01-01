@@ -12,6 +12,7 @@ import { MAIL_LINE } from './mail.js';
 import { HELP_LINE as SONOS_LINE } from './sonos.js';
 import { TELNYX_LINE } from './telnyx.js';
 import { UNIFI_LINE } from './unifi.js';
+import { WEBCAM_LINE } from './webcam.js';
 import { SECTION_NOTE } from './phone.js';
 import { NETWORK_LINE as SPEAKERS_LINE } from './wifi-speakers.js';
 
@@ -32,6 +33,7 @@ export const PANELS = [
   { id: 'notifications', name: 'Notifications', description: 'What ZenBot sends you and when: the spoken morning briefing on your speakers, the morning digest email and text reminders.' },
   { id: 'apps', name: 'Connected apps', description: 'Outside services ZenBot works through: AgentMail, its own email address, Telnyx, the number it texts you from, and UniFi, your local network and Protect console.' },
   { id: 'speakers', name: 'Speakers', description: 'Sonos speakers, and the AirPlay, Chromecast and DLNA speakers on your network with the default speaker ZenBot will use.' },
+  { id: 'webcam', name: 'Webcam', description: 'Local webcam capture, on-device facial recognition (YuNet + SFace), desk presence detection, and welcome-back greetings.' },
   { id: 'phone', name: 'Phone', description: 'Reach ZenBot from your phone over Tailscale: pair a phone, see the paired phones and sign them out.' },
   { id: 'about', name: 'About', description: 'The harness and its status, the version, what this app does, and its license.' },
 ];
@@ -170,6 +172,7 @@ export const SECTIONS = [
   section('phone', 'Reach ZenBot from your phone', [SECTION_NOTE, 'Tailscale', 'Pair a phone', 'QR code', 'Revoke', 'Sign out all phones']),
   section('speakers', 'Sonos', ['Sonos', 'speakers', 'play music', 'Favorites', 'playlists', 'volume', 'volume limit', 'Highest volume ZenBot may set', 'Look again', SONOS_LINE]),
   section('speakers', 'Wi-Fi speakers', ['AirPlay', 'Chromecast', 'DLNA', 'speakers', 'default speaker', 'No default', 'Look again', SPEAKERS_LINE]),
+  section('webcam', 'Webcam & presence', ['Webcam', 'camera', 'facial recognition', 'face recognition', 'YuNet', 'SFace', 'enroll', 'presence', 'welcome back', 'greeting', 'computer speakers', 'voice', WEBCAM_LINE]),
   section('about', 'Harness', ['Harness address and status: online or offline', 'Scorer', 'Memory']),
   section('about', 'Version and updates', ['Version', 'Check for updates', 'Check for updates automatically', 'Update to the newest release, or skip a version.']),
   section('about', 'What this app does', ['Bots, skills, approvals, rooms, memory, and the ledger come from the zen-agents harness on localhost.']),

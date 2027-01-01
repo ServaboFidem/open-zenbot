@@ -21,6 +21,7 @@ and run the harness and the tests.
 | `src/mail/` | AgentMail inbox settings, client, service, `/agentmail` routes, and scheduled morning digest email delivery |
 | `src/telnyx/` | Telnyx SMS calendar reminders: settings, client, segment counting, daily cap, send record, `/telnyx` routes |
 | `src/unifi/` | Read-only local UniFi Network & Protect monitoring, real-time doorbell watcher, SQLite alert history, multi-channel alerts (Desktop/SSE, Sonos, Telnyx), `unifi_*` tools, `/unifi` routes, and read-only `unifi-mcp-server` config |
+| `src/webcam/` | Local webcam capture (`opencv-python-headless`), pinned YuNet + SFace ONNX facial recognition (`<vault>-models/webcam/`), SQLite face/event store, presence watcher & welcome-back greetings (Desktop/SSE, local computer speakers), `webcam_*` tools, and `/webcam` routes |
 | `src/tailscale/` | Tailscale CLI wrapper, state reader, HTTPS serve port settings, background polling service, `/tailscale` routes |
 | `src/sonos/` | Sonos control over SoCo, volume ceiling, clip server, `sonos_*` tools, `/sonos` routes |
 | `src/speakers/` | Wi-Fi speaker discovery (AirPlay, Chromecast, DLNA; discovery only), `/speakers` routes |

@@ -1,0 +1,206 @@
+/* Webcam & facial recognition page and settings styling */
+
+.webcam-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .webcam-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.webcam-card {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.webcam-preview-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #111827;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #cbd5e1;
+}
+
+.webcam-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.webcam-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.webcam-presence-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border, #e5e7eb);
+}
+
+.webcam-enroll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.webcam-enroll-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 560px) {
+  .webcam-enroll-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+.webcam-enroll-fields > * {
+  min-width: 0;
+}
+
+.webcam-enroll-fields input,
+.webcam-enroll-fields .fui-Input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.webcam-select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.webcam-enroll-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.webcam-people-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.webcam-person-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #e5e7eb);
+  background: var(--surface-subtle, #f8fafc);
+  min-width: 0;
+}
+
+.webcam-person-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.webcam-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #e2e8f0;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  color: #334155;
+}
+
+.webcam-person-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.webcam-person-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.webcam-person-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.webcam-person-meta span {
+  font-size: 12px;
+  color: var(--muted, #64748b);
+}
+
+.webcam-person-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.webcam-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.webcam-event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e5e7eb);
+}
+
+.webcam-event-row.unread {
+  border-color: var(--brand, #2563eb);
+  background: rgba(37, 99, 235, 0.04);
+}
