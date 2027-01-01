@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyUnifiStatusResult, channelLabel, doorbellBannerText, hostError, portError, scheduleSerialPoll, showsUnifi, subscribeUnifiEvents, watcherLabel } from '../../src/gui/unifi.js';
+import {
+  activeDeviceFilter,
+  applyUnifiStatusResult,
+  buildStepChartPaths,
+  channelLabel,
+  deviceKindLabel,
+  doorbellBannerText,
+  formatBitrate,
+  formatBytes,
+  formatUptime,
+  fleetUpdateStatus,
+  hostError,
+  liveState,
+  portError,
+  protectCameraUrl,
+  scheduleSerialPoll,
+  showsUnifi,
+  subscribeUnifiEvents,
+  totalTraffic,
+  updateStatus,
+  watcherLabel,
+} from '../../src/gui/unifi.js';
 
 test('showsUnifi requires active status', () => {
   assert.equal(showsUnifi(null), false);
@@ -232,4 +253,98 @@ test('subscribeUnifiEvents handles synchronous end during subscribe', () => {
   timers.scheduled[0].fn();
   assert.equal(calls, 2);
   stop();
+});
+
+test('overview formatters and stepped throughput chart paths handle normal and empty inputs', () => {
+  assert.equal(formatUptime(null), '—');
+  assert.equal(formatUptime(115461), '1d 8h 4m 21s');
+  assert.equal(formatUptime(3665), '1h 1m 5s');
+  assert.equal(formatUptime(42), '42s');
+
+  assert.equal(formatBitrate(null), '—');
+  assert.equal(formatBitrate(5_320_000), '5.32 Mbps');
+  assert.equal(formatBitrate(66_300), '66.3 Kbps');
+  assert.equal(formatBitrate(1_500_000_000), '1.50 Gbps');
+  assert.equal(formatBitrate(500), '500 bps');
+
+  assert.equal(formatBytes(null), '—');
+  assert.equal(formatBytes(2_150_000_000_000), '2.15 TB');
+  assert.equal(formatBytes(4_500_000_000), '4.50 GB');
+
+  assert.equal(deviceKindLabel('gateway'), 'Gateway');
+  assert.equal(deviceKindLabel('switch'), 'Switch');
+  assert.equal(deviceKindLabel('ap'), 'Access point');
+  assert.equal(deviceKindLabel('other'), 'Device');
+
+  const empty = buildStepChartPaths([]);
+  assert.equal(empty.rxLine, '');
+  assert.equal(empty.maxBps, 0);
+
+  const single = buildStepChartPaths([{ rx_bps: 2_000_000, tx_bps: 500_000 }], 200, 60);
+  assert.match(single.rxLine, /^M 0 /);
+  assert.match(single.rxArea, /Z$/);
+  assert.equal(single.maxBps, 2_000_000);
+
+  const multi = buildStepChartPaths([
+    { rx_bps: 1_000_000, tx_bps: 100_000 },
+    { rx_bps: 5_000_000, tx_bps: 250_000 },
+    { rx_bps: 2_500_000, tx_bps: 150_000 },
+  ], 300, 76);
+  assert.equal(multi.maxBps, 5_000_000);
+  assert.match(multi.rxLine, /V /);
+  assert.match(multi.txLine, /V /);
+
+  assert.equal(protectCameraUrl({ host: '192.168.1.1', port: 443 }, 'cam-1'), 'https://192.168.1.1/protect/devices/cam-1');
+  assert.equal(protectCameraUrl({ host: '192.168.1.1', port: 8443 }, 'cam/1'), 'https://192.168.1.1:8443/protect/devices/cam%2F1');
+  assert.equal(protectCameraUrl({ host: 'fd00::1', port: 443 }, 'cam-1'), 'https://[fd00::1]/protect/devices/cam-1');
+  assert.equal(protectCameraUrl({ host: '' }, 'cam-1'), '');
+  assert.equal(protectCameraUrl({ host: '192.168.1.1' }, ''), '');
+});
+
+test('throughput chart leaves gaps for unknown samples and keeps measured zero', () => {
+  const gap = buildStepChartPaths([
+    { rx_bps: 1000, tx_bps: null },
+    { rx_bps: null, tx_bps: null },
+    { rx_bps: 0, tx_bps: null },
+  ], 300, 76);
+  assert.equal(gap.rxLine, 'M 0 6 H 100 M 200 74 H 300');
+  assert.equal(gap.rxArea, 'M 0 6 H 100 V 74 H 0 Z M 200 74 H 300 V 74 H 200 Z');
+  assert.equal(gap.txLine, '');
+  assert.equal(gap.txArea, '');
+});
+
+test('totalTraffic needs both counters', () => {
+  assert.equal(totalTraffic(null), null);
+  assert.equal(totalTraffic({ rx_bytes: 1000, tx_bytes: null }), null);
+  assert.equal(totalTraffic({ rx_bytes: undefined, tx_bytes: 5 }), null);
+  assert.equal(totalTraffic({ rx_bytes: 1000, tx_bytes: 0 }), 1000);
+});
+
+test('update status keeps unknown apart from up to date', () => {
+  assert.equal(updateStatus(true).text, 'Up to date');
+  assert.equal(updateStatus(false).text, 'Update available');
+  assert.equal(updateStatus(null).text, 'Unknown');
+  assert.equal(updateStatus(undefined).text, 'Unknown');
+
+  assert.equal(fleetUpdateStatus(null).text, '—');
+  assert.equal(fleetUpdateStatus({ devices_total: 0 }).text, '—');
+  assert.equal(fleetUpdateStatus({ devices_total: 3, devices_updatable: 2, devices_update_unknown: 1 }).text, '2 updates');
+  assert.equal(fleetUpdateStatus({ devices_total: 3, devices_updatable: 0, devices_update_unknown: 1 }).text, 'Unknown');
+  assert.equal(fleetUpdateStatus({ devices_total: 3, devices_updatable: 0, devices_update_unknown: 0 }).text, 'Up to date');
+});
+
+test('liveState only says Live when the last refresh worked', () => {
+  assert.equal(liveState({ online: true, snap: null, failed: false }), 'Connecting');
+  assert.equal(liveState({ online: true, snap: null, failed: true }), 'Unavailable');
+  assert.equal(liveState({ online: true, snap: {}, failed: false }), 'Live');
+  assert.equal(liveState({ online: true, snap: {}, failed: true }), 'Stale');
+  assert.equal(liveState({ online: false, snap: {}, failed: false }), 'Offline');
+});
+
+test('activeDeviceFilter falls back to all when the filter cannot be shown or matched', () => {
+  const [gw, sw, ap] = ['gateway', 'switch', 'ap'].map(kind => ({ kind }));
+  assert.equal(activeDeviceFilter([gw, sw, ap], 'ap'), 'ap');
+  assert.equal(activeDeviceFilter([gw, sw, sw], 'ap'), 'all');
+  assert.equal(activeDeviceFilter([gw, ap], 'ap'), 'all');
+  assert.equal(activeDeviceFilter([], 'ap'), 'all');
 });

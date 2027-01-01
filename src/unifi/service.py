@@ -57,6 +57,7 @@ MCP_USE = (
 MAX_EVENT_AGE_S = 120.0
 KEEP_S = 30 * 86400.0
 SNAPSHOT_FRESH_S = 60.0
+THROUGHPUT_HISTORY_MAX = 30
 TEST_ALERT_GAP_S = 10.0
 BACKOFF_INITIAL_S = 2.0
 BACKOFF_MAX_S = 60.0
@@ -137,6 +138,7 @@ class UniFiService:
         self.last_snapshot: dict[str, Any] | None = None
         self.last_snapshot_at = ""
         self._last_snapshot_mono: float | None = None
+        self.throughput_history: list[dict[str, Any]] = []
         self._cooldowns: dict[str, float] = {}
         self._last_test_mono: float | None = None
         self._last_prune_ts = 0.0
@@ -166,6 +168,12 @@ class UniFiService:
     @property
     def active(self) -> bool:
         return bool(self.settings.enabled and self.configured)
+
+    def _scope(self) -> tuple[str, int, str]:
+        """The console and site that live readings belong to."""
+        env = self._env_map()
+        host, _ = self.settings.effective_host(env)
+        return host, self.settings.effective_port(env), self.settings.effective_site(env)
 
     def _log(self, event: str, **data: Any) -> None:
         self.ledger.append(Kind.unifi, "", "", event=event, **data)
@@ -264,6 +272,7 @@ class UniFiService:
             "cameras": list(self.cameras),
             "snapshot": self.last_snapshot,
             "last_snapshot_at": self.last_snapshot_at,
+            "throughput_history": list(self.throughput_history),
             "sonos_ready": self._sonos_ready(),
             "sms_ready": self._sms_ready(),
             "sonos_rooms": self._sonos_rooms(),
@@ -329,15 +338,17 @@ class UniFiService:
         if "cooldown_seconds" in patch and patch["cooldown_seconds"] is not None:
             updates["cooldown_seconds"] = check_cooldown(patch["cooldown_seconds"])
 
+        old_scope = self._scope()
         candidate = replace(cur, **updates)
         candidate.save(self.vault_root)
         self.settings = candidate
         self._log("settings", enabled=candidate.enabled, doorbell_watch=candidate.doorbell_watch)
-        if not self.active:
+        if not self.active or self._scope() != old_scope:
             self.last_snapshot = None
             self.last_snapshot_at = ""
             self._last_snapshot_mono = None
             self.cameras = []
+            self.throughput_history = []
         await self._restart_watcher()
         self._changed()
         return self.status()
@@ -364,12 +375,26 @@ class UniFiService:
     async def refresh_snapshot(self) -> dict[str, Any]:
         if not self.active:
             raise LookupError("UniFi is not enabled and configured.")
-        site = self.settings.effective_site(self._env_map())
+        scope = self._scope()
         async with self._client() as client:
-            snap = await client.snapshot(site)
+            snap = await client.snapshot(scope[2])
+        if not self.active or self._scope() != scope:
+            return snap  # The console or site changed while we were reading; do not keep the old one's data.
         self.last_snapshot = snap
         self.last_snapshot_at = _iso_now(self._clock())
         self._last_snapshot_mono = self._mono()
+        wan = snap.get("wan") if isinstance(snap.get("wan"), dict) else {}
+        rx_bps = wan.get("rx_bps")
+        tx_bps = wan.get("tx_bps")
+        if rx_bps is not None or tx_bps is not None:
+            self.throughput_history.append({
+                "ts": self.last_snapshot_at,
+                # None is an unknown rate, drawn as a gap; zero is a measured idle link.
+                "rx_bps": None if rx_bps is None else float(rx_bps),
+                "tx_bps": None if tx_bps is None else float(tx_bps),
+            })
+            if len(self.throughput_history) > THROUGHPUT_HISTORY_MAX:
+                self.throughput_history = self.throughput_history[-THROUGHPUT_HISTORY_MAX:]
         if snap.get("protect_ok"):
             self.cameras = list(snap.get("cameras") or [])
         self._log(
@@ -397,6 +422,15 @@ class UniFiService:
             cams = await client.protect_cameras()
         self.cameras = cams
         return list(cams)
+
+    async def camera_snapshot(self, camera_id: str, *, high_quality: bool = False) -> tuple[bytes, str]:
+        if not self.active:
+            raise LookupError("UniFi is not enabled and configured.")
+        cid = str(camera_id or "").strip()
+        if not cid or len(cid) > 120 or any(ch in cid for ch in ("/", "\\", " ", "\t", "\r", "\n")):
+            raise ValueError("Invalid camera id.")
+        async with self._client() as client:
+            return await client.protect_camera_snapshot(cid, high_quality=high_quality)
 
     # -- Protect doorbell watcher --------------------------------------------
 
